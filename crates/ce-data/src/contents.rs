@@ -55,6 +55,35 @@ pub struct Object {
 
 pub const NODE: u16 = 7;
 
+/// Scenery with a life of its own: switches, dens and rocks. It can be shot to pieces.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Thing {
+    pub x: u16,
+    pub y: u16,
+    /// How much shooting it takes.
+    pub strength: u16,
+    /// Stamp drawn at the start.
+    pub idle: Option<u8>,
+    /// Stamp drawn once it is awake.
+    pub awake: Option<u8>,
+    pub broken: Broken,
+    /// Raised when it breaks; 0 for none.
+    pub event: u16,
+    /// An event that wakes it. With 0 it is awake from the start.
+    pub wakes_on: u16,
+    /// An event that breaks it; 0 for none.
+    pub breaks_on: u16,
+}
+
+/// What a broken thing leaves behind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Broken {
+    AsItWas,
+    /// The map from underneath.
+    Bare,
+    Stamp(u8),
+}
+
 /// Where an exit leads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Exit {
@@ -69,6 +98,7 @@ pub struct Contents {
     pub changes: Vec<Change>,
     pub pickups: Vec<Pickup>,
     pub objects: Vec<Object>,
+    pub things: Vec<Thing>,
     /// Where people arrive, by entrance: between the two characters, in pixels.
     pub starts: Vec<(u16, u16)>,
     pub exits: Vec<Exit>,
@@ -103,6 +133,7 @@ pub fn parse(level: &Level, levels: &[u8], placed: &[u8], index: usize) -> Resul
         changes: changes(level.section(4))?,
         pickups: pickups(level.section(5))?,
         objects: objects(placed, levels, kinds)?,
+        things: things(level.section(2), levels)?,
         ..Contents::default()
     };
     // Neither table has a length: read as many exits as the level uses,
@@ -180,6 +211,61 @@ fn records_of(section: &[u8]) -> Result<Vec<&[u8]>, DataError> {
     }
 }
 
+/// Stamps a thing's script draws up to its end, and whether it raises the thing's event.
+fn script(levels: &[u8], mut at: usize) -> Result<(Vec<u8>, bool), DataError> {
+    let (mut drawn, mut raises) = (Vec::new(), false);
+    // No real script is anywhere near this long.
+    for _ in 0..200 {
+        match byte(levels, at)? {
+            4 | 6 | 10 => return Ok((drawn, raises)),
+            8 | 16 => drawn.push(byte(levels, at + 1)?),
+            14 => raises = true,
+            0 | 2 | 12 | 18 | 20 | 22 | 24 => {}
+            _ => return Err(DataError::BadLevel),
+        }
+        at += match byte(levels, at)? {
+            0 | 8 | 16 | 20 | 22 => 2,
+            _ => 1,
+        };
+    }
+    Err(DataError::BadLevel)
+}
+
+fn things(section: &[u8], levels: &[u8]) -> Result<Vec<Thing>, DataError> {
+    records_of(section)?
+        .into_iter()
+        .filter(|r| r.get(..4) != Some(&[0; 4]))
+        .map(|r| {
+            let scripts = long(levels, 0x40)?;
+            // Four scripts each: idle, awake, broken, worn out.
+            let entry = scripts + usize::from(word(r, 12)?) * 16;
+            let at = |n: usize| Ok::<_, DataError>(scripts + long(levels, entry + n * 4)?);
+            let stamp = |n: Option<&u8>| n.copied().filter(|n| n & 0x80 == 0);
+            let (idle, _) = script(levels, at(0)?)?;
+            let (awake, _) = script(levels, at(1)?)?;
+            let (broken, raises) = script(levels, at(2)?)?;
+            // Stamp 0 in a script means to draw nothing.
+            let broken = match broken.iter().rfind(|&&n| n != 0) {
+                None => Broken::AsItWas,
+                Some(n) if n & 0x80 != 0 => Broken::Bare,
+                Some(&n) => Broken::Stamp(n),
+            };
+            let wakes = word(r, 56)?;
+            Ok(Thing {
+                x: word(r, 0)?,
+                y: word(r, 2)?,
+                strength: word(r, 8)?,
+                idle: stamp(idle.first()),
+                awake: stamp(awake.first()).filter(|&n| n != 0),
+                broken,
+                event: if raises { word(r, 54)? } else { 0 },
+                wakes_on: if wakes & 0x8000 != 0 { wakes.wrapping_neg() } else { 0 },
+                breaks_on: word(r, 18)?,
+            })
+        })
+        .collect()
+}
+
 fn objects(placed: &[u8], levels: &[u8], kinds: usize) -> Result<Vec<Object>, DataError> {
     let length = usize::from(word(placed, 0)?);
     let list = placed.get(2..2 + length).ok_or(DataError::BadLevel)?;
@@ -254,6 +340,24 @@ mod tests {
         assert_eq!(o, [Object { x: 100, y: 200, kind: NODE, health: 4, event: 6 }]);
         assert!(objects(&placed[..30], &levels, 0).is_err());
         assert!(objects(&placed, &levels[..10], 0).is_err());
+    }
+
+    #[test]
+    fn a_switch_and_its_scripts() {
+        // One table entry of four offsets, then the scripts.
+        let mut levels = vec![0u8; 0x44];
+        levels[0x43] = 0x44;
+        levels.extend([0, 0, 0, 16, 0, 0, 0, 20, 0, 0, 0, 23, 0, 0, 0, 23]);
+        levels.extend([8, 5, 12, 4, 16, 2, 4, 20, 21, 8, 255, 14, 6]);
+        let mut r = vec![0u16; 31];
+        (r[0], r[1], r[4], r[9], r[27], r[28]) = (47, 20, 5, 9, 2, 0xFFFF);
+        let mut words = vec![1, 62];
+        words.extend(&r);
+        let thing = things(&bytes(&words), &levels).unwrap()[0];
+        assert_eq!((thing.x, thing.y, thing.strength), (47, 20, 5));
+        assert_eq!((thing.idle, thing.awake, thing.broken), (Some(5), Some(2), Broken::Bare));
+        assert_eq!((thing.event, thing.wakes_on, thing.breaks_on), (2, 1, 9));
+        assert!(things(&bytes(&words), &levels[..0x50]).is_err());
     }
 
     #[test]

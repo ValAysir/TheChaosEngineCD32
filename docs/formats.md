@@ -28,18 +28,16 @@ high byte with 0x38):
 
 | Kind | Effect on movement |
 |---|---|
-| 0, 6 | floor: open only to an actor of the same height |
+| 0, 6 | floor: open to an actor of the same height, or one on stairs, who takes its height |
 | 1, 3 | blocked |
 | 2 | stairs: open, and the actor takes the cell's height |
-| 5 | blocked to monsters; the player has a special case (not decoded) |
+| 5 | doorway: blocked, but a player who walks into an open exit's leaves by it |
 | 4, 7 | open |
 
 Sections 2-5 each start with u16 record count and u16 record size.
 ## Level section 2: placements
 
-62-byte records. Word 0 = x cell, word 1 = y cell, word 6 = kind (meaning not
-decoded). Checked by drawing them on levels A: they sit on spawn holes, rock
-dens and open ground.
+62-byte records of scenery that does something; see "2: things" below.
 
 ## Program file table
 
@@ -69,8 +67,14 @@ at 128104-128944). Offsets in bytes.
   like an event when enough nodes are active.
 - **5: pickups.** x, y, cell underneath, pickup cell. The map's height bits and
   trigger bit are kept. Pickup tiles are numbered from 0x17C.
-- **2**, further: word 7 what it makes, word 8 event raised when it is destroyed,
-  word 9 event that starts it. Not all decoded.
+- **2: things** (62 bytes): x, y, strength (8), script number (12), object kind it
+  sends out (14), event those raise when they die (16), event that breaks it (18),
+  event it raises when broken (54), and if negative (56), minus the event that
+  wakes it. Shots into its cells of kind 3 use up its strength.
+  Scripts: u32 at 0x40 of `LEVSDAT.BIN` points to the table, four u32 offsets
+  each: idle, awake, broken, worn out. Steps: 8 n and 16 n draw stamp n (0:
+  nothing, 0xFF: the map underneath), 14 raises its event, 4 repeats, 6 and 10
+  end; 0, 20 and 22 take one byte (sound, puff, wait); 2, 12, 18, 24 none.
 
 An open exit is entered by walking onto a cell of kind 5 in its block.
 

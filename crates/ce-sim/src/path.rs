@@ -12,12 +12,13 @@ fn cell(actor: &Actor) -> (i32, i32) {
 }
 
 /// The way to walk this tick to get from one actor to another, by the shortest route.
-pub(crate) fn next_step(map: &Map, from: &Actor, to: &Actor) -> Option<Dir8> {
+/// `shut` cells are gone round.
+pub(crate) fn next_step(map: &Map, shut: &BTreeSet<(i32, i32)>, from: &Actor, to: &Actor) -> Option<Dir8> {
     let (start, goal) = (cell(from), cell(to));
     let next = if start == goal {
         goal
     } else {
-        first_cell(map, start, from.height, goal, to.height)?
+        first_cell(map, shut, start, from.height, goal, to.height)?
     };
     // Line the collision box up with that cell, so that it fits through gaps one cell wide.
     let (x, y) = (next.0 * TILE - BOX.0, next.1 * TILE - BOX.1);
@@ -40,13 +41,23 @@ fn steer(map: &Map, from: &Actor, dx: i32, dy: i32) -> Option<Dir8> {
 }
 
 /// Breadth-first search; returns the first cell on the way to the goal.
-fn first_cell(map: &Map, start: (i32, i32), height: u8, goal: (i32, i32), goal_height: u8) -> Option<(i32, i32)> {
+fn first_cell(
+    map: &Map,
+    shut: &BTreeSet<(i32, i32)>,
+    start: (i32, i32),
+    height: u8,
+    goal: (i32, i32),
+    goal_height: u8,
+) -> Option<(i32, i32)> {
     let mut visited = BTreeSet::from([(start, height)]);
     let mut queue = VecDeque::from([(start, height, None)]);
     while let Some((at, height, first)) = queue.pop_front() {
         for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
             let next = (at.0 + dx, at.1 + dy);
-            let Some(h) = map.enter(next.0 * TILE, next.1 * TILE, height) else {
+            if shut.contains(&next) && next != goal {
+                continue;
+            }
+            let Some(h) = map.step(at, next, height) else {
                 continue;
             };
             let first = first.or(Some(next));

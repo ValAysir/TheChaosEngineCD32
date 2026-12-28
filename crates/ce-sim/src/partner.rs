@@ -20,13 +20,17 @@ pub fn think(world: &World, player: usize) -> Input {
 
     // Monsters in range that it can see, nearest first, as offsets between centres.
     let (mx, my) = me.body.centre();
+    let near = |dx: i32, dy: i32| dx * dx + dy * dy <= SIGHT * SIGHT && in_sight(world, (mx, my), dx, dy);
     let mut targets: Vec<(i32, i32)> = world
         .monsters()
         .iter()
         .map(|m| (m.body.centre().0 - mx, m.body.centre().1 - my))
-        .filter(|&(dx, dy)| dx * dx + dy * dy <= SIGHT * SIGHT)
-        .filter(|&(dx, dy)| in_sight(world, (mx, my), dx, dy))
+        .filter(|&(dx, dy)| near(dx, dy))
         .collect();
+    if targets.is_empty() {
+        let nodes = world.nodes().iter().filter(|n| !n.active()).map(|n| n.centre());
+        targets = nodes.map(|(x, y)| (x - mx, y - my)).filter(|&(dx, dy)| near(dx, dy)).collect();
+    }
     targets.sort_by_key(|&(dx, dy)| (dx * dx + dy * dy, dx, dy));
     let shot = targets.iter().find_map(|&(dx, dy)| {
         let dir = on_a_line(dx, dy)?;
@@ -48,7 +52,7 @@ pub fn think(world: &World, player: usize) -> Input {
         (true, false) => FOLLOW_FAR,
     };
     if dx * dx + dy * dy > slack * slack {
-        input.walk = path::next_step(world.map(), &me.body, &leader.body);
+        input.walk = path::next_step(world.map(), &world.node_cells(), &me.body, &leader.body);
     } else if shot.is_none() {
         input.walk = targets.iter().find_map(|&(tx, ty)| {
             let step = line_up(tx, ty)?;

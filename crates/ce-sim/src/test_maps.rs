@@ -3,6 +3,10 @@ use ce_data::level::Level;
 
 /// Rows of: `.` floor, `#` wall, `1` floor at height 1, `s` stairs to height 1, `z` stairs to height 0.
 pub fn map(rows: &[&str]) -> Map {
+    Map::from_level(&level(rows))
+}
+
+pub fn level(rows: &[&str]) -> Level {
     let cells = rows
         .iter()
         .flat_map(|r| r.chars())
@@ -25,7 +29,7 @@ pub fn map(rows: &[&str]) -> Map {
     for c in cells {
         file.extend(c.to_be_bytes());
     }
-    Map::from_level(&Level::parse(&file).unwrap())
+    Level::parse(&file).unwrap()
 }
 
 /// Where to put a sprite so that its box starts at this cell's top-left.

@@ -39,3 +39,7 @@ pub const LOST_TICKS: u8 = 150;
 pub const SIGHT: i32 = 160;
 pub const LINE_SLACK: i32 = 8;
 pub const TETHER: i32 = 96;
+/// Top of a node's foot, from the top of its sprite. The foot is as deep as a person's box.
+pub const NODE_FOOT: i32 = 34;
+/// From the middle of an arrival point to the first character's sprite.
+pub const ARRIVE: (i32, i32) = (-32, -24);

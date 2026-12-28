@@ -1,3 +1,5 @@
+use crate::tuning::BOX;
+use crate::Actor;
 use ce_data::level::{Cell, Level};
 use std::collections::BTreeSet;
 
@@ -8,13 +10,12 @@ const TILE: i32 = 16;
 pub struct Map {
     width: i32,
     height: i32,
-    cells: Vec<Cell>,
+    cells: Vec<u16>,
 }
 
 impl Map {
     pub fn from_level(level: &Level) -> Map {
-        let cells = level.cells.iter().map(|&w| Cell::new(w)).collect();
-        Map { width: level.width.into(), height: level.height.into(), cells }
+        Map { width: level.width.into(), height: level.height.into(), cells: level.cells.clone() }
     }
 
     pub fn pixel_size(&self) -> (i32, i32) {
@@ -23,22 +24,84 @@ impl Map {
 
     /// The cell under a map pixel, or `None` off the map.
     pub fn at(&self, px: i32, py: i32) -> Option<Cell> {
-        let (x, y) = (px.div_euclid(TILE), py.div_euclid(TILE));
-        if x < 0 || y < 0 || x >= self.width || y >= self.height {
+        self.cell(px.div_euclid(TILE), py.div_euclid(TILE)).map(Cell::new)
+    }
+
+    fn index(&self, x: i32, y: i32) -> Option<usize> {
+        let inside = x >= 0 && y >= 0 && x < self.width && y < self.height;
+        inside.then_some((y * self.width + x) as usize)
+    }
+
+    /// The raw word of a cell, by its column and row.
+    pub fn cell(&self, x: i32, y: i32) -> Option<u16> {
+        self.cells.get(self.index(x, y)?).copied()
+    }
+
+    pub(crate) fn set(&mut self, x: i32, y: i32, word: u16) {
+        if let Some(cell) = self.index(x, y).and_then(|i| self.cells.get_mut(i)) {
+            *cell = word;
+        }
+    }
+
+    /// The height at which someone can stand here, or `None` if they are in something solid
+    /// or across a step.
+    pub(crate) fn fits(&self, actor: &Actor) -> Option<u8> {
+        let (left, top) = (actor.x + BOX.0, actor.y + BOX.1);
+        let (right, bottom) = (left + BOX.2 - 1, top + BOX.3 - 1);
+        let (mut floor, mut first, mut stairs, mut step) = (None, None, false, false);
+        for (px, py) in [(left, top), (right, top), (left, bottom), (right, bottom)] {
+            let cell = self.at(px, py).filter(|c| !matches!(c.kind, 1 | 3 | 5))?;
+            stairs |= cell.kind == 2;
+            if matches!(cell.kind, 0 | 6) {
+                // On stairs it may touch both levels, and keeps the one it has.
+                match floor {
+                    Some(h) if h != cell.height => floor = Some(actor.height),
+                    _ => floor = Some(cell.height),
+                }
+                step |= first.replace(cell.height).is_some_and(|h| h != cell.height);
+            }
+        }
+        if step && !stairs {
             return None;
         }
-        self.cells.get((y * self.width + x) as usize).copied()
+        Some(floor.unwrap_or(actor.height))
+    }
+
+    /// Puts right someone whose surroundings have changed: moved to the nearest cell with room.
+    pub(crate) fn settle(&self, actor: &mut Actor) {
+        if let Some(height) = self.fits(actor) {
+            actor.height = height;
+            return;
+        }
+        let nearest = (0..self.height)
+            .flat_map(|y| (0..self.width).map(move |x| (x * TILE - BOX.0, y * TILE - BOX.1)))
+            .filter(|&(x, y)| self.fits(&Actor { x, y, ..actor.clone() }).is_some())
+            .min_by_key(|&(x, y)| ((x - actor.x).pow(2) + (y - actor.y).pow(2), y, x));
+        if let Some((x, y)) = nearest {
+            (actor.x, actor.y) = (x, y);
+            actor.height = self.fits(actor).unwrap_or(actor.height);
+        }
     }
 
     /// Whether something at `height` may move onto this pixel; if so, the height it then has.
-    pub fn enter(&self, px: i32, py: i32, height: u8) -> Option<u8> {
+    /// From stairs, floor of any height can be stepped onto.
+    pub fn enter(&self, px: i32, py: i32, height: u8, from_stairs: bool) -> Option<u8> {
         let cell = self.at(px, py)?;
         match cell.kind {
             1 | 3 | 5 => None,
             2 => Some(cell.height),
-            0 | 6 => (cell.height == height).then_some(height),
+            0 | 6 => (from_stairs || cell.height == height).then_some(cell.height),
             _ => Some(height),
         }
+    }
+
+    pub(crate) fn is_stairs(&self, px: i32, py: i32) -> bool {
+        self.at(px, py).is_some_and(|c| c.kind == 2)
+    }
+
+    /// From one cell to a neighbour, by column and row.
+    pub(crate) fn step(&self, from: (i32, i32), to: (i32, i32), height: u8) -> Option<u8> {
+        self.enter(to.0 * TILE, to.1 * TILE, height, self.is_stairs(from.0 * TILE, from.1 * TILE))
     }
 
     /// How many cells can be walked to from this one.
@@ -83,7 +146,7 @@ impl Map {
         while let Some((x, y, height)) = todo.pop() {
             cells.insert((x, y));
             for (nx, ny) in [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)] {
-                if let Some(h) = self.enter(nx * TILE, ny * TILE, height) {
+                if let Some(h) = self.step((x, y), (nx, ny), height) {
                     if visited.insert((nx, ny, h)) {
                         todo.push((nx, ny, h));
                     }
@@ -91,6 +154,23 @@ impl Map {
             }
         }
         cells
+    }
+
+    /// Everywhere that can be walked to from these cells and heights.
+    #[cfg(test)]
+    pub(crate) fn walkable(&self, from: BTreeSet<(i32, i32, u8)>) -> BTreeSet<(i32, i32, u8)> {
+        let mut visited = from;
+        let mut todo: Vec<_> = visited.iter().copied().collect();
+        while let Some((x, y, height)) = todo.pop() {
+            for (nx, ny) in [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)] {
+                if let Some(h) = self.step((x, y), (nx, ny), height) {
+                    if visited.insert((nx, ny, h)) {
+                        todo.push((nx, ny, h));
+                    }
+                }
+            }
+        }
+        visited
     }
 
     pub fn is_solid(&self, px: i32, py: i32) -> bool {

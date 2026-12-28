@@ -1,0 +1,79 @@
+use crate::tuning::{BOX, NODE_FOOT};
+use ce_data::contents::Object;
+
+/// `x`, `y` is its sprite's top-left; the sprite is 16x48.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Node {
+    pub x: i32,
+    pub y: i32,
+    pub health: u8,
+    pub(crate) event: u16,
+    /// Ticks since it was activated, up to 255.
+    pub age: u8,
+}
+
+impl Node {
+    pub(crate) fn new(object: &Object) -> Node {
+        // One without strength still has to be shot.
+        let health = object.health.max(1);
+        Node { x: object.x.into(), y: object.y.into(), health, event: object.event.into(), age: 0 }
+    }
+
+    pub fn active(&self) -> bool {
+        self.health == 0
+    }
+
+    pub(crate) fn is_hit(&self, px: i32, py: i32) -> bool {
+        !self.active() && (0..16).contains(&(px - self.x)) && (4..48).contains(&(py - self.y))
+    }
+
+    /// The middle of its foot.
+    pub(crate) fn centre(&self) -> (i32, i32) {
+        (self.x + 8, self.y + NODE_FOOT + 7)
+    }
+
+    /// Whether someone with their sprite here would stand in its foot.
+    pub(crate) fn blocks(&self, (x, y): (i32, i32)) -> bool {
+        let (dx, dy) = (x + BOX.0 - self.x, y + BOX.1 - self.y - NODE_FOOT);
+        !self.active() && dx.abs() < BOX.2 && dy.abs() < 14
+    }
+
+    /// Cells that its foot covers.
+    pub(crate) fn cells(&self) -> impl Iterator<Item = (i32, i32)> + use<> {
+        let (x, y) = (self.x, self.y + NODE_FOOT);
+        let covered = [(x, y), (x + 15, y), (x, y + 13), (x + 15, y + 13)];
+        let covered = if self.active() { Vec::new() } else { covered.to_vec() };
+        covered.into_iter().map(|(x, y)| (x.div_euclid(16), y.div_euclid(16)))
+    }
+
+    /// How far its machinery has come up, for drawing: 0 to 3.
+    pub fn raised(&self) -> usize {
+        usize::from(self.age / 6).min(3)
+    }
+
+    pub(crate) fn words(&self) -> [i64; 2] {
+        [self.health.into(), self.age.into()]
+    }
+}
+
+/// A walk that does not go further into a node. One already inside may leave.
+pub(crate) fn clear_of(nodes: &[Node], from: (i32, i32), to: (i32, i32)) -> bool {
+    nodes.iter().all(|n| !n.blocks(to) || n.blocks(from))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Actor, Dir8};
+
+    #[test]
+    fn foot_lines_up_with_the_people_beside_it() {
+        let object = Object { x: 96, y: 64, kind: 7, health: 2, event: 0 };
+        let node = Node::new(&object);
+        assert_eq!(node.centre(), (104, 105));
+        let person = Actor { x: 88, y: 82, height: 0, facing: Dir8::N, walking_ticks: 0 };
+        assert_eq!(person.centre(), node.centre());
+        assert!(node.blocks((88, 82)) && !node.blocks((72, 82)) && !node.blocks((88, 96)));
+        assert_eq!(Node { health: 0, age: 200, ..node }.raised(), 3);
+    }
+}

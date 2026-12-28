@@ -73,9 +73,12 @@ impl Actor {
         } else {
             [(left, top), (right, top)]
         };
+        let (x, y) = (self.x + BOX.0, self.y + BOX.1);
+        let now = [(x, y), (x + BOX.2 - 1, y), (x, y + BOX.3 - 1), (x + BOX.2 - 1, y + BOX.3 - 1)];
+        let stairs = now.into_iter().any(|(px, py)| map.is_stairs(px, py));
         let mut height = self.height;
         for (px, py) in corners {
-            match map.enter(px, py, self.height) {
+            match map.enter(px, py, self.height, stairs) {
                 Some(h) if h != self.height => height = h,
                 Some(_) => {}
                 None => return,

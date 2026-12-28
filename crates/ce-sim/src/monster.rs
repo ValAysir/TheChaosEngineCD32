@@ -7,11 +7,13 @@ pub struct Monster {
     pub health: u8,
     /// Set once the player has come near.
     pub awake: bool,
+    /// Raised when it dies; 0 for none.
+    pub(crate) event: u16,
 }
 
 impl Monster {
     pub(crate) fn new(map: &Map, x: i32, y: i32) -> Monster {
-        Monster { body: Actor::new(map, (x, y)), health: MONSTER_HEALTH, awake: false }
+        Monster { body: Actor::new(map, (x, y)), health: MONSTER_HEALTH, awake: false, event: 0 }
     }
 
     /// Wakes when the player is near, then heads straight for them.

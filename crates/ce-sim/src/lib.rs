@@ -5,9 +5,11 @@ mod bullet;
 mod dir;
 mod map;
 mod monster;
+mod node;
 pub mod partner;
 mod path;
 mod player;
+mod scenery;
 mod view;
 pub mod tuning;
 
@@ -16,7 +18,13 @@ pub use bullet::Bullet;
 pub use dir::Dir8;
 pub use map::Map;
 pub use monster::Monster;
+pub use node::Node;
 pub use player::{Control, Player};
+
+use ce_data::contents::{Contents, Exit, NODE};
+use ce_data::level::Level;
+use scenery::Scenery;
+use std::collections::BTreeSet;
 
 /// One player's controls for one tick.
 #[derive(Debug, Clone, Copy, Default)]
@@ -36,14 +44,165 @@ pub struct World {
     /// Everything as first placed, for starting the level again.
     start: (i32, i32),
     spawned: Vec<Monster>,
+    nodes: Vec<Node>,
+    scenery: Scenery,
+    /// Set when somebody has left by an exit; nothing moves after that.
+    finished: Option<Exit>,
     deaths: u32,
 }
 
 impl World {
-    /// One human player; `start` is their sprite's top-left.
+    /// One human player on a bare map; `start` is their sprite's top-left.
     pub fn new(map: Map, start: (i32, i32)) -> World {
+        let (scenery, _) = Scenery::new(&Level::new(0, 0, 0, Vec::new()), 'A', Contents::default(), 0);
+        World::with(map, scenery, start)
+    }
+
+    /// One human player arriving on a level by one of its entrances.
+    pub fn open(level: &Level, letter: char, contents: Contents, entrance: usize) -> World {
+        let (scenery, map) = Scenery::new(level, letter, contents, entrance);
+        let start = scenery.start(entrance);
+        let mut world = World::with(map, scenery, start);
+        world.map.settle(&mut world.players[0].body);
+        world.place_objects();
+        world.changed();
+        world
+    }
+
+    fn with(map: Map, scenery: Scenery, start: (i32, i32)) -> World {
         let players = vec![Player::new(Actor::new(&map, start), Control::Human)];
-        World { map, players, bullets: Vec::new(), monsters: Vec::new(), start, spawned: Vec::new(), deaths: 0 }
+        World {
+            map,
+            players,
+            bullets: Vec::new(),
+            monsters: Vec::new(),
+            start,
+            spawned: Vec::new(),
+            nodes: Vec::new(),
+            scenery,
+            finished: None,
+            deaths: 0,
+        }
+    }
+
+    /// Nodes, and for now the same monster for everything else.
+    fn place_objects(&mut self) {
+        let contents = self.scenery.contents.clone();
+        self.nodes = contents.objects.iter().filter(|o| o.kind == NODE).map(Node::new).collect();
+        // Without health it is part of the machinery, not a monster.
+        for object in contents.objects.iter().filter(|o| o.kind != NODE && o.health > 0) {
+            let mut monster = Monster::new(&self.map, object.x.into(), object.y.into());
+            monster.event = object.event.into();
+            self.map.settle(&mut monster.body);
+            self.spawned.push(monster.clone());
+            self.monsters.push(monster);
+        }
+    }
+
+    pub fn nodes(&self) -> &[Node] {
+        &self.nodes
+    }
+
+    /// Nodes still to activate before the next way out opens.
+    pub fn nodes_left(&self) -> u8 {
+        self.scenery.nodes_left(self.active_nodes())
+    }
+
+    /// Where to go next, once somebody has left by an exit.
+    pub fn finished(&self) -> Option<Exit> {
+        self.finished
+    }
+
+    fn active_nodes(&self) -> u8 {
+        self.nodes.iter().filter(|n| n.active()).count() as u8
+    }
+
+    /// Cells where a node stands in the way.
+    pub(crate) fn node_cells(&self) -> BTreeSet<(i32, i32)> {
+        self.nodes.iter().flat_map(Node::cells).collect()
+    }
+
+    /// Opens what the active nodes allow, and frees anyone caught in changed scenery.
+    fn changed(&mut self) {
+        let active = self.active_nodes();
+        self.scenery.open_exits(&mut self.map, active);
+        let players = self.players.iter_mut().map(|p| &mut p.body);
+        for body in players.chain(self.monsters.iter_mut().map(|m| &mut m.body)) {
+            self.map.settle(body);
+        }
+    }
+
+    fn raise(&mut self, event: u16) {
+        if self.scenery.raise(&mut self.map, event) {
+            self.changed();
+        }
+    }
+
+    pub(crate) fn hit_node(&mut self, i: usize) {
+        let node = &mut self.nodes[i];
+        node.health = node.health.saturating_sub(1);
+        if node.active() {
+            let event = node.event;
+            self.raise(event);
+            self.changed();
+        }
+    }
+
+    fn hit_thing(&mut self, i: usize) {
+        if let Some(event) = self.scenery.hit(&mut self.map, i) {
+            self.raise(event);
+            self.changed();
+        }
+    }
+
+    /// Takes the dead off the level and raises their events.
+    fn bury(&mut self) {
+        let dead: Vec<u16> = self.monsters.iter().filter(|m| m.health == 0).map(|m| m.event).collect();
+        self.monsters.retain(|m| m.health > 0);
+        for event in dead {
+            self.raise(event);
+        }
+    }
+
+    /// Keys and triggers under everyone's feet.
+    fn tread(&mut self) {
+        for i in 0..self.players.len() {
+            if !self.players[i].standing() {
+                continue;
+            }
+            for (x, y) in cells_under(&self.players[i].body, (0, 0)) {
+                if let Some(event) = self.scenery.tread(&mut self.map, x, y) {
+                    self.raise(event);
+                }
+            }
+        }
+    }
+
+    /// Whether this walk leads through an open doorway. Only people leave; the computer follows.
+    fn leave(&mut self, i: usize, dir: Dir8) {
+        if self.players[i].control != Control::Human {
+            return;
+        }
+        let ahead = cells_under(&self.players[i].body, dir.step());
+        let Some(exit) = ahead.into_iter().find_map(|(x, y)| self.scenery.exit_at(&self.map, x, y)) else {
+            return;
+        };
+        if exit.level != self.scenery.letter {
+            self.finished = Some(exit);
+            return;
+        }
+        // A teleporter: the level stays as it is.
+        let entrance = usize::from(exit.entrance);
+        self.scenery.arrive(entrance);
+        let mut first = Actor::new(&self.map, self.scenery.start(entrance));
+        self.map.settle(&mut first);
+        for (n, p) in self.players.iter_mut().filter(|p| p.standing()).enumerate() {
+            let facing = p.body.facing;
+            p.body = Actor { facing, ..if n == 0 { first.clone() } else { player::beside(&self.map, &first) } };
+            p.away = 0;
+            first = p.body.clone();
+        }
+        self.bullets.clear();
     }
 
     pub fn map(&self) -> &Map {
@@ -87,11 +246,24 @@ impl World {
 
     /// One tick. `inputs[i]` drives player `i`; missing ones do nothing.
     pub fn step(&mut self, inputs: &[Input]) {
+        if self.finished.is_some() {
+            return;
+        }
         for i in 0..self.players.len() {
             let input = inputs.get(i).copied().unwrap_or_default();
             if self.players[i].standing() {
                 self.drive(i, input);
+                if let Some(dir) = input.walk {
+                    self.leave(i, dir);
+                }
             }
+        }
+        if self.finished.is_some() {
+            return;
+        }
+        self.tread();
+        for node in self.nodes.iter_mut().filter(|n| n.active()) {
+            node.age = node.age.saturating_add(1);
         }
         for monster in &mut self.monsters {
             let (mx, my) = monster.body.centre();
@@ -103,20 +275,34 @@ impl World {
                 monster.advance(&self.map, &player.body);
             }
         }
-        let (map, monsters) = (&self.map, &mut self.monsters);
+        let (map, monsters, nodes) = (&self.map, &mut self.monsters, &self.nodes);
+        let (mut node_hits, mut thing_hits) = (Vec::new(), Vec::new());
+        let scenery = &self.scenery;
         self.bullets.retain_mut(|b| {
             if !b.advance(map) {
+                thing_hits.extend(scenery.thing_at(map, b.x, b.y));
                 return false;
             }
-            match monsters.iter_mut().find(|m| m.health > 0 && m.is_hit(b.x, b.y)) {
-                Some(m) => {
-                    m.health -= 1;
-                    false
-                }
-                None => true,
+            if let Some(m) = monsters.iter_mut().find(|m| m.health > 0 && m.is_hit(b.x, b.y)) {
+                m.health -= 1;
+                return false;
             }
+            let node = nodes.iter().position(|n| n.is_hit(b.x, b.y));
+            node_hits.extend(node);
+            node.is_none()
         });
-        self.monsters.retain(|m| m.health > 0);
+        for i in node_hits {
+            // The second of two hits may find it already active.
+            if !self.nodes[i].active() {
+                self.hit_node(i);
+            }
+        }
+        for i in thing_hits {
+            if self.scenery.can_break(i) {
+                self.hit_thing(i);
+            }
+        }
+        self.bury();
         for i in 0..self.players.len() {
             if self.players[i].standing() {
                 self.players[i].reload = self.players[i].reload.saturating_sub(1);
@@ -158,6 +344,7 @@ impl World {
             .filter(|_| self.players[i].control == Control::Human)
             .map(|(_, p)| (p.body.x, p.body.y))
             .collect();
+        let nodes = &self.nodes;
         let player = &mut self.players[i];
         player.firing = input.fire;
         if !input.lock {
@@ -169,6 +356,7 @@ impl World {
             Some(dir) => {
                 player.body.walk_while(&self.map, dir, tuning::WALK_SPEED, |from, to| {
                     together.iter().all(|&other| view::keeps_together(from, to, other))
+                        && node::clear_of(nodes, from, to)
                 });
                 player.body.walking_ticks = player.body.walking_ticks.wrapping_add(1);
             }
@@ -253,13 +441,19 @@ impl World {
         let dir = body.facing;
         let (x, y) = (cx + dx * tuning::MUZZLE, cy + dy * tuning::MUZZLE);
         // A monster closer than the muzzle would otherwise be shot straight past.
-        let close = (0..=tuning::MUZZLE)
+        let reach: Vec<_> = (0..=tuning::MUZZLE)
             .map(|d| (cx + dx * d, cy + dy * d))
             .take_while(|&(px, py)| !self.map.is_solid(px, py))
-            .find_map(|(px, py)| self.monsters.iter().position(|m| m.is_hit(px, py)));
-        if let Some(i) = close {
+            .collect();
+        let monster = reach.iter().find_map(|&(px, py)| self.monsters.iter().position(|m| m.is_hit(px, py)));
+        let node = reach.iter().find_map(|&(px, py)| self.nodes.iter().position(|n| n.is_hit(px, py)));
+        if let Some(i) = monster {
             self.monsters[i].health -= 1;
-            self.monsters.retain(|m| m.health > 0);
+            self.bury();
+        } else if let Some(i) = node {
+            self.hit_node(i);
+        } else if let Some(i) = self.scenery.thing_at(&self.map, x, y) {
+            self.hit_thing(i);
         } else if !self.map.is_solid(x, y) {
             self.bullets.push(Bullet { x, y, dir, life: tuning::BULLET_LIFE });
         }
@@ -281,7 +475,14 @@ impl World {
     }
 
     fn restart(&mut self) {
+        if !self.scenery.contents.starts.is_empty() {
+            self.map = self.scenery.reset();
+        }
+        for (node, object) in self.nodes.iter_mut().zip(self.scenery.contents.objects.iter().filter(|o| o.kind == NODE)) {
+            *node = Node::new(object);
+        }
         let mut first = Actor::new(&self.map, self.start);
+        self.map.settle(&mut first);
         for (i, player) in self.players.iter_mut().enumerate() {
             let body = if i == 0 { first.clone() } else { player::beside(&self.map, &first) };
             *player = Player { immune: tuning::RETURN_GRACE, ..Player::new(body, player.control) };
@@ -290,6 +491,7 @@ impl World {
         self.monsters.clone_from(&self.spawned);
         self.bullets.clear();
         self.deaths += 1;
+        self.changed();
     }
 
     /// Equal worlds give equal numbers; used to spot diverging games.
@@ -298,14 +500,28 @@ impl World {
         let players = self.players.iter().flat_map(Player::words);
         let bullets = self.bullets.iter().flat_map(|b| [b.x.into(), b.y.into(), b.dir.index() as i64, b.life.into()]);
         let monsters = self.monsters.iter().flat_map(Monster::words);
+        let nodes = self.nodes.iter().flat_map(Node::words);
+        let finished = [i64::from(self.finished.is_some())];
+        let level = nodes.chain(self.scenery.words()).chain(finished);
         // FNV-1a.
-        own.into_iter().chain(players).chain(bullets).chain(monsters).fold(0xcbf2_9ce4_8422_2325, |h, v| {
+        own.into_iter().chain(players).chain(bullets).chain(monsters).chain(level).fold(0xcbf2_9ce4_8422_2325, |h, v| {
             (h ^ v as u64).wrapping_mul(0x0100_0000_01b3)
         })
     }
+}
+
+/// The cells that someone's box covers, grown by a step in some direction.
+fn cells_under(body: &Actor, (dx, dy): (i32, i32)) -> BTreeSet<(i32, i32)> {
+    let (left, top) = (body.x + tuning::BOX.0, body.y + tuning::BOX.1);
+    let (right, bottom) = (left + tuning::BOX.2 - 1, top + tuning::BOX.3 - 1);
+    let columns = [left + dx.min(0), right + dx.max(0)];
+    let rows = [top + dy.min(0), bottom + dy.max(0)];
+    columns.iter().flat_map(|x| rows.map(|y| (x.div_euclid(16), y.div_euclid(16)))).collect()
 }
 
 #[cfg(test)]
 pub(crate) mod test_maps;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_level;

@@ -651,3 +651,21 @@ fn does_not_walk_into_a_wall_to_line_up() {
     w.add_monster(p.x + 100, p.y + 30);
     assert_eq!(partner::think(&w, 1).walk, None);
 }
+
+#[test]
+fn stairs_lead_to_floor_of_any_height() {
+    // One stair cell at height 0 between floors at 0 and 1.
+    let mut w = World::new(map(&[".z111"]), at_cell(0, 0));
+    walk(&mut w, Dir8::E, 100);
+    assert_eq!((corner(&w), w.players()[0].body.height), ((64, 0), 1));
+    walk(&mut w, Dir8::W, 100);
+    assert_eq!((corner(&w), w.players()[0].body.height), ((0, 0), 0));
+}
+
+#[test]
+fn partner_uses_stairs_of_either_height() {
+    let rows = ["111111111111111", "#########z#####", "..............."];
+    let mut w = with_partner(&rows, (0, 0), (14, 2));
+    let_partner_play(&mut w, 400);
+    assert_eq!(w.players()[1].body.height, 1);
+}
