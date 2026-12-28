@@ -10,6 +10,13 @@ pub struct Tile(pub [u8; 256]);
 #[derive(Clone)]
 pub struct Sprite(pub [u8; 1024]);
 
+/// Any size.
+#[derive(Clone)]
+pub struct Image {
+    pub width: usize,
+    pub pixels: Vec<u8>,
+}
+
 fn records<'a>(data: &'a [u8], record: usize, what: &'static str) -> Result<std::slice::ChunksExact<'a, u8>, DataError> {
     if data.len() % record != 0 {
         return Err(DataError::PartialRecord { what, len: data.len(), record });
@@ -22,17 +29,28 @@ pub fn decode_tiles(data: &[u8]) -> Result<Vec<Tile>, DataError> {
     Ok(records(data, 128, "tiles")?
         .map(|raw| {
             let mut px = [0u8; 256];
-            for (row, planes) in raw.chunks_exact(8).enumerate() {
-                for (plane, bytes) in planes.chunks_exact(2).enumerate() {
-                    let bits = u16::from_be_bytes([bytes[0], bytes[1]]);
-                    for x in 0..16 {
-                        px[row * 16 + x] |= ((bits >> (15 - x)) as u8 & 1) << plane;
-                    }
-                }
-            }
+            px.copy_from_slice(&planar(raw, 16));
             Tile(px)
         })
         .collect())
+}
+
+/// The same planes at another size; `width` is a multiple of eight.
+pub fn decode_images(data: &[u8], width: usize, height: usize) -> Result<Vec<Image>, DataError> {
+    let size = width / 8 * height * 4;
+    Ok(records(data, size, "images")?.map(|raw| Image { width, pixels: planar(raw, width) }).collect())
+}
+
+fn planar(raw: &[u8], width: usize) -> Vec<u8> {
+    let mut px = vec![0u8; raw.len() * 2];
+    for (row, planes) in raw.chunks_exact(width / 2).enumerate() {
+        for (plane, bytes) in planes.chunks_exact(width / 8).enumerate() {
+            for x in 0..width {
+                px[row * width + x] |= ((bytes[x / 8] >> (7 - x % 8)) & 1) << plane;
+            }
+        }
+    }
+    px
 }
 
 /// Two pixels per byte, high nibble on the left.
@@ -68,6 +86,15 @@ mod tests {
         d[0] = 0xAE;
         let s = decode_sprites(&d).unwrap();
         assert_eq!((s[0].0[0], s[0].0[1]), (10, 14));
+    }
+
+    #[test]
+    fn small_images() {
+        let mut d = [0u8; 64];
+        d[32] = 0x01; // second image, plane 0, last pixel of the first row
+        d[35] = 0x01; // plane 3
+        let i = decode_images(&d, 8, 8).unwrap();
+        assert_eq!((i.len(), i[1].width, i[1].pixels.len(), i[1].pixels[7]), (2, 8, 64, 9));
     }
 
     #[test]

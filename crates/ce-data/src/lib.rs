@@ -1,5 +1,6 @@
 //! Reads the original CD32 files. No SDL, no game logic.
 
+pub mod contents;
 mod error;
 pub mod gfx;
 pub mod level;
@@ -8,8 +9,9 @@ pub mod rnc;
 pub mod spawn;
 
 pub use error::DataError;
+use contents::Contents;
+use gfx::{Image, Sprite, Tile};
 use spawn::Spawn;
-use gfx::{Sprite, Tile};
 use level::Level;
 pub use palette::Palette;
 use std::cell::OnceCell;
@@ -26,6 +28,15 @@ const LAST_LEVEL_PALETTE: u8 = 41;
 const CHARACTER_BANKS: [u8; 6] = [6, 8, 5, 4, 1, 7];
 /// The one monster drawn so far, and its colour bank (from the program's file table).
 const MONSTER: (&str, u8) = ("LIZMAN", 15);
+/// Colour bank of nodes and bullets (from the program's file table).
+const THINGS_BANK: u8 = 10;
+/// Number of the first pickup tile, straight after the scenery.
+pub const FIRST_PICKUP: usize = 0x17C;
+/// Entries of the archive: placed objects from level A, pickup tiles from world 1.
+const ARCHIVE: &str = "SNGARC.BIN";
+const ARCHIVE_OBJECTS: usize = 7;
+const ARCHIVE_PICKUPS: usize = 23;
+const LEVEL_TABLE: &str = "LEVSDAT.BIN";
 /// File stems of the six characters.
 pub const CHARACTERS: [&str; 6] = ["NAVVIE", "THUG", "MERCENRY", "GENTLMAN", "BRIGAND", "PREACHER"];
 
@@ -35,6 +46,7 @@ fn required_files() -> impl Iterator<Item = String> {
         .chain((1..=6).map(|n| format!("LEV{n}BAK.BIN")))
         .chain(CHARACTERS.iter().map(|c| format!("{c}.BIN")))
         .chain([format!("{}.BIN", MONSTER.0), PROGRAM.to_owned()])
+        .chain([ARCHIVE, LEVEL_TABLE, "NODES.BIN", "SP8X8.BIN"].map(str::to_owned))
 }
 
 pub struct GameData {
@@ -100,7 +112,50 @@ impl GameData {
             let name = format!("LEV{n}BAK.BIN");
             tiles.extend(gfx::decode_tiles(&self.file(&name)?).map_err(|e| Self::named(&name, e))?);
         }
+        // Pickups are numbered on from the scenery.
+        tiles.resize(FIRST_PICKUP, Tile([0; 256]));
+        let world = (letter as usize - 'A' as usize) / 4;
+        let pickups = self.archived(ARCHIVE_PICKUPS + world)?;
+        tiles.extend(gfx::decode_tiles(&pickups).map_err(|e| Self::named(ARCHIVE, e))?);
         Ok(tiles)
+    }
+
+    fn archived(&self, entry: usize) -> Result<Vec<u8>, DataError> {
+        let archive = self.file(ARCHIVE)?;
+        let packed = contents::archive_entry(&archive, entry).map_err(|e| Self::named(ARCHIVE, e))?;
+        if rnc::is_packed(packed) {
+            rnc::unpack(packed).map_err(|e| Self::named(ARCHIVE, e.into()))
+        } else {
+            Ok(packed.to_vec())
+        }
+    }
+
+    /// Triggers, pickups, nodes, starts and exits.
+    pub fn contents(&self, letter: char) -> Result<Contents, DataError> {
+        let level = self.level(letter)?;
+        let index = letter as usize - 'A' as usize;
+        let placed = self.archived(ARCHIVE_OBJECTS + index)?;
+        contents::parse(&level, &self.file(LEVEL_TABLE)?, &placed, index)
+            .map_err(|e| Self::named(&format!("{letter}1CHAOS.CAS"), e))
+    }
+
+    /// 16x48: covered (0-2), opening up (3-6), then sparks (7-9).
+    pub fn nodes(&self) -> Result<Vec<Image>, DataError> {
+        self.images("NODES.BIN", 16, 48)
+    }
+
+    /// 8x8: digits from 18, shots in eight directions from 40.
+    pub fn small(&self) -> Result<Vec<Image>, DataError> {
+        self.images("SP8X8.BIN", 8, 8)
+    }
+
+    fn images(&self, name: &str, width: usize, height: usize) -> Result<Vec<Image>, DataError> {
+        gfx::decode_images(&self.file(name)?, width, height).map_err(|e| Self::named(name, e))
+    }
+
+    /// Colours of nodes and bullets.
+    pub fn things_palette(&self, letter: char) -> Result<Palette, DataError> {
+        self.palette(letter, THINGS_BANK)
     }
 
     pub fn tile_palette(&self, letter: char) -> Result<Palette, DataError> {
@@ -124,11 +179,6 @@ impl GameData {
 
     pub fn spawns(&self, letter: char) -> Result<Vec<Spawn>, DataError> {
         spawn::parse(&self.level(letter)?).map_err(|e| Self::named(&format!("{letter}1CHAOS.CAS"), e))
-    }
-
-    /// Where the player begins, in cells. Chosen by hand: where the game keeps it is not yet known.
-    pub fn start(&self, letter: char) -> Option<(u16, u16)> {
-        (letter == 'A').then_some((11, 73))
     }
 
     /// Walking frames (four for each of eight directions) and colours of a monster.
@@ -228,21 +278,35 @@ mod tests {
         assert!(matches!(data.tiles('@'), Err(DataError::NoSuchLevel('@'))));
     }
 
-    #[test]
-    fn world_four_second_half_uses_the_sixth_tileset() {
-        let t = Temp::complete("world4b");
-        fs::write(t.path().join("lev6bak.bin"), [0u8; 256]).unwrap();
-        let data = GameData::open(t.path()).unwrap();
-        assert_eq!(data.tiles('N').unwrap().len(), 8);
-        assert_eq!(data.tiles('O').unwrap().len(), 6);
-        assert_eq!(data.tiles('P').unwrap().len(), 6);
+    /// A scenery file of `n` tiles whose first pixel is colour 1.
+    fn marked(n: usize) -> Vec<u8> {
+        (0..n * 128).map(|i| if i % 128 == 0 { 0x80 } else { 0 }).collect()
     }
 
     #[test]
     fn world_four_joins_two_tilesets() {
         let t = Temp::complete("world4");
+        fs::write(t.path().join("lev6bak.bin"), marked(2)).unwrap();
         let data = GameData::open(t.path()).unwrap();
-        assert_eq!(data.tiles('A').unwrap().len(), 4);
-        assert_eq!(data.tiles('M').unwrap().len(), 8);
+        let marks = |letter| -> Vec<usize> {
+            let tiles = data.tiles(letter).unwrap();
+            (0..FIRST_PICKUP).filter(|&i| tiles[i].0[0] == 1).collect()
+        };
+        assert_eq!(marks('N'), []);
+        assert_eq!(marks('O'), [4, 5]);
+        assert_eq!(marks('P'), [4, 5]);
+    }
+
+    #[test]
+    fn pickup_tiles_follow_the_scenery() {
+        let t = Temp::complete("pickups");
+        // World 1's entry of the archive.
+        let mut archive = vec![0u8; 116];
+        archive[23 * 4 + 3] = 116;
+        archive.extend(marked(3));
+        fs::write(t.path().join("sngarc.bin"), archive).unwrap();
+        let tiles = GameData::open(t.path()).unwrap().tiles('A').unwrap();
+        assert_eq!(tiles.len(), FIRST_PICKUP + 3);
+        assert_eq!(tiles[FIRST_PICKUP].0[0], 1);
     }
 }

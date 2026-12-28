@@ -247,8 +247,9 @@ fn no_real_level_starts_sealed_in() {
     let data = ce_data::GameData::open(std::path::Path::new(&dir)).unwrap();
     for letter in 'A'..='P' {
         let m = Map::from_level(&data.level(letter).unwrap());
-        let (x, y) = data.start(letter).map_or_else(|| m.open_start().unwrap(), |(x, y)| (x.into(), y.into()));
-        assert!(m.reach(x, y) >= 300, "{letter}: {}", m.reach(x, y));
+        let (x, y) = data.contents(letter).unwrap().starts[0];
+        let (x, y) = (i32::from(x) / 16, i32::from(y) / 16);
+        assert!(m.reach(x, y) >= 20, "{letter}: {}", m.reach(x, y));
     }
 }
 

@@ -63,7 +63,7 @@ impl Scene {
             return Err("the monster file holds no sprites".into());
         }
         let spawns = data.spawns(letter as char)?;
-        let start = data.start(letter as char);
+        let start = data.contents(letter as char)?.starts.first().map(|&(x, y)| (x / 16, y / 16));
         let tiles = data.tiles(letter as char)?;
         let tile_pal = data.tile_palette(letter as char)?;
         Ok(Scene { letter, characters, level, tiles, looks, monster, monster_pal, spawns, start, tile_pal })

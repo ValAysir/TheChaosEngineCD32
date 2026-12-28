@@ -1,3 +1,4 @@
+use ce_data::contents::{Exit, When, NODE};
 use ce_data::{GameData, gfx, level::Level, rnc};
 use std::path::PathBuf;
 
@@ -108,9 +109,45 @@ fn places_the_start_and_monsters_of_level_a() {
     assert_eq!(spawns.len(), 30);
     assert!(spawns.iter().all(|s| level.cell(s.x, s.y).is_some()));
     assert!(spawns.iter().filter(|s| level.cell(s.x, s.y).unwrap().kind == 0).count() >= 15);
-    let (x, y) = data.start('A').unwrap();
-    for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-        assert_eq!(level.cell(x + dx, y + dy).unwrap().kind, 0);
-    }
     assert_eq!(data.monster('A').unwrap().0.len(), 32);
+}
+
+#[test]
+#[ignore]
+fn reads_what_level_a_holds() {
+    let data = GameData::open(&data_dir()).unwrap();
+    let a = data.contents('A').unwrap();
+    let nodes: Vec<_> = a.objects.iter().filter(|o| o.kind == NODE).collect();
+    assert_eq!(nodes.len(), 3);
+    assert!(nodes.iter().all(|n| n.health > 0), "{nodes:?}");
+    assert_eq!(a.starts[0], (152, 1234));
+    assert_eq!(a.exits, [Exit { level: 'B', entrance: 0 }]);
+    let gates: Vec<_> = a.changes.iter().filter(|c| matches!(c.when, When::Nodes { .. })).collect();
+    assert_eq!(gates.len(), 1);
+    assert_eq!(gates[0].when, When::Nodes { needed: 3, exit: 0 });
+    assert_eq!((data.nodes().unwrap().len(), data.small().unwrap().len()), (12, 164));
+}
+
+#[test]
+#[ignore]
+fn every_level_holds_together() {
+    let data = GameData::open(&data_dir()).unwrap();
+    let all: Vec<_> = ('A'..='P').map(|l| (l, data.contents(l).unwrap())).collect();
+    for (letter, c) in &all {
+        let level = data.level(*letter).unwrap();
+        for change in &c.changes {
+            assert!(usize::from(change.stamp.unsigned_abs()) < c.stamps.len(), "{letter}: {change:?}");
+            assert!(level.cell(change.x, change.y).is_some(), "{letter}: {change:?}");
+        }
+        assert!(c.triggers.iter().all(|t| level.cell(t.x, t.y).is_some()), "{letter}");
+        assert!(c.pickups.iter().all(|p| level.cell(p.x, p.y).is_some()), "{letter}");
+        for exit in &c.exits {
+            let (_, there) = all.iter().find(|(l, _)| *l == exit.level).unwrap();
+            let (x, y) = there.starts[usize::from(exit.entrance)];
+            let there = data.level(exit.level).unwrap();
+            assert!(there.cell(x / 16, y / 16).is_some(), "{letter}: {exit:?}");
+        }
+        let nodes = c.objects.iter().filter(|o| o.kind == NODE).map(|n| n.health).collect::<Vec<_>>();
+        println!("{letter}: nodes {nodes:?} starts {} exits {}", c.starts.len(), c.exits.len());
+    }
 }

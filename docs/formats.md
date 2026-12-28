@@ -78,7 +78,7 @@ An open exit is entered by walking onto a cell of kind 5 in its block.
 
 29 u32 offsets, then RNC-packed entries.
 - 7-22: objects placed on levels A-P. u16 byte length, then 20-byte records:
-  x, y (pixels, 0), strength (5), event that starts it (8), index into the level's
+  x, y (pixels, top-left, 0), health (4), event that removes it (8), index into the level's
   object kinds (11), event raised when destroyed (17).
 - 23-26: the 40 pickup tiles of worlds 1-4, same format as the scenery tiles.
 
