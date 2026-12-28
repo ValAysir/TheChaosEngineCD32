@@ -5,10 +5,10 @@ use ce_data::contents::Object;
 use ce_data::weapons::Shape;
 
 const FIRE: Input = Input { walk: None, aim: None, fire: true, lock: false, special: false, switch: false };
-const WIDE: &str = "........................................";
+pub(super) const WIDE: &str = "........................................";
 
 /// A person at a cell of this map, facing east, and one object with its sprite over another cell.
-fn meeting(rows: &[&str], person: (i32, i32), at: (i32, i32), object: Object) -> World {
+pub(super) fn meeting(rows: &[&str], person: (i32, i32), at: (i32, i32), object: Object) -> World {
     meeting_with(rows, person, at, object, |_| {})
 }
 
@@ -27,12 +27,12 @@ fn meeting_with(rows: &[&str], person: (i32, i32), at: (i32, i32), object: Objec
     w
 }
 
-fn walker(speed: u8) -> Object {
+pub(super) fn walker(speed: u8) -> Object {
     Object { kind: 21, health: 5, speed, damage: 9, ..Object::default() }
 }
 
 /// Runs until something holds; the number of ticks it took.
-fn until(w: &mut World, most: u32, input: Input, done: impl Fn(&World) -> bool) -> u32 {
+pub(super) fn until(w: &mut World, most: u32, input: Input, done: impl Fn(&World) -> bool) -> u32 {
     for t in 0..most {
         if done(w) {
             return t;

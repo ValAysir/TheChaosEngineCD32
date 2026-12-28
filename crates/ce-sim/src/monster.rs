@@ -224,6 +224,11 @@ impl Monster {
         (self.kind == COPY).then_some(self.id as usize % 2)
     }
 
+    /// The type of its shots; 0 if it has none.
+    pub(crate) fn shot(&self) -> u8 {
+        self.shot
+    }
+
     pub(crate) fn is_small(&self) -> bool {
         origin(self.kind).0 != 0
     }

@@ -1,0 +1,49 @@
+//! What made a noise in the last step. Only that it did: how it sounds is up to whoever listens.
+
+use crate::World;
+use ce_data::shop::Ability;
+
+/// More at once could not be told apart.
+const MOST: usize = 24;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Noise {
+    /// A monster fires a shot of this type.
+    Shot(u8),
+    /// A shot hits a monster.
+    Struck,
+    /// A shot hits a node or a machine that takes several.
+    Clang,
+    /// Something is destroyed or goes off.
+    Small,
+    Middle,
+    Large,
+    /// A node starts up; and that opens a way out.
+    Node,
+    Exits,
+    Coin,
+    /// Which pickup, counted from the first pickup tile.
+    Pickup(u8),
+    Ability(Ability),
+    /// Dynamite begins to burn.
+    Fuse,
+    /// This player is hurt, or falls.
+    Hurt(usize),
+    Down(usize),
+    /// Nobody can go on.
+    Over,
+}
+
+impl World {
+    /// Those of the last step.
+    pub fn noises(&self) -> &[Noise] {
+        &self.noises
+    }
+
+    pub(crate) fn noise(&mut self, noise: Noise) {
+        // The same twice in one step is only louder.
+        if self.noises.len() < MOST && !self.noises.contains(&noise) {
+            self.noises.push(noise);
+        }
+    }
+}

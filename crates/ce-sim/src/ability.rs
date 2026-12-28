@@ -3,7 +3,7 @@
 use crate::baron::BARON;
 use crate::bullet::{Look, Pictures, FINE};
 use crate::tuning::{self, VIEW};
-use crate::{Actor, Bullet, Control, Dir8, Effect, SightKind, World};
+use crate::{Actor, Bullet, Control, Dir8, Effect, Noise, SightKind, World};
 use crate::weapon;
 use ce_data::shop::Ability;
 
@@ -108,6 +108,7 @@ impl World {
         };
         self.players[i].special -= 1;
         self.players[i].rested = tuning::COMPOSED;
+        self.noise(Noise::Ability(ability));
         self.invoke(ability, i, true);
     }
 
@@ -234,10 +235,12 @@ impl World {
             }
             GadgetKind::Rocket => {
                 self.show(SightKind::Blast, (at.0, at.1 - g.rise()));
+                self.noise(Noise::Large);
                 self.splinters(g, Look::turning(Pictures::Small, 40), tuning::BURST_DAMAGE, true);
             }
             GadgetKind::Molotov => {
                 self.show(SightKind::Burst, at);
+                self.noise(Noise::Middle);
                 for (n, dir) in Dir8::ALL.into_iter().enumerate() {
                     let (dx, dy) = dir.step();
                     let far = if n % 2 == 0 { 22 } else { 15 };
@@ -254,11 +257,15 @@ impl World {
                 return g.age < tuning::FLAME;
             }
             GadgetKind::Dynamite => {
+                if g.age == g.flight.max(1) {
+                    self.noise(Noise::Fuse);
+                }
                 if g.age < g.flight + tuning::FUSE {
                     return true;
                 }
                 self.clear_screen(g.by);
                 self.show(SightKind::Blast, at);
+                self.noise(Noise::Large);
             }
             GadgetKind::Decoy => {
                 if g.age < tuning::DECOY {
@@ -328,6 +335,7 @@ impl World {
     /// Hurts monsters around a place.
     fn blast(&mut self, at: (i32, i32), reach: i32, damage: u8, by: usize) {
         self.show(SightKind::Blast, at);
+        self.noise(Noise::Large);
         self.wound(damage, by, |m| near(m.body.centre(), at, reach));
     }
 

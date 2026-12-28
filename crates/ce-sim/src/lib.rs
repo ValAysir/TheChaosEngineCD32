@@ -12,6 +12,7 @@ pub mod hire;
 mod map;
 mod monster;
 mod node;
+mod noise;
 mod party;
 pub mod partner;
 mod path;
@@ -33,6 +34,7 @@ pub use sight::{Sight, SightKind};
 pub use map::Map;
 pub use monster::Monster;
 pub use node::Node;
+pub use noise::Noise;
 pub use party::{Kit, Member, Party};
 pub use player::{Control, Deed, Player};
 
@@ -90,6 +92,8 @@ pub struct World {
     flash: u8,
     /// Only to look at.
     sights: Vec<Sight>,
+    /// Only to listen to: of the last step, so not part of what a world is.
+    noises: Vec<Noise>,
     /// What each player's character is like.
     kits: Vec<Kit>,
     /// For everything that is left to chance.
@@ -131,6 +135,7 @@ impl World {
         world.place_objects();
         world.changed();
         world.sights.clear();
+        world.noises.clear();
         world
     }
 
@@ -151,6 +156,7 @@ impl World {
             pressing: false,
             flash: 0,
             sights: Vec::new(),
+            noises: Vec::new(),
             kits: Vec::new(),
             seed: 1,
             start,
@@ -289,6 +295,7 @@ impl World {
         let before = self.map.clone();
         if self.scenery.open_exits(&mut self.map, active) {
             self.puffs(&before);
+            self.noise(Noise::Exits);
         }
         let players = self.players.iter_mut().map(|p| &mut p.body);
         let monsters = self.monsters.iter_mut().filter(|m| m.moves());
@@ -375,6 +382,7 @@ impl World {
         if node.active() {
             let (event, points, at) = (node.event, node.points, (node.x + 8, node.y + 28));
             self.show(SightKind::Node, at);
+            self.noise(Noise::Node);
             self.score(by, points);
             self.count(by, Deed::Node);
             self.raise(event);
@@ -429,6 +437,7 @@ impl World {
     fn hit_target(&mut self, target: Target) {
         let before = self.map.clone();
         if let Some(event) = self.scenery.hit(&mut self.map, target) {
+            self.noise(Noise::Middle);
             self.puffs(&before);
             self.raise(event);
             self.changed();
@@ -444,6 +453,7 @@ impl World {
             let (x, y) = dead.body.centre();
             if dead.can_be_hit() {
                 self.show(if small { SightKind::Burst } else { SightKind::Blast }, (x, y));
+                self.noise(if small { Noise::Small } else { Noise::Large });
             }
             self.score(dead.hit_by, dead.points);
             self.count(dead.hit_by, Deed::Kill);
@@ -474,6 +484,7 @@ impl World {
         (self.won, self.map_open) = (true, false);
         self.bullets.clear();
         self.gadgets.clear();
+        self.noise(Noise::Large);
         for monster in std::mem::take(&mut self.monsters) {
             self.show(SightKind::Blast, monster.body.centre());
         }
@@ -491,6 +502,7 @@ impl World {
         for coin in taken {
             self.treasure = self.treasure.saturating_add(coin.value.into());
             self.show(SightKind::Glint, (coin.x, coin.y));
+            self.noise(Noise::Coin);
         }
     }
 
@@ -504,6 +516,8 @@ impl World {
             for (x, y) in cells_under(&self.players[i].body, (0, 0)) {
                 let found = self.scenery.pickup(&self.map, x, y).filter(|&kind| self.takes(i, kind));
                 if let Some(kind) = found {
+                    let tile = usize::from(self.map.cell(x, y).unwrap_or(0) & 0x1FF);
+                    self.noise(Noise::Pickup(tile.saturating_sub(ce_data::FIRST_PICKUP) as u8));
                     self.scenery.take(&mut self.map, x, y);
                     self.score(Some(i), kind.score);
                     self.count(Some(i), deed(kind.effect));
@@ -617,6 +631,7 @@ impl World {
                 Some(p) => p.lives = 1,
                 None => {
                     (self.over, self.map_open) = (true, false);
+                    self.noise(Noise::Over);
                     return;
                 }
             }
@@ -705,6 +720,7 @@ impl World {
 
     /// One tick. `inputs[i]` drives player `i`; missing ones do nothing.
     pub fn step(&mut self, inputs: &[Input]) {
+        self.noises.clear();
         if self.finished.is_some() || self.over || self.won {
             // Explosions still come to an end.
             self.age_sights();
@@ -804,15 +820,21 @@ impl World {
             standing: people,
             people: seen,
         };
+        let mut fired = BTreeSet::new();
         for monster in &mut self.monsters {
             if frozen && monster.freezes() {
                 monster.hurt = monster.hurt.saturating_sub(1);
                 continue;
             }
-            self.bullets.extend(monster.act(&around, &mut self.seed));
+            let shots = monster.act(&around, &mut self.seed);
+            fired.extend((!shots.is_empty()).then_some(monster.shot()));
+            self.bullets.extend(shots);
             if let Some(other) = around.others.iter_mut().find(|(id, _)| *id == monster.id) {
                 other.1 = (monster.body.x, monster.body.y);
             }
+        }
+        for shot in fired {
+            self.noise(Noise::Shot(shot));
         }
     }
 
@@ -824,6 +846,7 @@ impl World {
             if b.lob.is_some() {
                 if !flies {
                     self.show(SightKind::Burst, (b.x, b.y));
+                    self.noise(Noise::Small);
                     self.strike(b, false);
                 }
                 return flies;
@@ -844,6 +867,7 @@ impl World {
         let target = self.scenery.target(&self.map, b.x, b.y, b.height).filter(|_| b.by.is_some());
         self.show(if target.is_some() { SightKind::Clang } else { SightKind::Spark }, (b.x, b.y));
         if let Some(target) = target {
+            self.noise(Noise::Clang);
             self.hit_target(target);
         }
     }
@@ -865,6 +889,7 @@ impl World {
             monster.health = monster.health.saturating_sub(b.damage.into());
             (monster.hit_by, monster.hurt, monster.awake) = (Some(by), tuning::HURT_SHOWS, true);
             b.through.push(monster.id);
+            self.noise(Noise::Struck);
             self.show(SightKind::Hit, (b.x, b.y));
             return !b.pierces;
         }
@@ -872,6 +897,7 @@ impl World {
             return false;
         };
         self.show(SightKind::Clang, (b.x, b.y));
+        self.noise(Noise::Clang);
         self.hit_node(i, Some(by));
         true
     }
@@ -973,8 +999,10 @@ impl World {
             player.firing = false;
             player.body.walking_ticks = 0;
             self.show(SightKind::Blast, at);
+            self.noise(Noise::Down(i));
         } else {
             self.show(SightKind::Hit, at);
+            self.noise(Noise::Hurt(i));
         }
     }
 
@@ -1089,6 +1117,7 @@ impl World {
         self.sights.clear();
         self.changed();
         self.sights.clear();
+        self.noises.clear();
     }
 
     /// Equal worlds give equal numbers; used to spot diverging games.
@@ -1149,6 +1178,8 @@ mod tests_growth;
 mod tests_level;
 #[cfg(test)]
 mod tests_monsters;
+#[cfg(test)]
+mod tests_noise;
 #[cfg(test)]
 mod tests_party;
 #[cfg(test)]

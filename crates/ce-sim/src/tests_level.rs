@@ -8,7 +8,7 @@ use ce_data::pickups::{Effect, PickupKind};
 const WALL: u16 = 1 << 11;
 const DOORWAY: u16 = 5 << 11;
 /// A key as the levels store it: floor of kind 6, tile 0x17C + 8.
-const KEY: u16 = 6 << 11 | (0x17C + 8);
+pub(super) const KEY: u16 = 6 << 11 | (0x17C + 8);
 const POWER: u16 = 6 << 11 | (0x17C + 12);
 
 pub(super) const OPEN: [&str; 12] = ["...................."; 12];

@@ -11,6 +11,7 @@ pub mod panel;
 pub mod pickups;
 pub mod rnc;
 pub mod shop;
+pub mod song;
 pub mod story;
 pub mod weapons;
 

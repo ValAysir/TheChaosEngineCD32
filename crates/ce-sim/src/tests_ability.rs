@@ -7,13 +7,13 @@ use super::*;
 use crate::ability::GadgetKind;
 use ce_data::contents::{Change, Exit, Object, Pickup, When};
 
-const B: Input = Input { walk: None, aim: None, fire: false, lock: false, special: true, switch: false };
+pub(super) const B: Input = Input { walk: None, aim: None, fire: false, lock: false, special: true, switch: false };
 const X: Input = Input { special: false, switch: true, ..B };
 const NOTHING: Input = Input { special: false, ..B };
 const ROOM: [&str; 14] = ["....................."; 14];
 
 /// Two characters, the first with this ability and one use of it, facing east at cell (4, 6).
-fn ready(ability: Ability) -> World {
+pub(super) fn ready(ability: Ability) -> World {
     ready_with(ability, contents((40, 40)))
 }
 
@@ -31,7 +31,7 @@ fn ready_with(ability: Ability, contents: Contents) -> World {
     w
 }
 
-fn monster(w: &mut World, x: i32, y: i32, health: u16) -> usize {
+pub(super) fn monster(w: &mut World, x: i32, y: i32, health: u16) -> usize {
     let at = at_cell(x, y);
     w.add_monster(at.0, at.1);
     let m = w.monsters.last_mut().unwrap();
@@ -39,13 +39,13 @@ fn monster(w: &mut World, x: i32, y: i32, health: u16) -> usize {
     w.monsters.len() - 1
 }
 
-fn run(w: &mut World, ticks: u32) {
+pub(super) fn run(w: &mut World, ticks: u32) {
     for _ in 0..ticks {
         w.step(&[]);
     }
 }
 
-fn node(w: &mut World, x: i32, y: i32, event: u16) {
+pub(super) fn node(w: &mut World, x: i32, y: i32, event: u16) {
     let object = Object { x: x as u16, y: y as u16, kind: NODE, health: 9, points: 50, event: event as u8, ..Object::default() };
     w.nodes.push(Node::new(&object));
 }
