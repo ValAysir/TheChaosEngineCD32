@@ -23,6 +23,12 @@ impl Seats {
         usize::from(self.second == Some(device))
     }
 
+    /// Whether Start on this controller pauses the game, rather than joining or leaving:
+    /// it does for player 1's, which is any but player 2's once two people play.
+    pub fn pauses(&self, id: u32, first_pad: Option<u32>) -> bool {
+        self.owner(Device::Pad(id)) == 0 && (self.two_people() || first_pad == Some(id))
+    }
+
     /// Start or Enter on a device: join as player 2, or leave. `first_pad` is the
     /// controller player 1 would use. Returns whether anything changed.
     pub fn toggle(&mut self, device: Device, first_pad: Option<u32>) -> bool {
@@ -62,6 +68,18 @@ pub fn next_character(current: usize, other: usize, count: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn start_pauses_for_player_one_only() {
+        let mut seats = Seats::default();
+        assert!(seats.pauses(1, Some(1)) && !seats.pauses(2, Some(1)));
+        seats.toggle(Device::Pad(2), Some(1));
+        assert!(seats.pauses(1, Some(1)) && !seats.pauses(2, Some(1)));
+        // Player 1's controller drops out and comes back with a new number.
+        assert!(!seats.unplugged(1));
+        assert!(seats.pauses(3, Some(2)) && !seats.pauses(2, Some(2)));
+        assert!(seats.toggle(Device::Pad(2), Some(2)), "player 2 can still leave");
+    }
 
     #[test]
     fn second_pad_joins_as_player_two() {

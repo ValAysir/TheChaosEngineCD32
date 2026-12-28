@@ -179,16 +179,18 @@ impl Scenery {
         self.draw(map, &change, change.stamp >= 0);
     }
 
+    /// Whether raising this would do nothing; 0 stands for no event.
+    pub fn has_happened(&self, event: u16) -> bool {
+        event == 0 || self.fired.contains(&event)
+    }
+
     /// Makes an event happen, once, with everything that follows from it.
-    /// True if any scenery may have changed.
-    pub fn raise(&mut self, map: &mut Map, event: u16) -> bool {
+    pub fn raise(&mut self, map: &mut Map, event: u16) {
         let mut todo = vec![event];
-        let mut any = false;
         while let Some(event) = todo.pop() {
             if event == 0 || !self.fired.insert(event) {
                 continue;
             }
-            any = true;
             for i in self.not_done(|when| when == When::Event(event)) {
                 self.make(map, i);
             }
@@ -206,7 +208,6 @@ impl Scenery {
                 }
             }
         }
-        any
     }
 
     /// Opens every exit that needs no more than this many nodes.

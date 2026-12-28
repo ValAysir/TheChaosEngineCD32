@@ -9,7 +9,7 @@ use ce_data::Palette;
 pub const TOP: i32 = (HEIGHT - panel::HEIGHT) as i32;
 const PIPS: u8 = 6;
 /// The stamina bar: from the left of the character's part, from the top, and its height.
-const BAR: (i32, i32, i32) = (8, 18, 4);
+const BAR: (i32, i32, i32) = (8, 18, 5);
 /// Its longest, in pixels; each stands for two points.
 const BAR_MOST: i32 = 49;
 

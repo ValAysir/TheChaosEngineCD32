@@ -3,7 +3,7 @@
 use super::test_maps::*;
 use super::tests_level::{contents, put, OPEN};
 use super::*;
-use ce_data::contents::{Change, Exit, Object, Pickup, When};
+use ce_data::contents::{Change, Exit, Object, Pickup, Trigger, When};
 use ce_data::pickups::Effect;
 
 /// The floor under these is cell 0, so `None` in the map below means taken.
@@ -229,10 +229,98 @@ fn a_person_without_lives_takes_one_from_the_computer() {
     fell(&mut w, 0);
     assert!(w.players()[0].standing() && !w.game_over());
     assert_eq!((w.players()[0].lives, w.players()[1].lives), (1, 2));
-    // The computer's last life is its own while it stands.
+    // Also its last one; it is out after that.
     w.players[1].lives = 1;
     fell(&mut w, 0);
+    assert!(!w.game_over());
+    assert_eq!((w.players()[0].lives, w.players()[1].lives, w.players()[1].standing()), (1, 0, false));
+    fell(&mut w, 0);
     assert!(w.game_over());
+}
+
+#[test]
+fn unplugging_does_not_end_a_game_with_a_life_left() {
+    let mut w = with_pickup(Effect::Token, Control::Human);
+    w.players[0].lives = 1;
+    w.players[1].lives = 1;
+    fell(&mut w, 0);
+    w.set_control(1, Control::Partner);
+    w.step(&[]);
+    assert!(!w.game_over() && w.players()[0].standing());
+}
+
+/// A wall right across the level comes down at row 6 once somebody steps on (8, 8).
+fn closing_behind() -> World {
+    let mut c = contents((40, 40));
+    c.stamps.push([Some(1 << 11); 9]);
+    c.triggers = vec![Trigger { x: 8, y: 9, event: 4, condition: 0 }];
+    c.changes = (0..7).map(|n| Change { x: n * 3, y: 5, when: When::Event(4), stamp: -3 }).collect();
+    let mut w = World::open(&level(&OPEN), 'A', c, 0);
+    w.add_player(Control::Partner);
+    w
+}
+
+#[test]
+fn nobody_comes_back_behind_a_way_that_has_closed() {
+    let mut w = closing_behind();
+    put(&mut w, 0, 8, 9);
+    put(&mut w, 1, 9, 9);
+    w.step(&[]);
+    assert!(w.map().is_solid(8 * 16, 6 * 16));
+    put(&mut w, 0, 12, 10);
+    fell(&mut w, 0);
+    assert!(w.players()[0].body.y > 7 * 16, "{:?}", w.players()[0].body);
+    // Starting again still starts at the start.
+    w.start_again();
+    assert!(w.players()[0].body.y < 5 * 16);
+}
+
+#[test]
+fn a_teleporter_moves_the_place_to_come_back_to() {
+    let mut c = contents((40, 40));
+    c.starts.push((272, 150));
+    c.exits = vec![Exit { level: 'A', entrance: 1 }];
+    c.changes = vec![Change { x: 10, y: 3, when: When::Nodes { needed: 0, exit: 0 }, stamp: -2 }];
+    let mut w = World::open(&level(&OPEN), 'A', c, 0);
+    put(&mut w, 0, 8, 3);
+    while w.players()[0].body.y < 100 {
+        w.step(&[Input { walk: Some(Dir8::E), ..Input::default() }]);
+    }
+    put(&mut w, 0, 5, 10);
+    fell(&mut w, 0);
+    assert!((w.players()[0].body.x - 240).abs() < 32, "{:?}", w.players()[0].body);
+}
+
+#[test]
+fn the_view_stays_with_the_last_to_fall() {
+    let row = ".".repeat(80);
+    let mut w = World::open(&level(&vec![row.as_str(); 40]), 'A', contents((40, 40)), 0);
+    w.add_player(Control::Human);
+    w.players[0].lives = 1;
+    w.players[1].lives = 1;
+    fell(&mut w, 1);
+    put(&mut w, 0, 70, 30);
+    let view = w.view();
+    fell(&mut w, 0);
+    assert!(w.game_over());
+    assert_eq!(w.view(), view);
+}
+
+#[test]
+fn the_bottom_of_the_map_is_above_the_panel() {
+    let row = ".".repeat(40);
+    let mut w = World::open(&level(&vec![row.as_str(); 40]), 'A', contents((40, 40)), 0);
+    put(&mut w, 0, 20, 39);
+    // The view is what shows above the panel, which covers the rest of the 256 lines.
+    assert_eq!((w.view().1 + tuning::VIEW.1, tuning::VIEW.1), (40 * 16, 256 - 24));
+}
+
+#[test]
+fn checksum_covers_what_was_brought() {
+    let mut w = with_pickup(Effect::Token, Control::Human);
+    let before = w.checksum();
+    w.brought.members[1].score = 5;
+    assert_ne!(w.checksum(), before);
 }
 
 #[test]

@@ -25,7 +25,7 @@ Or set `CHAOS_DATA` to that folder and leave `--data` off.
 | Hold facing, to strafe | left shoulder or left trigger | X |
 | Join or leave as player 2 | Start on a second controller | Enter (when player 1 has a controller) |
 | Change character | top face button (Y on Xbox) | C; V for player 2 |
-| Pause | Start on the first controller | P |
+| Pause | Start on player 1's controller | P |
 | Start the level again | Back | R |
 | Skip to another level | | `[` `]` |
 | Full screen | | F11 |
@@ -42,7 +42,7 @@ is your shared treasure.
 Food gives stamina, shown by the bar under your score. If you fall, you wait
 until your partner touches a Death Zone token, falls too, or finishes the level;
 coming back costs a life. Playing alone, you go straight back to the last token,
-or the start. When nobody has a life left, press fire for a new game. Starting
+or the start; if you have no lives, you take one of the computer's. When nobody has a life left, press fire for a new game. Starting
 the level again costs nothing. Special power is counted by the six marks on the
 panel, but there is no use for it yet. Weapon power-ups and special abilities
 stay on the floor for now.

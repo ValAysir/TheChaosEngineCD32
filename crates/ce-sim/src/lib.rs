@@ -55,6 +55,8 @@ pub struct World {
     over: bool,
     /// Where the fallen come back when nobody stands: the last token, or the start.
     back: Actor,
+    /// For the view once nobody is left.
+    last_fallen: usize,
     treasure: u32,
     /// What everyone came in with, for starting the level again.
     brought: Party,
@@ -94,6 +96,7 @@ impl World {
             finished: None,
             over: false,
             back: body,
+            last_fallen: 0,
             treasure: 0,
             brought,
         }
@@ -191,17 +194,23 @@ impl World {
 
     /// `by` is the player who set it off, if someone in particular did.
     fn raise_by(&mut self, event: u16, by: Option<usize>) {
-        if self.scenery.raise(&mut self.map, event) {
-            self.changed();
-            self.reunite(by);
+        if self.scenery.has_happened(event) {
+            return;
         }
+        self.scenery.raise(&mut self.map, event);
+        self.changed();
+        self.reunite(by);
+    }
+
+    /// The person to keep the others with: `by` if that is one, else the first still standing.
+    fn lead(&self, by: Option<usize>) -> Option<usize> {
+        let person = |p: &Player| p.standing() && p.control == Control::Human;
+        by.filter(|&i| person(&self.players[i])).or_else(|| self.players.iter().position(person))
     }
 
     /// Ways can close for good, so nobody is left on the far side of one from a person.
     fn reunite(&mut self, by: Option<usize>) {
-        let person = |p: &Player| p.standing() && p.control == Control::Human;
-        let chosen = by.filter(|&i| person(&self.players[i]));
-        let Some(lead) = chosen.or_else(|| self.players.iter().position(person)) else {
+        let Some(lead) = self.lead(by) else {
             return;
         };
         let lead = self.players[lead].body.clone();
@@ -340,8 +349,8 @@ impl World {
     fn go_back(&mut self) {
         let person = |p: &&mut Player| p.control == Control::Human;
         if self.players.iter_mut().filter(person).all(|p| p.lives == 0) {
-            // The computer gives up a life, but not the one it is playing.
-            let spare = |p: &&mut Player| p.control == Control::Partner && p.lives > u8::from(p.standing());
+            // The computer gives up a life, even its last.
+            let spare = |p: &&mut Player| p.control == Control::Partner && p.lives > 0;
             let given = self.players.iter_mut().find(spare).map(|p| p.lives -= 1).is_some();
             match self.players.iter_mut().find(person).filter(|_| given) {
                 Some(p) => p.lives = 1,
@@ -350,6 +359,14 @@ impl World {
                     return;
                 }
             }
+        }
+        // Ways close for good. If the last token is cut off from where the last one fell,
+        // they go on from there instead.
+        let fell = &self.players[self.last_fallen].body;
+        let mut from = self.back.clone();
+        self.map.settle(&mut from);
+        if !self.map.walkable(BTreeSet::from([from.cell()])).contains(&fell.cell()) {
+            self.back = fell.clone();
         }
         // Those still standing are the computer's; they come along unharmed.
         let standing: Vec<bool> = self.players.iter().map(Player::standing).collect();
@@ -384,6 +401,7 @@ impl World {
         self.scenery.arrive(entrance);
         let mut first = Actor::new(&self.map, self.scenery.start(entrance));
         self.map.settle(&mut first);
+        self.back = first.clone();
         for (n, p) in self.players.iter_mut().filter(|p| p.standing()).enumerate() {
             let facing = p.body.facing;
             p.body = Actor { facing, ..if n == 0 { first.clone() } else { player::beside(&self.map, &first) } };
@@ -545,13 +563,14 @@ impl World {
     }
 
     fn hurt(&mut self) {
-        for player in self.players.iter_mut().filter(|p| p.standing()) {
+        for (i, player) in self.players.iter_mut().enumerate().filter(|(_, p)| p.standing()) {
             player.immune = player.immune.saturating_sub(1);
             if player.immune == 0 && self.monsters.iter().any(|m| m.touches(&player.body)) {
                 player.immune = tuning::IMMUNITY;
                 player.health = player.health.saturating_sub(1);
                 if player.health == 0 {
                     player.out = true;
+                    self.last_fallen = i;
                     player.lives = player.lives.saturating_sub(1);
                     player.firing = false;
                     player.body.walking_ticks = 0;
@@ -650,9 +669,10 @@ impl World {
 
     /// Equal worlds give equal numbers; used to spot diverging games.
     pub fn checksum(&self) -> u64 {
-        let own = [self.players.len() as i64, self.bullets.len() as i64, self.treasure.into(), self.over.into()]
+        let own = [self.last_fallen as i64, self.players.len() as i64, self.bullets.len() as i64, self.treasure.into(), self.over.into()]
             .into_iter()
-            .chain(self.back.words());
+            .chain(self.back.words())
+            .chain(self.brought.words());
         let players = self.players.iter().flat_map(Player::words);
         let bullets = self.bullets.iter().flat_map(|b| [b.x.into(), b.y.into(), b.dir.index() as i64, b.height.into(), b.life.into()]);
         let monsters = self.monsters.iter().flat_map(Monster::words);

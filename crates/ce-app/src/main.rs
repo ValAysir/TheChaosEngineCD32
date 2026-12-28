@@ -218,8 +218,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         world.start_again();
                         ready = READY_TICKS;
                     }
-                    // On the first character's controller, Start pauses.
-                    Button::Start if pads.first() == Some(which.raw()) => paused = !paused,
+                    Button::Start if seats.pauses(which.raw(), pads.first()) => paused = !paused,
                     Button::Start => {
                         if seats.toggle(Device::Pad(which.raw()), pads.first()) {
                             world.set_control(1, control(&seats));

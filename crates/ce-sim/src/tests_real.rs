@@ -105,6 +105,13 @@ fn plays_through(mut w: World, mut seed: u32, careful: bool) -> bool {
     // Going round and round by teleporter is no progress.
     let mut rides = 0;
     for _ in 0..400 {
+        let here = w.players[0].body.cell();
+        // Falling here must not mean coming back somewhere cut off from here.
+        let mut fallen = w.clone();
+        fallen.players[0].out = true;
+        fallen.go_back();
+        let back = fallen.players[0].body.cell();
+        assert!(back == here || w.map.walkable(BTreeSet::from([back])).contains(&here), "{back:?} to {here:?}");
         let mut c = choices(&w);
         if c.doors.iter().any(|(e, _)| e.level > w.scenery.letter) {
             return true;
