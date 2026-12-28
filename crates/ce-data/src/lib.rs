@@ -72,12 +72,13 @@ impl GameData {
 
     pub fn tiles(&self, letter: char) -> Result<Vec<Tile>, DataError> {
         check_letter(letter)?;
-        // World four's 380 tiles are split over two files. LEV5 versus LEV6 is inferred.
+        // World four's 380 tiles are split over two files; the second differs by half-world.
         let sets: &[u8] = match letter {
             'A'..='D' => &[1],
             'E'..='H' => &[2],
             'I'..='L' => &[3],
-            _ => &[4, 5],
+            'M' | 'N' => &[4, 5],
+            _ => &[4, 6],
         };
         let mut tiles = Vec::new();
         for n in sets {
@@ -167,6 +168,16 @@ mod tests {
         let data = GameData::open(t.path()).unwrap();
         assert!(matches!(data.level('Q'), Err(DataError::NoSuchLevel('Q'))));
         assert!(matches!(data.tiles('@'), Err(DataError::NoSuchLevel('@'))));
+    }
+
+    #[test]
+    fn world_four_second_half_uses_the_sixth_tileset() {
+        let t = Temp::complete("world4b");
+        fs::write(t.path().join("lev6bak.bin"), [0u8; 256]).unwrap();
+        let data = GameData::open(t.path()).unwrap();
+        assert_eq!(data.tiles('N').unwrap().len(), 8);
+        assert_eq!(data.tiles('O').unwrap().len(), 6);
+        assert_eq!(data.tiles('P').unwrap().len(), 6);
     }
 
     #[test]
