@@ -214,9 +214,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             owed -= TICK;
         }
 
-        let player = world.player();
+        let lead = &world.players()[0];
+        let player = &lead.body;
         // The flash frames are standing poses, so only use them when standing.
-        let index = player.frame(world.flash() && player.walking_ticks == 0);
+        let index = player.frame(lead.flash() && player.walking_ticks == 0);
         let sprite = scene.sprites.get(index).unwrap_or(&scene.sprites[0]);
         let pos = (player.x, player.y);
         let mut drawn: Vec<Drawn> = world
@@ -245,8 +246,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             canvas.copy(&texture, None, Some(dst))?;
         }
         canvas.present();
-        if world.health() != shown_health {
-            shown_health = world.health();
+        if world.players()[0].health != shown_health {
+            shown_health = world.players()[0].health;
             canvas.window_mut().set_title(&format!("Chaos Engine - health {shown_health}"))?;
         }
         // A minimised window may not wait for vsync; do not spin.

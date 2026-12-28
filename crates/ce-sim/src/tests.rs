@@ -1,0 +1,401 @@
+use super::test_maps::*;
+use super::*;
+
+fn walk(world: &mut World, dir: Dir8, ticks: u32) {
+    for _ in 0..ticks {
+        world.step(&[Input { walk: Some(dir), ..Input::default() }]);
+    }
+}
+
+/// Top-left of the collision box.
+fn corner(w: &World) -> (i32, i32) {
+    (w.players()[0].body.x + tuning::BOX.0, w.players()[0].body.y + tuning::BOX.1)
+}
+
+#[test]
+fn stops_at_solid() {
+    let mut w = World::new(map(&["...#."]), at_cell(0, 0));
+    walk(&mut w, Dir8::E, 50);
+    assert_eq!(corner(&w), (32, 0)); // box 16 wide, wall starts at 48
+}
+
+#[test]
+fn slides_along_wall_on_diagonal() {
+    let mut w = World::new(map(&["..#", "..#", "..#", "..#"]), at_cell(1, 0));
+    walk(&mut w, Dir8::SE, 10);
+    assert_eq!(corner(&w), (16, 20));
+}
+
+#[test]
+fn cannot_leave_map() {
+    let mut w = World::new(map(&["..", ".."]), at_cell(0, 0));
+    walk(&mut w, Dir8::NW, 10);
+    assert_eq!(corner(&w), (0, 0));
+    walk(&mut w, Dir8::SE, 100);
+    assert_eq!(corner(&w), (16, 18)); // box bottom at 32
+}
+
+#[test]
+fn cannot_step_to_other_height() {
+    let mut w = World::new(map(&["..11"]), at_cell(0, 0));
+    walk(&mut w, Dir8::E, 50);
+    assert_eq!(corner(&w), (16, 0));
+    assert_eq!(w.players()[0].body.height, 0);
+}
+
+#[test]
+fn stairs_change_height_both_ways() {
+    let mut w = World::new(map(&["..zs11"]), at_cell(0, 0));
+    walk(&mut w, Dir8::E, 100);
+    assert_eq!((corner(&w), w.players()[0].body.height), ((80, 0), 1));
+    walk(&mut w, Dir8::W, 100);
+    assert_eq!((corner(&w), w.players()[0].body.height), ((0, 0), 0));
+}
+
+#[test]
+fn starts_at_the_height_of_its_cell() {
+    let w = World::new(map(&["11"]), at_cell(0, 0));
+    assert_eq!(w.players()[0].body.height, 1);
+}
+
+fn one(w: &mut World, input: Input) {
+    w.step(&[input]);
+}
+
+#[test]
+fn aim_overrides_walk_for_facing() {
+    let mut w = World::new(map(&["....", "...."]), at_cell(1, 0));
+    one(&mut w, Input { walk: Some(Dir8::E), aim: Some(Dir8::N), ..Input::default() });
+    assert_eq!(w.players()[0].body.facing, Dir8::N);
+    assert_eq!(corner(&w).0, 18); // still walked east
+    assert!(!w.players()[0].firing, "the right stick only turns");
+    one(&mut w, Input { walk: Some(Dir8::W), ..Input::default() });
+    assert_eq!(w.players()[0].body.facing, Dir8::W);
+    assert!(!w.players()[0].firing);
+}
+
+#[test]
+fn lock_keeps_facing() {
+    let mut w = World::new(map(&["....", "...."]), at_cell(1, 0));
+    one(&mut w, Input { walk: Some(Dir8::E), ..Input::default() });
+    one(&mut w, Input { walk: Some(Dir8::W), aim: Some(Dir8::N), lock: true, ..Input::default() });
+    assert_eq!(w.players()[0].body.facing, Dir8::E);
+}
+
+#[test]
+fn fire_alone_keeps_facing() {
+    let mut w = World::new(map(&["....", "...."]), at_cell(1, 0));
+    one(&mut w, Input { walk: Some(Dir8::E), ..Input::default() });
+    one(&mut w, Input { fire: true, ..Input::default() });
+    assert_eq!(w.players()[0].body.facing, Dir8::E);
+    assert!(w.players()[0].firing);
+}
+
+#[test]
+fn frame_numbers() {
+    let mut w = World::new(map(&["......", "......"]), at_cell(1, 0));
+    one(&mut w, Input { walk: Some(Dir8::N), ..Input::default() });
+    one(&mut w, Input::default());
+    assert_eq!(w.players()[0].body.frame(false), 0);
+    one(&mut w, Input { walk: Some(Dir8::E), ..Input::default() });
+    assert_eq!(w.players()[0].body.frame(false), 16);
+    for _ in 0..6 {
+        one(&mut w, Input { walk: Some(Dir8::E), ..Input::default() });
+    }
+    assert_eq!(w.players()[0].body.frame(false), 17);
+    one(&mut w, Input { walk: Some(Dir8::W), ..Input::default() });
+    assert_eq!(w.players()[0].body.frame(true), 46);
+}
+
+const FIRE: Input = Input { walk: None, aim: None, fire: true, lock: false };
+const LONG: &str = "..............................";
+
+fn run(w: &mut World, input: Input, ticks: u32) {
+    for _ in 0..ticks {
+        w.step(&[input]);
+    }
+}
+
+/// A player at the left of a row, facing east.
+fn shooter(rows: &[&str]) -> World {
+    let mut w = World::new(map(rows), at_cell(0, 0));
+    run(&mut w, Input { walk: Some(Dir8::E), ..Input::default() }, 1);
+    w
+}
+
+#[test]
+fn held_fire_shoots_every_ten_ticks() {
+    let mut w = shooter(&[LONG, LONG]);
+    run(&mut w, FIRE, 1);
+    assert_eq!(w.bullets().len(), 1);
+    run(&mut w, FIRE, 9);
+    assert_eq!(w.bullets().len(), 1);
+    run(&mut w, FIRE, 1);
+    assert_eq!(w.bullets().len(), 2);
+}
+
+#[test]
+fn fire_without_aim_uses_facing() {
+    let mut w = shooter(&[LONG, LONG]);
+    run(&mut w, FIRE, 1);
+    let b = w.bullets()[0].clone();
+    assert_eq!(b.dir, Dir8::E);
+    run(&mut w, Input::default(), 2);
+    assert_eq!((w.bullets()[0].x - b.x, w.bullets()[0].y - b.y), (12, 0));
+}
+
+#[test]
+fn bullet_stops_at_wall() {
+    let mut w = shooter(&["...#......", ".........."]);
+    // Starts at x 22; the wall begins at 48, five ticks of 6 away.
+    run(&mut w, FIRE, 1);
+    run(&mut w, Input::default(), 4);
+    assert_eq!(w.bullets().len(), 1);
+    run(&mut w, Input::default(), 1);
+    assert!(w.bullets().is_empty());
+}
+
+#[test]
+fn bullet_removed_at_map_edge() {
+    let mut w = World::new(map(&["....", "...."]), at_cell(0, 0));
+    run(&mut w, Input { aim: Some(Dir8::W), fire: true, ..Input::default() }, 1);
+    run(&mut w, Input::default(), 2);
+    assert!(w.bullets().is_empty());
+}
+
+#[test]
+fn bullet_expires() {
+    let mut w = shooter(&["........................................"; 2]);
+    run(&mut w, FIRE, 1);
+    run(&mut w, Input::default(), 39);
+    assert_eq!(w.bullets().len(), 1);
+    run(&mut w, Input::default(), 1);
+    assert!(w.bullets().is_empty());
+}
+
+fn idle(w: &mut World, ticks: u32) {
+    run(w, Input::default(), ticks);
+}
+
+#[test]
+fn sleeps_until_near() {
+    let mut w = World::new(map(&[LONG, LONG]), at_cell(0, 0));
+    w.add_monster(at_cell(20, 0).0, at_cell(20, 0).1);
+    idle(&mut w, 10);
+    assert_eq!(w.monsters()[0].body.x, at_cell(20, 0).0);
+    w.add_monster(at_cell(8, 0).0, at_cell(8, 0).1);
+    idle(&mut w, 10);
+    assert_eq!(w.monsters()[1].body.x, at_cell(8, 0).0 - 10);
+    assert_eq!(w.monsters()[1].body.facing, Dir8::W);
+}
+
+#[test]
+fn does_not_walk_through_walls() {
+    let mut w = World::new(map(&["..#....", "..#....", "..#...."]), at_cell(0, 0));
+    let (x, y) = at_cell(5, 0);
+    w.add_monster(x, y);
+    idle(&mut w, 200);
+    assert_eq!(w.monsters()[0].body.x + tuning::BOX.0, 48);
+}
+
+#[test]
+fn three_hits_kill() {
+    let mut w = shooter(&[LONG, LONG]);
+    let (x, y) = at_cell(8, 0);
+    w.add_monster(x, y);
+    for hits in 1..=3 {
+        run(&mut w, FIRE, 1);
+        idle(&mut w, 19);
+        assert_eq!(w.monsters().len(), usize::from(hits < 3), "after {hits}");
+    }
+    assert!(w.bullets().is_empty());
+}
+
+#[test]
+fn a_monster_on_top_of_the_player_can_be_shot() {
+    let mut w = shooter(&[LONG, LONG]);
+    let (x, y) = (w.players()[0].body.x, w.players()[0].body.y);
+    w.add_monster(x, y);
+    run(&mut w, FIRE, 1);
+    assert_eq!(w.monsters()[0].health, 2);
+    assert!(w.bullets().is_empty());
+}
+
+#[test]
+fn point_blank_shots_do_not_pass_through_walls() {
+    let mut w = World::new(map(&["....", "####", "....", "...."]), at_cell(1, 0));
+    let (x, y) = at_cell(1, 2);
+    w.add_monster(x, y);
+    run(&mut w, Input { aim: Some(Dir8::S), fire: true, ..Input::default() }, 40);
+    assert_eq!(w.monsters()[0].health, 3);
+}
+
+#[test]
+fn start_is_in_the_largest_area_nearest_the_middle() {
+    // A two-cell pocket in the middle, a large room to the right.
+    let m = map(&["#####....", "#..##....", "#####....", "#####...."]);
+    assert_eq!(m.reach(1, 1), 2);
+    assert_eq!(m.reach(5, 0), 16);
+    assert_eq!(m.open_start(), Some((5, 2)));
+    assert_eq!(map(&["##"]).open_start(), None);
+}
+
+#[test]
+#[ignore]
+fn no_real_level_starts_sealed_in() {
+    let dir = std::env::var_os("CHAOS_DATA").expect("set CHAOS_DATA");
+    let data = ce_data::GameData::open(std::path::Path::new(&dir)).unwrap();
+    for letter in 'A'..='P' {
+        let m = Map::from_level(&data.level(letter).unwrap());
+        let (x, y) = data.start(letter).map_or_else(|| m.open_start().unwrap(), |(x, y)| (x.into(), y.into()));
+        assert!(m.reach(x, y) >= 300, "{letter}: {}", m.reach(x, y));
+    }
+}
+
+#[test]
+fn touch_hurts_once_per_immunity() {
+    let mut w = World::new(map(&[LONG, LONG]), at_cell(2, 0));
+    let (x, y) = at_cell(2, 0);
+    w.add_monster(x, y);
+    idle(&mut w, 1);
+    assert_eq!(w.players()[0].health, 19);
+    idle(&mut w, 24);
+    assert_eq!(w.players()[0].health, 19);
+    idle(&mut w, 1);
+    assert_eq!(w.players()[0].health, 18);
+}
+
+#[test]
+fn death_resets_level() {
+    let mut w = World::new(map(&[LONG, LONG]), at_cell(2, 0));
+    let (x, y) = at_cell(4, 0);
+    w.add_monster(x, y);
+    let fresh = w.clone();
+    // 20 touches, 25 ticks apart, then the reset.
+    idle(&mut w, 600);
+    assert!(w.deaths() >= 1);
+    let mut w = fresh;
+    while w.deaths() == 0 {
+        idle(&mut w, 1);
+    }
+    assert_eq!(w.players()[0].health, 20);
+    assert_eq!(w.players()[0].body.x, at_cell(2, 0).0);
+    assert_eq!(w.monsters()[0].body.x, x);
+    assert!(w.bullets().is_empty());
+}
+
+#[test]
+fn same_inputs_same_checksum_including_clone() {
+    let mut a = World::new(map(&["....", "..#.", "...."]), at_cell(0, 0));
+    let mut b = a.clone();
+    let start = a.checksum();
+    walk(&mut a, Dir8::SE, 9);
+    assert_ne!(a.checksum(), start);
+    walk(&mut b, Dir8::SE, 9);
+    assert_eq!(a.checksum(), b.checksum());
+}
+
+/// Two people side by side on a wide map.
+fn pair(rows: &[&str]) -> World {
+    let mut w = World::new(map(rows), at_cell(4, 0));
+    assert_eq!(w.add_player(Control::Human), Some(1));
+    w
+}
+
+fn go(dir: Dir8) -> Input {
+    Input { walk: Some(dir), ..Input::default() }
+}
+
+#[test]
+fn a_joining_player_appears_beside_the_first() {
+    let mut w = pair(&[LONG, LONG]);
+    let gap = w.players()[1].body.x - w.players()[0].body.x;
+    assert!(gap != 0 && gap.abs() <= 24, "{gap}");
+    assert_eq!(w.add_player(Control::Human), Some(2));
+    assert_eq!(w.add_player(Control::Human), None);
+    w.remove_player(2);
+    w.remove_player(1);
+    w.remove_player(0); // the last one stays
+    assert_eq!(w.players().len(), 1);
+}
+
+#[test]
+fn each_player_follows_own_input() {
+    let mut w = pair(&[LONG, LONG]);
+    let (a, b) = (w.players()[0].body.x, w.players()[1].body.x);
+    w.step(&[go(Dir8::W), go(Dir8::E)]);
+    assert_eq!((w.players()[0].body.x - a, w.players()[1].body.x - b), (-2, 2));
+    w.step(&[]);
+    assert_eq!(w.players()[1].body.x - b, 2);
+}
+
+#[test]
+fn monsters_chase_the_nearest_player_still_in() {
+    let mut w = pair(&[LONG, LONG]);
+    for _ in 0..80 {
+        w.step(&[Input::default(), go(Dir8::E)]);
+    }
+    let (x, y) = at_cell(12, 0);
+    w.add_monster(x, y);
+    w.step(&[]);
+    assert_eq!(w.monsters()[0].body.facing, Dir8::E);
+    assert_eq!(w.monsters()[0].body.x, x + 1);
+}
+
+#[test]
+fn a_downed_player_returns_beside_the_other() {
+    let mut w = pair(&[LONG, LONG]);
+    for _ in 0..30 {
+        w.step(&[Input::default(), go(Dir8::E)]);
+    }
+    let m = w.players()[1].body.clone();
+    w.add_monster(m.x, m.y);
+    while w.players()[1].out == 0 {
+        w.step(&[]);
+    }
+    w.monsters.clear();
+    for _ in 0..149 {
+        w.step(&[Input::default(), go(Dir8::E)]);
+    }
+    assert!(w.players()[1].out > 0);
+    w.step(&[]);
+    let p = &w.players()[1];
+    assert_eq!((p.out, p.health, p.immune), (0, 20, 100));
+    assert!((p.body.x - w.players()[0].body.x).abs() <= 24);
+    assert_eq!(w.deaths(), 0);
+}
+
+#[test]
+fn level_restarts_only_when_all_are_out() {
+    let mut w = pair(&[LONG, LONG]);
+    w.players[0].health = 1;
+    w.players[1].health = 1;
+    w.players[0].immune = 0;
+    let p = w.players()[0].body.clone();
+    w.add_monster(p.x, p.y);
+    for _ in 0..10 {
+        w.step(&[]);
+    }
+    assert_eq!(w.deaths(), 1);
+    assert!(w.players().iter().all(|p| p.out == 0 && p.health == 20));
+}
+
+#[test]
+fn bullets_ignore_players() {
+    let mut w = pair(&[LONG, LONG]);
+    w.players[0].body.facing = Dir8::E;
+    for _ in 0..12 {
+        w.step(&[FIRE]);
+    }
+    assert!(w.bullets().iter().any(|b| b.x > w.players()[1].body.x + 32));
+    assert_eq!(w.players()[1].health, 20);
+}
+
+#[test]
+fn checksum_covers_every_player() {
+    let a = pair(&[LONG, LONG]);
+    let mut b = a.clone();
+    assert_eq!(a.checksum(), b.checksum());
+    b.players[1].health -= 1;
+    assert_ne!(a.checksum(), b.checksum());
+}

@@ -21,3 +21,8 @@ pub const WAKE_DISTANCE: i32 = 160;
 /// Player health, and ticks of safety after a touch.
 pub const PLAYER_HEALTH: u8 = 20;
 pub const IMMUNITY: u8 = 25;
+/// Players: most at once, how far apart a newcomer appears, how long one is out, and grace after.
+pub const MAX_PLAYERS: usize = 3;
+pub const BESIDE: i32 = 20;
+pub const OUT_TICKS: u8 = 150;
+pub const RETURN_GRACE: u8 = 100;

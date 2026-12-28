@@ -1,0 +1,34 @@
+use super::*;
+use ce_data::level::Level;
+
+/// Rows of: `.` floor, `#` wall, `1` floor at height 1, `s` stairs to height 1, `z` stairs to height 0.
+pub fn map(rows: &[&str]) -> Map {
+    let cells = rows
+        .iter()
+        .flat_map(|r| r.chars())
+        .map(|c| match c {
+            '.' => 0,
+            '#' => 1 << 11,
+            '1' => 1 << 9,
+            's' => 2 << 11 | 1 << 9,
+            'z' => 2 << 11,
+            _ => panic!("unknown cell {c}"),
+        })
+        .collect();
+    let mut file = 64u32.to_be_bytes().to_vec();
+    file.resize(64, 0);
+    let (w, h) = (rows[0].len() as u16, rows.len() as u16);
+    for v in [w, h, 0] {
+        file.extend(v.to_be_bytes());
+    }
+    let cells: Vec<u16> = cells;
+    for c in cells {
+        file.extend(c.to_be_bytes());
+    }
+    Map::from_level(&Level::parse(&file).unwrap())
+}
+
+/// Where to put a sprite so that its box starts at this cell's top-left.
+pub fn at_cell(x: i32, y: i32) -> (i32, i32) {
+    (x * 16 - tuning::BOX.0, y * 16 - tuning::BOX.1)
+}
