@@ -75,7 +75,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let sdl = sdl3::init()?;
     let video = sdl.video()?;
     let gamepads = sdl.gamepad()?;
-    let window = video.window("Chaos Engine", 1280, 1024).position_centered().resizable().build()?;
+    let desktop = video.get_primary_display().and_then(|d| d.get_usable_bounds());
+    let zoom = desktop.map_or(3, |r| scale::initial_scale(r.width(), r.height()));
+    // High pixel density: otherwise a scaled desktop stretches, and so blurs, the picture.
+    let window = video
+        .window("Chaos Engine", WIDTH as u32 * zoom, HEIGHT as u32 * zoom)
+        .position_centered()
+        .resizable()
+        .high_pixel_density()
+        .build()?;
     let mut canvas = window.into_canvas();
     // SAFETY: the renderer is alive for as long as `canvas`.
     let vsync = unsafe { sdl3::sys::render::SDL_SetRenderVSync(canvas.raw(), 1) };

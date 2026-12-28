@@ -1,0 +1,40 @@
+# Chaos Engine port
+
+A new program for playing the Amiga CD32 version of The Chaos Engine.
+You supply your own game files; none are included here.
+
+So far (stage 1 of 6) it shows any level with a character you can walk around.
+There is no collision, animation, shooting, monsters or sound yet.
+
+## Run
+
+    cargo run --release -p ce-app -- --data "F:\Projects\Chaos Engine\ChaosEngine CD32"
+
+Or set `CHAOS_DATA` to that folder and leave `--data` off.
+
+## Controls
+
+| Action | Controller | Keyboard |
+|--------|------------|----------|
+| Walk | left stick or d-pad | arrow keys |
+| Previous / next level | shoulder buttons | `[` `]` |
+| Change character | top face button (Y on Xbox) | C |
+| Full screen | | F11 |
+| Quit | | Esc |
+
+## Building
+
+Needs Rust 1.85 or newer, CMake and a C compiler (SDL3 is built from source).
+
+- **Windows:** Rust (MSVC toolchain), Visual Studio Build Tools with the
+  "Desktop development with C++" workload, and CMake on PATH.
+- **Linux:** CMake, gcc or clang, and SDL's development packages. On Ubuntu:
+  `libasound2-dev libpulse-dev libx11-dev libxext-dev libxrandr-dev
+  libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev
+  libxkbcommon-dev libwayland-dev wayland-protocols libegl1-mesa-dev
+  libgl1-mesa-dev libdbus-1-dev libudev-dev libdecor-0-dev`
+
+## Tests
+
+    cargo test
+    cargo test -- --include-ignored    # also needs CHAOS_DATA

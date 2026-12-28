@@ -10,6 +10,15 @@ pub struct Viewport {
     pub h: u32,
 }
 
+/// Room left for the window's title bar and borders.
+const DECORATION: u32 = 48;
+
+/// Scale for the opening window, given the desktop area not used by taskbars.
+pub fn initial_scale(usable_w: u32, usable_h: u32) -> u32 {
+    let h = usable_h.saturating_sub(DECORATION);
+    (usable_w / WIDTH as u32).min(h / HEIGHT as u32).max(1)
+}
+
 /// Largest whole-number scale that fits, centred. Below 1x the frame is cropped.
 pub fn fit(win_w: u32, win_h: u32) -> Option<Viewport> {
     if win_w == 0 || win_h == 0 {
@@ -26,6 +35,14 @@ mod tests {
 
     fn vp(x: i32, y: i32, w: u32, h: u32) -> Option<Viewport> {
         Some(Viewport { x, y, w, h })
+    }
+
+    #[test]
+    fn opening_window_fits_the_desktop() {
+        assert_eq!(initial_scale(1920, 1040), 3); // 1080p less a taskbar
+        assert_eq!(initial_scale(2560, 1400), 5);
+        assert_eq!(initial_scale(1366, 728), 2);
+        assert_eq!(initial_scale(200, 100), 1);
     }
 
     #[test]
