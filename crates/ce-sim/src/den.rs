@@ -32,6 +32,8 @@ pub(crate) struct DenState {
     /// Ticks until it does the next thing.
     wait: u16,
     covers: [Option<Cover>; 9],
+    /// Finished, and cleared away.
+    done: bool,
 }
 
 impl DenState {
@@ -45,29 +47,39 @@ impl DenState {
                     *cover = stamp[n].and_then(|drawn| Some(Cover { under: laid.cell(x, y)?, drawn }));
                 }
             }
-            DenState { thing: i, left: den.count, phase: Phase::Shut, wait: den.first, covers }
+            DenState { thing: i, left: den.count, phase: Phase::Shut, wait: den.first, covers, done: false }
         })
         .collect()
     }
 
-    /// Draws a stamp, or puts back what was there unless it has changed since.
-    fn paint(&mut self, map: &mut Map, contents: &Contents, look: Option<Broken>) {
-        let thing = &contents.things[self.thing];
-        for (n, cover) in self.covers.iter_mut().enumerate() {
-            let (x, y) = (i32::from(thing.x) + n as i32 % 3, i32::from(thing.y) + n as i32 / 3);
-            let Some(now) = map.cell(x, y) else {
+    pub fn words(&self) -> impl Iterator<Item = i64> + '_ {
+        let covers = self.covers.iter().map(|c| c.map_or(-1, |c| i64::from(c.under) << 16 | i64::from(c.drawn)));
+        [self.left.map_or(-1, i64::from), self.phase as i64, self.wait.into(), self.done.into()].into_iter().chain(covers)
+    }
+}
+
+impl World {
+    /// Draws a den's stamp, or puts back what was there unless it has changed since.
+    fn paint(&mut self, i: usize, look: Option<Broken>) {
+        let contents = self.scenery.contents.clone();
+        let thing = &contents.things[self.dens[i].thing];
+        for n in 0..9 {
+            let (x, y) = (i32::from(thing.x) + n % 3, i32::from(thing.y) + n / 3);
+            let n = n as usize;
+            let Some(now) = self.map.cell(x, y) else {
                 continue;
             };
             match look {
                 Some(Broken::Stamp(stamp)) => {
                     if let Some(drawn) = contents.stamps.get(usize::from(stamp)).and_then(|s| s[n]) {
-                        *cover = Some(Cover { under: cover.filter(|c| c.drawn == now).map_or(now, |c| c.under), drawn });
-                        map.set(x, y, drawn);
+                        let under = self.under(x, y, now);
+                        self.dens[i].covers[n] = Some(Cover { under, drawn });
+                        self.map.set(x, y, drawn);
                     }
                 }
                 Some(Broken::Bare) => {
-                    if let Some(c) = cover.take().filter(|c| c.drawn == now) {
-                        map.set(x, y, c.under);
+                    if let Some(c) = self.dens[i].covers[n].take().filter(|c| c.drawn == now) {
+                        self.map.set(x, y, c.under);
                     }
                 }
                 Some(Broken::AsItWas) | None => {}
@@ -75,13 +87,32 @@ impl DenState {
         }
     }
 
-    pub fn words(&self) -> impl Iterator<Item = i64> + '_ {
-        let covers = self.covers.iter().map(|c| c.map_or(-1, |c| i64::from(c.under) << 16 | i64::from(c.drawn)));
-        [self.left.map_or(-1, i64::from), self.phase as i64, self.wait.into()].into_iter().chain(covers)
+    /// What is beneath whatever dens have drawn at a cell. Some dens share a place.
+    fn under(&self, x: i32, y: i32, now: u16) -> u16 {
+        let shown = self.dens.iter().filter_map(|d| {
+            let thing = &self.scenery.contents.things[d.thing];
+            let (dx, dy) = (x - i32::from(thing.x), y - i32::from(thing.y));
+            let inside = (0..3).contains(&dx) && (0..3).contains(&dy);
+            d.covers[if inside { (dy * 3 + dx) as usize } else { return None }]
+        });
+        shown.filter(|c| c.drawn == now).map(|c| c.under).next().unwrap_or(now)
     }
-}
 
-impl World {
+    /// A den that was broken takes everything it had drawn with it, whatever it was doing.
+    fn clear_broken(&mut self, i: usize) {
+        if self.dens[i].done || !self.scenery.is_finished(self.dens[i].thing) {
+            return;
+        }
+        self.dens[i].done = true;
+        let contents = self.scenery.contents.clone();
+        let thing = &contents.things[self.dens[i].thing];
+        if thing.broken != Broken::AsItWas || self.dens[i].phase != Phase::Shut {
+            self.paint(i, Some(Broken::Bare));
+            self.changed_at((i32::from(thing.x) * 16, i32::from(thing.y) * 16));
+        }
+        self.dens[i].phase = Phase::Shut;
+    }
+
     /// Lets every den near the screen do its next thing.
     pub(crate) fn tend_dens(&mut self) {
         let contents = self.scenery.contents.clone();
@@ -95,12 +126,7 @@ impl World {
             let (x, y) = (i32::from(thing.x) * 16, i32::from(thing.y) * 16);
             let near = (vx - DEN_NEAR..vx + VIEW.0).contains(&x) && (vy - DEN_NEAR..vy + VIEW.1).contains(&y);
             if !self.scenery.is_awake(state.thing) {
-                // Shot to pieces while it stood open.
-                if state.phase != Phase::Shut {
-                    self.dens[i].phase = Phase::Shut;
-                    self.dens[i].paint(&mut self.map, &contents, Some(Broken::Bare));
-                    self.changed_at((x, y));
-                }
+                self.clear_broken(i);
                 continue;
             }
             if !near {
@@ -122,7 +148,7 @@ impl World {
                     }
                     self.dens[i].phase = Phase::Opening;
                     self.dens[i].wait = DEN_GAP;
-                    self.dens[i].paint(&mut self.map, &contents, den.open);
+                    self.paint(i, den.open);
                     self.changed_at((x, y));
                     self.show(SightKind::Puff, (x + 24, y + 24));
                 }
@@ -135,9 +161,9 @@ impl World {
                 Phase::Closing => {
                     self.dens[i].phase = Phase::Shut;
                     self.dens[i].wait = den.pause;
-                    self.dens[i].paint(&mut self.map, &contents, den.shut);
+                    self.paint(i, den.shut);
                     if self.dens[i].left == Some(0) {
-                        self.retire(i, &contents, &den);
+                        self.retire(i, &den);
                     }
                     self.changed_at((x, y));
                 }
@@ -145,9 +171,10 @@ impl World {
         }
     }
 
-    fn retire(&mut self, i: usize, contents: &Contents, den: &Den) {
+    fn retire(&mut self, i: usize, den: &Den) {
+        self.dens[i].done = true;
         self.scenery.retire(self.dens[i].thing);
-        self.dens[i].paint(&mut self.map, contents, den.spent);
+        self.paint(i, den.spent);
         self.raise(den.spent_event);
     }
 
@@ -204,13 +231,13 @@ impl World {
                 continue;
             };
             while self.scenery.is_awake(self.dens[i].thing) && self.dens[i].left.is_some_and(|n| n > 0) {
-                self.dens[i].paint(&mut self.map, &contents, den.open);
+                self.paint(i, den.open);
                 self.changed();
                 self.send(i, &den);
                 self.dens[i].left = self.dens[i].left.map(|n| n - 1);
-                self.dens[i].paint(&mut self.map, &contents, den.shut);
+                self.paint(i, den.shut);
                 if self.dens[i].left == Some(0) {
-                    self.retire(i, &contents, &den);
+                    self.retire(i, &den);
                 }
                 self.changed();
             }

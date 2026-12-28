@@ -190,6 +190,11 @@ impl Scenery {
         self.strength[i] > 0 && (wakes_on == 0 || self.fired.contains(&wakes_on))
     }
 
+    /// Shot to pieces, or done with.
+    pub fn is_finished(&self, i: usize) -> bool {
+        self.strength[i] == 0
+    }
+
     /// A den that has sent out its last can no longer be shot either.
     pub fn retire(&mut self, i: usize) {
         self.strength[i] = 0;

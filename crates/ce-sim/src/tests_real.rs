@@ -373,3 +373,72 @@ fn the_baron_is_dangerous_on_his_level() {
     println!("{} safe of {tried}: {safe:?}", safe.len());
     assert!(tried > 60 && safe.is_empty(), "{safe:?}");
 }
+
+/// Cells still showing a den's own pictures, though neither the map nor any event put them there.
+fn left_behind(w: &World, thing: &ce_data::contents::Thing) -> Vec<(i32, i32)> {
+    let c = &w.scenery.contents;
+    let den = thing.den.unwrap();
+    let shown = [den.open, den.shut].into_iter().flatten().filter_map(|l| match l {
+        ce_data::contents::Broken::Stamp(n) => c.stamps.get(usize::from(n)),
+        _ => None,
+    });
+    let mut left = Vec::new();
+    for stamp in shown {
+        for (n, cell) in stamp.iter().enumerate() {
+            let (x, y) = (i32::from(thing.x) + n as i32 % 3, i32::from(thing.y) + n as i32 / 3);
+            if cell.is_some() && w.map.cell(x, y) == *cell && w.scenery.laid().cell(x, y) != *cell && !left.contains(&(x, y)) {
+                left.push((x, y));
+            }
+        }
+    }
+    left
+}
+
+#[test]
+#[ignore]
+fn dens_disappear_on_real_levels() {
+    use ce_data::contents::Broken;
+    let dir = std::env::var_os("CHAOS_DATA").expect("set CHAOS_DATA");
+    let data = ce_data::GameData::open(std::path::Path::new(&dir)).unwrap();
+    let mut bad = Vec::new();
+    for letter in 'A'..='P' {
+        let (level, contents) = (data.level(letter).unwrap(), data.contents(letter).unwrap());
+        let fresh = World::open(&level, letter, contents.clone(), 0);
+        // All of them used up, in one go.
+        let mut w = fresh.clone();
+        for t in contents.things.iter() {
+            w.raise(t.wakes_on);
+            w.empty_dens();
+        }
+        for t in contents.things.iter().filter(|t| t.den.is_some_and(|d| d.spent == Some(Broken::Bare) && d.count.is_some())) {
+            let left = left_behind(&w, t);
+            if !left.is_empty() {
+                bad.push(format!("{letter} spent {:?} left {left:?}", (t.x, t.y)));
+            }
+        }
+        // Each broken at every moment of its work.
+        for (i, t) in contents.things.iter().enumerate().filter(|(_, t)| t.den.is_some() && t.broken == Broken::Bare) {
+            for ticks in [0, 5, 15, 30, 200] {
+                let mut w = fresh.clone();
+                w.players[0].body.x = i32::from(t.x) * 16 + 64;
+                w.players[0].body.y = i32::from(t.y) * 16 + 64;
+                w.map.settle(&mut w.players[0].body.clone());
+                w.players[0].immune = 255;
+                w.raise(t.wakes_on);
+                for _ in 0..ticks {
+                    w.tend_dens();
+                }
+                for _ in 0..t.strength {
+                    w.hit_target(Target::Thing(i));
+                }
+                w.tend_dens();
+                let left = left_behind(&w, t);
+                if !left.is_empty() {
+                    bad.push(format!("{letter} broken after {ticks} {:?} left {left:?}", (t.x, t.y)));
+                }
+            }
+        }
+    }
+    println!("{} left behind", bad.len());
+    assert!(bad.is_empty(), "{:#?}", &bad[..bad.len().min(30)]);
+}

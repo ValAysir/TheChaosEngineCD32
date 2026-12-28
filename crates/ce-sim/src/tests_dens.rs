@@ -380,3 +380,37 @@ fn a_den_far_off_moves_nobody() {
     none(&mut w, 40);
     assert_eq!(w.players()[0].body.x, at.x);
 }
+
+#[test]
+fn a_broken_den_takes_its_hole_with_it() {
+    let mut w = world(&FIELD, (2, 2), |c| {
+        c.stamps = vec![[None; 9], [Some(3 << 11); 9]];
+        let thing = Thing { broken: Broken::Bare, ..den(10, 6, 0, lizard()) };
+        c.things = vec![with(thing, |d| (d.open, d.count) = (Some(Broken::Stamp(1)), Some(5)))];
+    });
+    none(&mut w, 25);
+    assert_eq!(w.map.cell(11, 7), Some(3 << 11), "it stays open between one and the next");
+    for _ in 0..5 {
+        w.hit_target(Target::Thing(0));
+    }
+    none(&mut w, 1);
+    assert_eq!(w.map.cell(11, 7), Some(0));
+}
+
+#[test]
+fn two_dens_in_one_place_leave_nothing_behind() {
+    let mut w = world(&FIELD, (2, 2), |c| {
+        c.stamps = vec![[None; 9], [Some(3 << 11); 9], [Some(3 << 11 | 7); 9]];
+        let one = |stamp, pause, count| {
+            let looks = |d: &mut Den| {
+                (d.open, d.spent) = (Some(Broken::Stamp(stamp)), Some(Broken::Bare));
+                (d.pause, d.count) = (pause, Some(count));
+            };
+            with(den(10, 6, 0, lizard()), looks)
+        };
+        c.things = vec![one(1, 20, 2), one(2, 5, 3)];
+    });
+    w.players[0].immune = 255;
+    none(&mut w, 400);
+    assert_eq!((w.next_id, w.map.cell(11, 7)), (5, Some(0)));
+}
