@@ -195,7 +195,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             );
             input.walk = input.walk.or(dpad).or_else(|| dir8(pad.axis(Axis::LeftX), pad.axis(Axis::LeftY)));
             input.aim = input.aim.or_else(|| dir8(pad.axis(Axis::RightX), pad.axis(Axis::RightY)));
-            input.fire |= pad.button(Button::South);
+            input.fire |= pad.button(Button::South) || pad.axis(Axis::TriggerRight) > TRIGGER;
             input.lock |= pad.button(Button::LeftShoulder) || pad.axis(Axis::TriggerLeft) > TRIGGER;
         }
         input.walk = input.walk.or_else(|| {

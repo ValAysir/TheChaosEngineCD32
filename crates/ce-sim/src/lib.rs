@@ -60,7 +60,7 @@ impl World {
     /// One tick. `inputs[0]` is the player's.
     pub fn step(&mut self, inputs: &[Input]) {
         let input = inputs.first().copied().unwrap_or_default();
-        self.firing = input.fire || input.aim.is_some();
+        self.firing = input.fire;
         if !input.lock {
             if let Some(dir) = input.aim.or(input.walk) {
                 self.player.facing = dir;
@@ -294,7 +294,7 @@ mod tests {
         one(&mut w, Input { walk: Some(Dir8::E), aim: Some(Dir8::N), ..Input::default() });
         assert_eq!(w.player().facing, Dir8::N);
         assert_eq!(corner(&w).0, 18); // still walked east
-        assert!(w.firing(), "the right stick also fires");
+        assert!(!w.firing(), "the right stick only turns");
         one(&mut w, Input { walk: Some(Dir8::W), ..Input::default() });
         assert_eq!(w.player().facing, Dir8::W);
         assert!(!w.firing());
@@ -384,7 +384,7 @@ mod tests {
     #[test]
     fn bullet_removed_at_map_edge() {
         let mut w = World::new(map(&["....", "...."]), at_cell(0, 0));
-        run(&mut w, Input { aim: Some(Dir8::W), ..Input::default() }, 1);
+        run(&mut w, Input { aim: Some(Dir8::W), fire: true, ..Input::default() }, 1);
         run(&mut w, Input::default(), 2);
         assert!(w.bullets().is_empty());
     }
@@ -452,7 +452,7 @@ mod tests {
         let mut w = World::new(map(&["....", "####", "....", "...."]), at_cell(1, 0));
         let (x, y) = at_cell(1, 2);
         w.add_monster(x, y);
-        run(&mut w, Input { aim: Some(Dir8::S), ..Input::default() }, 40);
+        run(&mut w, Input { aim: Some(Dir8::S), fire: true, ..Input::default() }, 40);
         assert_eq!(w.monsters()[0].health, 3);
     }
 

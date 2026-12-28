@@ -38,9 +38,10 @@ maps and sprites have been decoded before.
 
 **Picture.** Original view and aspect, whole-number scaling, borders where needed.
 
-**Controls.** Left stick or d-pad moves. Right stick aims in eight directions and fires while held,
-moving or standing. Without the right stick, a fire button shoots the way you face. A lock button
-holds facing for strafing. Buttons for special ability, cycle special, and the partner's specials.
+**Controls.** Left stick or d-pad moves. Right stick turns the character in eight directions without
+moving or firing. The right trigger or a fire button shoots the way you face, moving or standing.
+A lock button holds facing for strafing. Buttons for special ability, cycle special, and the
+partner's specials. (Changed after playing stage 2: the right stick no longer fires.)
 
 **Rules.** Six characters, four worlds of four levels, nodes and exits, keys, treasure, food,
 Death Zone tokens, lives, bonus and equip screens, as in the manual (ENGLISH.TXT).
