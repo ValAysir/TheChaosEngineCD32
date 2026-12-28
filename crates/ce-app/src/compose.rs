@@ -3,14 +3,12 @@
 use ce_data::gfx::{Sprite, Tile};
 use ce_data::level::Level;
 use ce_data::Palette;
-use ce_sim::Dir8;
 
 /// The original's visible area is not yet verified.
 pub const WIDTH: usize = 320;
 pub const HEIGHT: usize = 256;
 const TILE: i32 = 16;
 const SPRITE: i32 = 32;
-const SPEED: i32 = 2;
 
 fn map_size(level: &Level) -> (i32, i32) {
     (i32::from(level.width) * TILE, i32::from(level.height) * TILE)
@@ -23,16 +21,6 @@ pub fn camera(level: &Level, pos: (i32, i32)) -> (i32, i32) {
     (
         clamp(pos.0 + SPRITE / 2 - WIDTH as i32 / 2, w, WIDTH),
         clamp(pos.1 + SPRITE / 2 - HEIGHT as i32 / 2, h, HEIGHT),
-    )
-}
-
-/// One tick of movement. No wall collision yet.
-pub fn walk(level: &Level, pos: (i32, i32), dir: Option<Dir8>) -> (i32, i32) {
-    let (dx, dy) = dir.map_or((0, 0), Dir8::step);
-    let (w, h) = map_size(level);
-    (
-        (pos.0 + dx * SPEED).clamp(0, (w - SPRITE).max(0)),
-        (pos.1 + dy * SPEED).clamp(0, (h - SPRITE).max(0)),
     )
 }
 
@@ -106,14 +94,5 @@ mod tests {
         frame(&l, &[], &sprite, (-16, -16), &Palette::grey(), &Palette::grey(), &mut out);
         assert_eq!(out[0], 0x33_3333);
         assert_eq!(out[WIDTH * HEIGHT - 1], 0);
-    }
-
-    #[test]
-    fn walking_stops_at_the_map_edge() {
-        let l = level(66, 84, 0);
-        assert_eq!(walk(&l, (0, 0), Some(Dir8::NW)), (0, 0));
-        assert_eq!(walk(&l, (10, 10), Some(Dir8::SE)), (12, 12));
-        assert_eq!(walk(&l, (10, 10), None), (10, 10));
-        assert_eq!(walk(&l, (1024, 1312), Some(Dir8::SE)), (1024, 1312));
     }
 }

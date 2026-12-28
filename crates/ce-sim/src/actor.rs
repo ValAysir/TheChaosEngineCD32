@@ -1,4 +1,4 @@
-use crate::tuning::BOX;
+use crate::tuning::{BOX, STEP_TICKS};
 use crate::{Dir8, Map};
 
 /// A character. `x`, `y` is the sprite's top-left in map pixels.
@@ -17,6 +17,16 @@ impl Actor {
         let (cx, cy) = actor.centre();
         actor.height = map.at(cx, cy).map_or(0, |c| c.height);
         actor
+    }
+
+    /// Which of the character's sprites to show.
+    pub fn frame(&self, firing: bool) -> usize {
+        let d = self.facing.index();
+        match self.walking_ticks {
+            _ if firing => 40 + d,
+            0 => d,
+            t => 8 + 4 * d + ((t - 1) / STEP_TICKS % 4) as usize,
+        }
     }
 
     /// Centre of the collision box.

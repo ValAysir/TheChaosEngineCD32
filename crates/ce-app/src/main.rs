@@ -6,7 +6,8 @@ use ce_data::gfx::{Sprite, Tile};
 use ce_data::level::Level;
 use ce_data::{GameData, Palette, CHARACTERS};
 use compose::{HEIGHT, WIDTH};
-use ce_sim::Dir8;
+use ce_sim::tuning::BOX;
+use ce_sim::{Input, Map, World};
 use input::{dir8, Pads};
 use sdl3::event::Event;
 use sdl3::gamepad::{Axis, Button};
@@ -19,6 +20,7 @@ use std::time::{Duration, Instant};
 
 /// PAL update rate.
 const TICK: Duration = Duration::from_millis(20);
+const TRIGGER: i16 = 8000;
 const USAGE: &str = "usage: ce-app --data <CD32 data folder>   (or set CHAOS_DATA)";
 
 /// Everything shown for the current level and character.
@@ -27,7 +29,7 @@ struct Scene {
     character: usize,
     level: Level,
     tiles: Vec<Tile>,
-    sprite: Sprite,
+    sprites: Vec<Sprite>,
     tile_pal: Palette,
     sprite_pal: Palette,
 }
@@ -35,16 +37,26 @@ struct Scene {
 impl Scene {
     fn load(data: &GameData, letter: u8, character: usize) -> Result<Scene, Box<dyn std::error::Error>> {
         let name = CHARACTERS[character];
-        let sprite = data.sprites(name)?.into_iter().next().ok_or_else(|| format!("{name}.BIN holds no sprites"))?;
+        let sprites = data.sprites(name)?;
+        if sprites.is_empty() {
+            return Err(format!("{name}.BIN holds no sprites").into());
+        }
         let level = data.level(letter as char)?;
         let tiles = data.tiles(letter as char)?;
         let tile_pal = data.tile_palette(letter as char)?;
         let sprite_pal = data.sprite_palette(letter as char, character)?;
-        Ok(Scene { letter, character, level, tiles, sprite, tile_pal, sprite_pal })
+        Ok(Scene { letter, character, level, tiles, sprites, tile_pal, sprite_pal })
     }
 
-    fn centre(&self) -> (i32, i32) {
-        (i32::from(self.level.width) * 8, i32::from(self.level.height) * 8)
+    /// A new world with the player on the floor nearest the middle of the map.
+    fn world(&self) -> World {
+        let (w, h) = (i32::from(self.level.width), i32::from(self.level.height));
+        let (x, y) = (0..h)
+            .flat_map(|y| (0..w).map(move |x| (x, y)))
+            .filter(|&(x, y)| self.level.cell(x as u16, y as u16).is_some_and(|c| c.kind == 0))
+            .min_by_key(|&(x, y)| (x - w / 2).pow(2) + (y - h / 2).pow(2))
+            .unwrap_or((w / 2, h / 2));
+        World::new(Map::from_level(&self.level), (x * 16 - BOX.0, y * 16 - BOX.1))
     }
 }
 
@@ -71,7 +83,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Read the data before opening a window, so a bad folder fails with just a message.
     let data = GameData::open(&data_dir()?)?;
     let mut scene = Scene::load(&data, b'A', 0)?;
-    let mut pos = scene.centre();
+    let mut world = scene.world();
 
     let sdl = sdl3::init()?;
     let video = sdl.video()?;
@@ -112,8 +124,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 },
                 Event::GamepadRemoved { which, .. } => pads.remove(which.raw()),
                 Event::GamepadButtonDown { button, .. } => match button {
-                    Button::LeftShoulder => level_step -= 1,
-                    Button::RightShoulder => level_step += 1,
+                    Button::Back => level_step -= 1,
+                    Button::Start => level_step += 1,
                     Button::North => character_step += 1,
                     _ => {}
                 },
@@ -137,7 +149,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             match Scene::load(&data, letter, character) {
                 Ok(next) => {
                     if next.letter != scene.letter {
-                        pos = next.centre();
+                        world = next.world();
                         println!("level {}", next.letter as char);
                     }
                     scene = next;
@@ -147,33 +159,47 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
 
         let keys = events.keyboard_state();
-        let held = |code| i16::from(keys.is_scancode_pressed(code));
-        let arrows = dir8(
-            (held(Scancode::Right) - held(Scancode::Left)) * i16::MAX,
-            (held(Scancode::Down) - held(Scancode::Up)) * i16::MAX,
-        );
-        let dir: Option<Dir8> = pads
-            .values()
-            .find_map(|pad| {
-                let button = |b| i16::from(pad.button(b));
-                dir8(
-                    (button(Button::DPadRight) - button(Button::DPadLeft)) * i16::MAX,
-                    (button(Button::DPadDown) - button(Button::DPadUp)) * i16::MAX,
-                )
-                .or_else(|| dir8(pad.axis(Axis::LeftX), pad.axis(Axis::LeftY)))
-            })
-            .or(arrows);
+        let held = |code| keys.is_scancode_pressed(code);
+        let axis = |code| i16::from(held(code));
+        let mut input = Input {
+            walk: None,
+            aim: None,
+            fire: held(Scancode::Z),
+            lock: held(Scancode::X),
+        };
+        for pad in pads.values() {
+            let button = |b| i16::from(pad.button(b));
+            let dpad = dir8(
+                (button(Button::DPadRight) - button(Button::DPadLeft)) * i16::MAX,
+                (button(Button::DPadDown) - button(Button::DPadUp)) * i16::MAX,
+            );
+            input.walk = input.walk.or(dpad).or_else(|| dir8(pad.axis(Axis::LeftX), pad.axis(Axis::LeftY)));
+            input.aim = input.aim.or_else(|| dir8(pad.axis(Axis::RightX), pad.axis(Axis::RightY)));
+            input.fire |= pad.button(Button::South);
+            input.lock |= pad.button(Button::LeftShoulder) || pad.axis(Axis::TriggerLeft) > TRIGGER;
+        }
+        input.walk = input.walk.or_else(|| {
+            dir8(
+                (axis(Scancode::Right) - axis(Scancode::Left)) * i16::MAX,
+                (axis(Scancode::Down) - axis(Scancode::Up)) * i16::MAX,
+            )
+        });
 
         // Fixed-rate movement; drop time lost to a stall instead of catching up.
         let now = Instant::now();
         owed = (owed + (now - last)).min(TICK * 5);
         last = now;
         while owed >= TICK {
-            pos = compose::walk(&scene.level, pos, dir);
+            world.step(&[input]);
             owed -= TICK;
         }
 
-        compose::frame(&scene.level, &scene.tiles, &scene.sprite, pos, &scene.tile_pal, &scene.sprite_pal, &mut frame);
+        let player = world.player();
+        // The flash frames are standing poses, so only use them when standing.
+        let index = player.frame(world.firing() && player.walking_ticks == 0);
+        let sprite = scene.sprites.get(index).unwrap_or(&scene.sprites[0]);
+        let pos = (player.x, player.y);
+        compose::frame(&scene.level, &scene.tiles, sprite, pos, &scene.tile_pal, &scene.sprite_pal, &mut frame);
         for (out, pixel) in bytes.chunks_exact_mut(4).zip(&frame) {
             out.copy_from_slice(&pixel.to_ne_bytes());
         }

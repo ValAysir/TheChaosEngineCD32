@@ -22,13 +22,14 @@ pub struct Input {
 pub struct World {
     map: Map,
     player: Actor,
+    firing: bool,
 }
 
 impl World {
     /// `start` is the player's sprite top-left.
     pub fn new(map: Map, start: (i32, i32)) -> World {
         let player = Actor::new(&map, start);
-        World { map, player }
+        World { map, player, firing: false }
     }
 
     pub fn map(&self) -> &Map {
@@ -42,15 +43,30 @@ impl World {
     /// One tick. `inputs[0]` is the player's.
     pub fn step(&mut self, inputs: &[Input]) {
         let input = inputs.first().copied().unwrap_or_default();
-        if let Some(dir) = input.walk {
-            self.player.walk(&self.map, dir, tuning::WALK_SPEED);
+        self.firing = input.fire || input.aim.is_some();
+        if !input.lock {
+            if let Some(dir) = input.aim.or(input.walk) {
+                self.player.facing = dir;
+            }
         }
+        match input.walk {
+            Some(dir) => {
+                self.player.walk(&self.map, dir, tuning::WALK_SPEED);
+                self.player.walking_ticks = self.player.walking_ticks.wrapping_add(1);
+            }
+            None => self.player.walking_ticks = 0,
+        }
+    }
+
+    /// Whether the fire control was held on the last tick.
+    pub fn firing(&self) -> bool {
+        self.firing
     }
 
     /// Equal worlds give equal numbers; used to spot diverging games.
     pub fn checksum(&self) -> u64 {
         // FNV-1a.
-        self.player.words().into_iter().fold(0xcbf2_9ce4_8422_2325, |h, v| {
+        self.player.words().into_iter().chain([i64::from(self.firing)]).fold(0xcbf2_9ce4_8422_2325, |h, v| {
             (h ^ v as u64).wrapping_mul(0x0100_0000_01b3)
         })
     }
@@ -154,6 +170,55 @@ mod tests {
     fn starts_at_the_height_of_its_cell() {
         let w = World::new(map(&["11"]), at_cell(0, 0));
         assert_eq!(w.player().height, 1);
+    }
+
+    fn one(w: &mut World, input: Input) {
+        w.step(&[input]);
+    }
+
+    #[test]
+    fn aim_overrides_walk_for_facing() {
+        let mut w = World::new(map(&["....", "...."]), at_cell(1, 0));
+        one(&mut w, Input { walk: Some(Dir8::E), aim: Some(Dir8::N), ..Input::default() });
+        assert_eq!(w.player().facing, Dir8::N);
+        assert_eq!(corner(&w).0, 18); // still walked east
+        assert!(w.firing(), "the right stick also fires");
+        one(&mut w, Input { walk: Some(Dir8::W), ..Input::default() });
+        assert_eq!(w.player().facing, Dir8::W);
+        assert!(!w.firing());
+    }
+
+    #[test]
+    fn lock_keeps_facing() {
+        let mut w = World::new(map(&["....", "...."]), at_cell(1, 0));
+        one(&mut w, Input { walk: Some(Dir8::E), ..Input::default() });
+        one(&mut w, Input { walk: Some(Dir8::W), aim: Some(Dir8::N), lock: true, ..Input::default() });
+        assert_eq!(w.player().facing, Dir8::E);
+    }
+
+    #[test]
+    fn fire_alone_keeps_facing() {
+        let mut w = World::new(map(&["....", "...."]), at_cell(1, 0));
+        one(&mut w, Input { walk: Some(Dir8::E), ..Input::default() });
+        one(&mut w, Input { fire: true, ..Input::default() });
+        assert_eq!(w.player().facing, Dir8::E);
+        assert!(w.firing());
+    }
+
+    #[test]
+    fn frame_numbers() {
+        let mut w = World::new(map(&["......", "......"]), at_cell(1, 0));
+        one(&mut w, Input { walk: Some(Dir8::N), ..Input::default() });
+        one(&mut w, Input::default());
+        assert_eq!(w.player().frame(false), 0);
+        one(&mut w, Input { walk: Some(Dir8::E), ..Input::default() });
+        assert_eq!(w.player().frame(false), 16);
+        for _ in 0..6 {
+            one(&mut w, Input { walk: Some(Dir8::E), ..Input::default() });
+        }
+        assert_eq!(w.player().frame(false), 17);
+        one(&mut w, Input { walk: Some(Dir8::W), ..Input::default() });
+        assert_eq!(w.player().frame(true), 46);
     }
 
     #[test]

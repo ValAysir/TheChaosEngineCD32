@@ -17,7 +17,10 @@ Or set `CHAOS_DATA` to that folder and leave `--data` off.
 | Action | Controller | Keyboard |
 |--------|------------|----------|
 | Walk | left stick or d-pad | arrow keys |
-| Previous / next level | shoulder buttons | `[` `]` |
+| Aim and fire | right stick (moving or standing) | |
+| Fire the way you face | A (bottom face button) | Z |
+| Hold facing, to strafe | left shoulder or left trigger | X |
+| Previous / next level | Back / Start | `[` `]` |
 | Change character | top face button (Y on Xbox) | C |
 | Full screen | | F11 |
 | Quit | | Esc |
