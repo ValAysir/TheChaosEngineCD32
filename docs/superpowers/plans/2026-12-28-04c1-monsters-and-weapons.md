@@ -98,5 +98,9 @@
 - Hidden fire (kind 39) comes out of the floor; a flicker gives it away first.
 - K has nothing placed on it, and N very little: their monsters come from dens (4c2).
 
+## Left for later
+- An event raised by another event does not take monsters away (`gone_on`); needed for O in 4c2.
+- A walker blocked on its round drifts off it a little.
+
 ## Not in this stage
 Dens, O's gates, the boss (4c2). Special abilities, shop, bonus screens, saves (4d). Sound (4e).

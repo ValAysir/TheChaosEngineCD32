@@ -141,7 +141,7 @@ impl Scene {
                 let pictures = monster.pictures().into_iter();
                 drawn.extend(pictures.filter_map(|(n, at)| Some(Drawn::image(sheet.images.get(n)?, at, palette))));
             }
-            drawn.extend(monster.smoulders().and_then(|(at, wait)| pool.smoulder(at, wait)));
+            drawn.extend(monster.smoulders().and_then(|(at, ticks)| pool.smoulder(at, ticks)));
         }
         for node in world.nodes() {
             let index = if node.active() { NODE_OPEN + node.raised() } else { NODE_SHUT };

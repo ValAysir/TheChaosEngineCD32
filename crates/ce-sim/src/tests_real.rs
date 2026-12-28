@@ -222,3 +222,50 @@ fn monsters_on_real_levels() {
     }
     println!("slowest tick {slowest:?}");
 }
+
+/// Everything that hunts finds its way to someone who stands still.
+#[test]
+#[ignore]
+fn monsters_find_people_on_real_levels() {
+    let dir = std::env::var_os("CHAOS_DATA").expect("set CHAOS_DATA");
+    let data = ce_data::GameData::open(std::path::Path::new(&dir)).unwrap();
+    let (mut tried, mut lost) = (0, 0);
+    for letter in 'A'..='P' {
+        let (level, contents) = (data.level(letter).unwrap(), data.contents(letter).unwrap());
+        let whole = World::open(&level, letter, contents, 0);
+        for i in 0..whole.monsters.len() {
+            let hunter = whole.monsters[i].clone();
+            if !matches!(hunter.kind, 0 | 3 | 11 | 16 | 20 | 21 | 23 | 27) || hunter.speed == 0 {
+                continue;
+            }
+            // Places some way off, by the way it would have to come.
+            let trail = trail::Trail::new(&whole.map, &whole.nodes, std::iter::once(&hunter.body));
+            let (x, y, _) = hunter.body.cell();
+            let around = (-14..=14).flat_map(|dy| (-14..=14).map(move |dx| (x + dx, y + dy)));
+            let far = around.filter_map(|(x, y)| {
+                let person = Actor::new(&whole.map, (x * 16 - tuning::BOX.0, y * 16 - tuning::BOX.1));
+                let fits = whole.map.fits(&person).is_some() && !whole.nodes.iter().any(|n| n.blocks((person.x, person.y)));
+                let steps = trail.from(&whole.map, person.cell()).filter(|_| fits)?;
+                (8..=14).contains(&steps).then_some(person)
+            });
+            for person in far.step_by(9) {
+                let mut w = whole.clone();
+                w.monsters = vec![hunter.clone()];
+                w.monsters[0].awake = true;
+                w.players[0].body = person.clone();
+                tried += 1;
+                let there = (0..900).any(|_| {
+                    w.step(&[]);
+                    w.players[0].health < 20 || w.sights.iter().any(|s| s.kind == SightKind::Hit)
+                });
+                if !there {
+                    lost += 1;
+                    let m = &w.monsters[0].body;
+                    println!("{letter} {i} kind {} at {:?} {:?} person {:?}", hunter.kind, (m.x, m.y), m.cell(), person.cell());
+                }
+            }
+        }
+    }
+    println!("{lost} lost of {tried}");
+    assert!(tried > 500 && lost * 200 < tried, "{lost} of {tried}");
+}

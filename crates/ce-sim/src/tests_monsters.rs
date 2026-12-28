@@ -329,11 +329,12 @@ fn power_goes_up_to_its_most_and_stays() {
     assert_eq!(w.leave_with().members[0].power, 1);
     let back = w.players()[0].back_at(w.players()[0].body.clone());
     assert_eq!(back.power, 1);
-    // Another character has one level only.
+    // Another character with fewer levels does not lose what was collected.
     w.set_weapon(0, vec![volley(3, Shape::Row)]);
-    assert_eq!(w.players()[0].power, 0);
+    until(&mut w, 60, Input::default(), |w| w.bullets().is_empty() && w.players()[0].reload == 0);
+    w.step(&[FIRE]);
+    assert_eq!((w.bullets().len(), w.players()[0].power), (3, 1));
     // Starting again gives back what one came with.
-    w.players[0].power = 1;
     w.start_again();
     assert_eq!(w.players()[0].power, 0);
 }
@@ -374,4 +375,101 @@ fn effects_and_coins_are_part_of_the_checksum() {
     for other in [a, b, c] {
         assert_ne!(other.checksum(), w.checksum());
     }
+}
+
+#[test]
+fn a_chaser_does_not_stop_on_stairs() {
+    // The stairs turn a corner, so it cannot come straight.
+    let rows = ["1111111111", "1########1", "s........1", "s.######.1", "z.######.1", "z.######.1", "..######.1", "..........", ".........."];
+    let mut w = meeting(&rows, (3, 0), (8, 7), walker(3));
+    w.monsters[0].awake = true;
+    until(&mut w, 900, Input::default(), |w| w.players()[0].health < 20);
+}
+
+#[test]
+fn a_node_between_them_does_not_hold_it_up() {
+    let mut w = meeting_with(&[WIDE; 12], (2, 5), (12, 5), walker(3), |c| {
+        c.objects.push(Object { x: 112, y: 48, kind: NODE, health: 9, ..Object::default() });
+    });
+    w.monsters[0].awake = true;
+    until(&mut w, 400, Input::default(), |w| w.players()[0].health < 20);
+}
+
+#[test]
+fn it_reaches_someone_round_the_very_next_corner() {
+    let rows = ["......", ".####.", ".####.", "......"];
+    for off in 0..14 {
+        let mut w = meeting(&rows, (0, 1), (2, 0), walker(3));
+        w.players[0].body.y += off;
+        w.monsters[0].awake = true;
+        until(&mut w, 200, Input::default(), |w| w.players()[0].health < 20);
+    }
+}
+
+fn beside_computer(rows: &[&str], person: (i32, i32), at: (i32, i32), object: Object) -> World {
+    let mut w = meeting(rows, person, at, object);
+    w.add_player(Control::Partner);
+    w.players[1].body = Actor::new(&w.map, at_cell(person.0, person.1));
+    w
+}
+
+#[test]
+fn the_computer_leaves_alone_what_cannot_be_hit() {
+    for kind in [28, 39] {
+        let object = Object { kind, health: 5, reload: 30, shot: 29, shot_range: 6, shot_speed: 4, ..Object::default() };
+        let mut w = beside_computer(&[WIDE; 10], (5, 5), (8, 5), object);
+        for _ in 0..200 {
+            let input = partner::think(&w, 1);
+            assert!(!input.fire, "{kind}");
+            w.step(&[Input::default(), input]);
+        }
+    }
+}
+
+#[test]
+fn the_computer_shoots_faces_in_the_wall() {
+    let rows = ["##########", "##########", "..........", "..........", "..........", "..........", ".........."];
+    for x in [4, 6] {
+        let face = Object { kind: 29, health: 3, ..walker(0) };
+        let mut w = beside_computer(&rows, (4, 5), (x, 1), face);
+        for _ in 0..400 {
+            let input = partner::think(&w, 1);
+            w.step(&[Input::default(), input]);
+        }
+        assert!(w.monsters().is_empty(), "{x}");
+    }
+}
+
+#[test]
+fn hidden_fire_warns_and_only_when_someone_is_near() {
+    let fire = Object { kind: 39, health: 5, reload: 30, shot: 29, shot_range: 6, shot_speed: 4, ..Object::default() };
+    let mut w = meeting(&[WIDE; 10], (2, 5), (11, 5), fire);
+    for _ in 0..200 {
+        none(&mut w, 1);
+        assert!(w.monsters()[0].smoulders().is_none() && w.bullets().is_empty());
+    }
+    w.players[0].body = Actor::new(&w.map, at_cell(8, 5));
+    let warned = until(&mut w, 60, Input::default(), |w| w.monsters()[0].smoulders().is_some());
+    assert!(until(&mut w, 60, Input::default(), |w| !w.bullets().is_empty()) >= 20, "{warned}");
+}
+
+#[test]
+fn a_coin_from_inside_a_wall_can_be_reached() {
+    let rows = ["##########", "##########", "..........", "..........", "..........", ".........."];
+    let mut w = meeting(&rows, (4, 4), (4, 0), Object { kind: 30, health: 1, ..walker(0) });
+    (w.monsters[0].health, w.monsters[0].hit_by) = (0, Some(0));
+    none(&mut w, 1);
+    let coin = w.coins()[0];
+    assert!(!w.map.is_solid(coin.x, coin.y));
+}
+
+#[test]
+fn explosions_finish_after_the_game_is_over() {
+    let mut w = meeting(&[WIDE; 6], (1, 1), (9, 4), walker(0));
+    w.players[0].lives = 1;
+    w.harm(0, 99);
+    none(&mut w, 2);
+    assert!(w.game_over() && !w.sights().is_empty());
+    none(&mut w, 60);
+    assert!(w.sights().is_empty());
 }

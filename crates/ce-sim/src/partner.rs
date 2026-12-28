@@ -6,6 +6,9 @@ use crate::tuning::{FOLLOW_FAR, FOLLOW_NEAR, LINE_SLACK, SIGHT, TETHER, WALK_SPE
 use std::ops::RangeInclusive;
 use crate::{Control, Dir8, Input, World};
 
+/// Things in a wall look out of it: their middle is this far behind its edge at most.
+const IN_WALL: i32 = 24;
+
 /// Sideways offsets at which a shot fired across, or up and down, still lands.
 const ACROSS: RangeInclusive<i32> = -6..=8;
 const DOWN: RangeInclusive<i32> = -7..=8;
@@ -21,21 +24,25 @@ pub fn think(world: &World, player: usize) -> Input {
 
     // Monsters in range that it can see, nearest first, as offsets between centres.
     let (mx, my) = me.body.centre();
-    let near = |dx: i32, dy: i32| dx * dx + dy * dy <= SIGHT * SIGHT && in_sight(world, me.body.height, (mx, my), dx, dy);
-    let mut targets: Vec<(i32, i32)> = world
+    // The third number is how much wall there may be in front of the target's middle.
+    let near = |dx: i32, dy: i32, wall: i32| {
+        dx * dx + dy * dy <= SIGHT * SIGHT && in_sight(world, me.body.height, (mx, my), dx, dy, wall)
+    };
+    let mut targets: Vec<(i32, i32, i32)> = world
         .monsters()
         .iter()
-        .map(|m| (m.body.centre().0 - mx, m.body.centre().1 - my))
-        .filter(|&(dx, dy)| near(dx, dy))
+        .filter(|m| m.can_be_hit())
+        .map(|m| (m.body.centre().0 - mx, m.body.centre().1 - my, if m.moves() { 0 } else { IN_WALL }))
+        .filter(|&(dx, dy, wall)| near(dx, dy, wall))
         .collect();
     if targets.is_empty() {
         let nodes = world.nodes().iter().filter(|n| !n.active()).map(|n| n.centre());
-        targets = nodes.map(|(x, y)| (x - mx, y - my)).filter(|&(dx, dy)| near(dx, dy)).collect();
+        targets = nodes.map(|(x, y)| (x - mx, y - my, 0)).filter(|&(dx, dy, wall)| near(dx, dy, wall)).collect();
     }
-    targets.sort_by_key(|&(dx, dy)| (dx * dx + dy * dy, dx, dy));
-    let shot = targets.iter().find_map(|&(dx, dy)| {
+    targets.sort_by_key(|&(dx, dy, _)| (dx * dx + dy * dy, dx, dy));
+    let shot = targets.iter().find_map(|&(dx, dy, wall)| {
         let dir = on_a_line(dx, dy)?;
-        clear(world, me.body.height, (mx, my), dir, dx.abs().max(dy.abs())).then_some(dir)
+        clear(world, me.body.height, (mx, my), dir, dx.abs().max(dy.abs()) - wall).then_some(dir)
     });
     if let Some(dir) = shot {
         input.aim = Some(dir);
@@ -55,7 +62,7 @@ pub fn think(world: &World, player: usize) -> Input {
     if dx * dx + dy * dy > slack * slack {
         input.walk = path::next_step(world.map(), world.nodes(), &me.body, &leader.body);
     } else if shot.is_none() {
-        input.walk = targets.iter().find_map(|&(tx, ty)| {
+        input.walk = targets.iter().find_map(|&(tx, ty, _)| {
             let step = line_up(tx, ty)?;
             let mut trial = me.body.clone();
             trial.walk_while(world.map(), step, WALK_SPEED, |from, to| clear_of(world.nodes(), from, to));
@@ -69,9 +76,9 @@ pub fn think(world: &World, player: usize) -> Input {
 }
 
 /// Whether a shot could pass from here to that offset.
-fn in_sight(world: &World, height: u8, from: (i32, i32), dx: i32, dy: i32) -> bool {
+fn in_sight(world: &World, height: u8, from: (i32, i32), dx: i32, dy: i32, wall: i32) -> bool {
     let far = dx.abs().max(dy.abs()).max(1);
-    (0..=far).all(|i| !world.map().stops_shot(from.0 + dx * i / far, from.1 + dy * i / far, height))
+    (0..=far - wall).all(|i| !world.map().stops_shot(from.0 + dx * i / far, from.1 + dy * i / far, height))
 }
 
 /// The firing direction that would hit something at this offset. A monster's hit box

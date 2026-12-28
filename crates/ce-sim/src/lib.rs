@@ -104,6 +104,7 @@ impl World {
         world.back = world.players[0].body.clone();
         world.place_objects();
         world.changed();
+        world.sights.clear();
         world
     }
 
@@ -196,15 +197,8 @@ impl World {
         if self.weapons.len() <= i {
             self.weapons.resize(i + 1, Vec::new());
         }
-        // Another character's may have fewer levels.
-        let most = weapon.len().saturating_sub(1) as u8;
+        // Another character's may have fewer levels; what was collected is not lost by that.
         self.weapons[i] = weapon;
-        if let Some(player) = self.players.get_mut(i) {
-            player.power = player.power.min(most);
-        }
-        if let Some(member) = self.brought.members.get_mut(i) {
-            member.power = member.power.min(most);
-        }
     }
 
     /// For a change of character.
@@ -225,7 +219,10 @@ impl World {
     /// Opens what the active nodes allow, and frees anyone caught in changed scenery.
     fn changed(&mut self) {
         let active = self.active_nodes();
-        self.scenery.open_exits(&mut self.map, active);
+        let before = self.map.clone();
+        if self.scenery.open_exits(&mut self.map, active) {
+            self.puffs(&before);
+        }
         let players = self.players.iter_mut().map(|p| &mut p.body);
         let monsters = self.monsters.iter_mut().filter(|m| m.moves());
         for body in players.chain(monsters.map(|m| &mut m.body)) {
@@ -244,8 +241,8 @@ impl World {
         }
         let before = self.map.clone();
         self.scenery.raise(&mut self.map, event);
-        self.changed();
         self.puffs(&before);
+        self.changed();
         // Their own events still happen; see `bury`.
         for monster in self.monsters.iter_mut().filter(|m| m.gone_on == event) {
             (monster.health, monster.hit_by) = (0, None);
@@ -312,7 +309,9 @@ impl World {
     }
 
     fn hit_target(&mut self, target: Target) {
+        let before = self.map.clone();
         if let Some(event) = self.scenery.hit(&mut self.map, target) {
+            self.puffs(&before);
             self.raise(event);
             self.changed();
         }
@@ -331,6 +330,10 @@ impl World {
             let leaves = self.scenery.contents.leaves_coin.get(usize::from(dead.kind));
             if dead.hit_by.is_some() && leaves == Some(&true) {
                 let value = if small { tuning::COIN.0 } else { tuning::COIN.1 };
+                // Some die inside a wall.
+                let mut place = dead.body.clone();
+                self.map.settle(&mut place);
+                let (x, y) = place.centre();
                 self.coins.push(Coin { x, y, value, ticks: self.scenery.contents.coin_ticks });
             }
             self.raise(dead.event);
@@ -560,6 +563,8 @@ impl World {
     /// One tick. `inputs[i]` drives player `i`; missing ones do nothing.
     pub fn step(&mut self, inputs: &[Input]) {
         if self.finished.is_some() || self.over {
+            // Explosions still come to an end.
+            self.age_sights();
             return;
         }
         for i in 0..self.players.len() {
@@ -591,14 +596,18 @@ impl World {
         }
         self.hurt();
         self.collect_coins();
-        self.sights.retain_mut(|s| {
-            s.age += 1;
-            s.age < s.kind.life()
-        });
+        self.age_sights();
         if !self.players.iter().any(|p| p.standing() && p.control == Control::Human) {
             self.go_back();
         }
         self.fetch_lost_partners();
+    }
+
+    fn age_sights(&mut self) {
+        self.sights.retain_mut(|s| {
+            s.age += 1;
+            s.age < s.kind.life()
+        });
     }
 
     fn stir_monsters(&mut self) {
@@ -873,6 +882,7 @@ impl World {
         self.coins.clear();
         self.sights.clear();
         self.changed();
+        self.sights.clear();
     }
 
     /// Equal worlds give equal numbers; used to spot diverging games.
@@ -884,7 +894,8 @@ impl World {
         let players = self.players.iter().flat_map(Player::words);
         let bullets = self.bullets.iter().flat_map(Bullet::words);
         let coins = self.coins.iter().flat_map(|c| [c.x, c.y, c.value.into(), c.ticks.into()]).map(i64::from);
-        let bullets = bullets.chain(coins).chain(self.sights.iter().flat_map(Sight::words));
+        let weapons = self.weapons.iter().flatten().flat_map(|v| [v.shots, v.damage, v.image]).map(i64::from);
+        let bullets = bullets.chain(coins).chain(weapons).chain(self.sights.iter().flat_map(Sight::words));
         let monsters = self.monsters.iter().flat_map(Monster::words);
         let nodes = self.nodes.iter().flat_map(Node::words);
         let finished = self.finished.map_or([0; 2], |e| [i64::from(u32::from(e.level)), e.entrance.into()]);

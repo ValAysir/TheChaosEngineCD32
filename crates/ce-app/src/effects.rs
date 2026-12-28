@@ -90,8 +90,8 @@ impl Pool {
     }
 
     /// Fire about to come out of the floor.
-    pub fn smoulder(&self, at: (i32, i32), wait: u16) -> Option<Drawn<'_>> {
-        Pool::middle(&self.large, 69 + usize::from(wait / 4 % 2), at, &self.palette)
+    pub fn smoulder(&self, at: (i32, i32), ticks: u16) -> Option<Drawn<'_>> {
+        Pool::middle(&self.large, 69 + usize::from(ticks / 4 % 2), at, &self.palette)
     }
 
     /// A shot and what trails behind it.
@@ -116,10 +116,11 @@ impl Pool {
         let gap = i32::from(look.gap);
         let tail = look.tail.iter().flatten().zip(1..).filter(|&(_, n)| n * gap <= 6 * i32::from(bullet.age) + 6);
         let tail = tail.map(|(&image, n)| (usize::from(image), (bullet.x - dx * gap * n, bullet.y - dy * gap * n)));
-        std::iter::once((index, (bullet.x, bullet.y - bullet.rise())))
+        let drawn = std::iter::once((index, (bullet.x, bullet.y - bullet.rise())))
             .chain(tail)
-            .filter_map(|(index, at)| Pool::middle(images, index, at, palette))
-            .collect()
+            .filter_map(|(index, at)| Pool::middle(images, index, at, palette));
+        // In front or behind goes by the floor below it, not by how high it is.
+        drawn.map(|d| Drawn { foot: d.foot + bullet.rise(), ..d }).collect()
     }
 }
 

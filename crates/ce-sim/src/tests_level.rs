@@ -317,6 +317,7 @@ fn exit_opens_at_its_node_count() {
     w.hit_node(0, None);
     w.hit_node(0, None);
     assert!(door(&w, 6) && !door(&w, 8));
+    assert!(w.sights().iter().any(|s| s.kind == SightKind::Puff && s.y / 16 == 6));
     assert_eq!(w.nodes_left(), 1, "one more for the other way out");
 }
 
@@ -614,6 +615,7 @@ fn a_barrier_with_strength_can_be_shot_away() {
     assert_eq!(w.map().cell(6, 6), Some(DOORWAY));
     shoot_for(&mut w, 20);
     assert_eq!(w.map().cell(6, 6), Some(DOORWAY));
-    shoot_for(&mut w, 30);
+    shoot_for(&mut w, 11);
     assert_eq!(w.map().cell(6, 6), Some(0));
+    assert!(w.sights().iter().any(|s| s.kind == SightKind::Puff));
 }

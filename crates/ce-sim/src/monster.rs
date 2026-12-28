@@ -24,6 +24,8 @@ const LEAP: u16 = 22;
 /// The blob gathers itself, then leaps up and comes down.
 const BLOB_REST: u16 = 90;
 const BLOB_LEAP: u16 = 48;
+/// Hidden fire flickers for this long before it shoots.
+const WARNING: u16 = 24;
 /// Steam blows for this long. Its first four images are of the shut valve.
 const STEAM_BLOWS: u16 = 96;
 
@@ -205,7 +207,7 @@ impl Monster {
         self.clock = self.clock.wrapping_add(1);
         self.wait = self.wait.saturating_sub(1);
         if !self.awake && dx * dx + dy * dy <= WAKE_DISTANCE * WAKE_DISTANCE {
-            self.awake = self.sees(around.map, dx, dy) || around.trail.from(self.body.cell()).is_some();
+            self.awake = self.sees(around.map, dx, dy) || around.trail.from(around.map, self.body.cell()).is_some();
             // Not at once: there must be time to see it.
             self.wait = self.reload / 2;
         }
@@ -239,13 +241,15 @@ impl Monster {
     }
 
     /// Whether its whole box could be moved straight to that offset.
-    fn has_room(&self, map: &Map, dx: i32, dy: i32) -> bool {
+    fn has_room(&self, around: &Around, dx: i32, dy: i32) -> bool {
         let (left, top) = (self.body.x + BOX.0, self.body.y + BOX.1);
         let corners = [(0, 0), (BOX.2 - 1, 0), (0, BOX.3 - 1), (BOX.2 - 1, BOX.3 - 1)];
         let far = dx.abs().max(dy.abs()).max(1);
         (0..=far).step_by(4).all(|i| {
             let (x, y) = (left + dx * i / far, top + dy * i / far);
-            corners.iter().all(|(cx, cy)| map.enter(x + cx, y + cy, self.body.height, false).is_some())
+            let free = |n: &Node| !n.blocks((x - BOX.0, y - BOX.1));
+            around.nodes.iter().all(free)
+                && corners.iter().all(|(cx, cy)| around.map.enter(x + cx, y + cy, self.body.height, false).is_some())
         })
     }
 
@@ -275,10 +279,11 @@ impl Monster {
             speed = speed * 5 / 4;
         }
         self.round = self.round.saturating_sub(1);
-        let straight = self.round == 0 && self.has_room(around.map, dx, dy);
-        // Close by, the last few pixels are walked straight.
+        let straight = self.round == 0 && self.has_room(around, dx, dy);
+        // In the same cell, the last few pixels are walked straight.
         let near = dx.abs() < 20 && dy.abs() < 20;
-        let way = if straight || near { heading(dx, dy) } else { self.follow(around) };
+        let round = if straight { None } else { self.follow(around) };
+        let way = round.or_else(|| heading(dx, dy).filter(|_| straight || near));
         let pixels = self.pixels(speed);
         let Some(way) = way else {
             self.body.walking_ticks = 0;
@@ -360,7 +365,7 @@ impl Monster {
         let Some(way) = Dir8::toward(dx, dy) else {
             return false;
         };
-        trial.walk(around.map, way, 1);
+        trial.walk_while(around.map, way, 1, |from, to| clear_of(around.nodes, from, to));
         (trial.x, trial.y) != (self.body.x, self.body.y)
     }
 
@@ -400,7 +405,16 @@ impl Monster {
         let reach = (i32::from(self.shot_range) * 16).max(96);
         let clear = pattern(self.shot).lobbed || self.patrol > 0 || self.sees(around.map, dx, dy);
         if self.shot == 0 || self.wait > 0 || far > reach || !clear {
+            self.rest = 0;
             return Vec::new();
+        }
+        if self.kind == FIRE {
+            // It gives itself away first.
+            self.rest += 1;
+            if self.rest < WARNING {
+                return Vec::new();
+            }
+            self.rest = 0;
         }
         self.shoot(self.body.facing, (dx, dy), seed)
     }
@@ -545,7 +559,7 @@ impl Monster {
             FIRE => return Vec::new(),
             3 | 12 => 3 * d + [0, 1, 2, 1][step],
             FROG => match self.clock.checked_sub(SIT).filter(|_| self.awake && self.body.walking_ticks > 0) {
-                Some(t) => 5 * d + 1 + usize::from(t * 4 / LEAP).min(3),
+                Some(t) => 5 * d + 1 + usize::from(t.min(LEAP) * 4 / LEAP).min(3),
                 None => 5 * d,
             },
             36 => 5 * d + step,
@@ -572,9 +586,9 @@ impl Monster {
         vec![(image, (x, y))]
     }
 
-    /// Where fire is about to come out of the floor, and in how many ticks.
+    /// Where fire is about to come out of the floor, and for how long that has shown.
     pub fn smoulders(&self) -> Option<((i32, i32), u16)> {
-        (self.kind == FIRE && self.awake && self.wait < 24).then(|| (self.body.centre(), self.wait))
+        (self.kind == FIRE && self.rest > 0).then(|| (self.body.centre(), self.rest))
     }
 
     pub(crate) fn words(&self) -> impl Iterator<Item = i64> {

@@ -44,6 +44,13 @@ const ARCHIVE: &str = "SNGARC.BIN";
 const ARCHIVE_OBJECTS: usize = 7;
 const ARCHIVE_PICKUPS: usize = 23;
 const LEVEL_TABLE: &str = "LEVSDAT.BIN";
+/// Pictures of the monsters, so that a missing one is known at once and not levels later.
+const MONSTERS: [&str; 31] = [
+    "BEAST", "BEETLE", "BLOB", "COCOON", "COMPOST", "DHTURRET", "DUSTDEVL", "EMPLACMT", "ENGYBALL", "FIRE_MAN",
+    "FROGGER", "GUARD", "GYRO_BIG", "HALFTRAK", "HAND", "KANGAROO", "LIZMAN", "LOBBER", "MACE", "MECHANIC",
+    "MISSLINK", "RAT", "REVDOME", "ROBOT", "ROCKMAN", "SEWER", "SLUG", "SPIDER", "STEAMJET", "STONEWAT",
+    "THUMPER",
+];
 /// File stems of the six characters.
 pub const CHARACTERS: [&str; 6] = ["NAVVIE", "THUG", "MERCENRY", "GENTLMAN", "BRIGAND", "PREACHER"];
 
@@ -56,7 +63,7 @@ fn required_files() -> impl Iterator<Item = String> {
     LEVELS
         .map(|l| format!("{l}1CHAOS.CAS"))
         .chain((1..=6).map(|n| format!("LEV{n}BAK.BIN")))
-        .chain(CHARACTERS.iter().map(|c| format!("{c}.BIN")))
+        .chain(CHARACTERS.iter().chain(&MONSTERS).map(|c| format!("{c}.BIN")))
         .chain([PROGRAM, ARCHIVE, LEVEL_TABLE, "NODES.BIN", "SP8X8.BIN", "PANEL.BIN", "GETREADY.BIN"].map(str::to_owned))
         .chain(["EXPL1616.BIN", "EXPL3232.BIN", "EMPLGUN.BIN"].map(str::to_owned))
 }

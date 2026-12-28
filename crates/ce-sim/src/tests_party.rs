@@ -334,6 +334,9 @@ fn game_over_when_nobody_has_a_life() {
     fell(&mut w, 0);
     assert!(w.game_over());
     assert_eq!(w.view(), view, "the picture stays where it was");
+    for _ in 0..60 {
+        w.step(&[]);
+    }
     let still = w.checksum();
     w.step(&[Input { walk: Some(Dir8::E), ..Input::default() }]);
     assert_eq!(w.checksum(), still);
