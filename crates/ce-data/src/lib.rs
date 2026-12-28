@@ -4,21 +4,25 @@ pub mod contents;
 mod error;
 pub mod gfx;
 pub mod level;
+pub mod monsters;
 pub mod palette;
 pub mod panel;
 pub mod pickups;
 pub mod rnc;
+pub mod weapons;
 
 pub use error::DataError;
 use contents::Contents;
 use gfx::{Image, Sprite, Tile};
 use level::Level;
+use monsters::Sheet;
 pub use palette::Palette;
 use panel::Panel;
 use pickups::PickupKind;
 use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use weapons::Volley;
 
 const LEVELS: std::ops::RangeInclusive<char> = 'A'..='P';
 /// The program file, and where its packed image starts.
@@ -28,8 +32,6 @@ const PROGRAM_PACKED_AT: usize = 628;
 const LAST_LEVEL_PALETTE: u8 = 41;
 /// Palette bank of each character, in `CHARACTERS` order.
 const CHARACTER_BANKS: [u8; 6] = [6, 8, 5, 4, 1, 7];
-/// The one monster drawn so far, and its colour bank (from the program's file table).
-const MONSTER: (&str, u8) = ("LIZMAN", 15);
 /// Colour bank of nodes and bullets (from the program's file table).
 const THINGS_BANK: u8 = 10;
 /// The panel, and the same dimmed.
@@ -55,8 +57,8 @@ fn required_files() -> impl Iterator<Item = String> {
         .map(|l| format!("{l}1CHAOS.CAS"))
         .chain((1..=6).map(|n| format!("LEV{n}BAK.BIN")))
         .chain(CHARACTERS.iter().map(|c| format!("{c}.BIN")))
-        .chain([format!("{}.BIN", MONSTER.0), PROGRAM.to_owned()])
-        .chain([ARCHIVE, LEVEL_TABLE, "NODES.BIN", "SP8X8.BIN", "PANEL.BIN", "GETREADY.BIN"].map(str::to_owned))
+        .chain([PROGRAM, ARCHIVE, LEVEL_TABLE, "NODES.BIN", "SP8X8.BIN", "PANEL.BIN", "GETREADY.BIN"].map(str::to_owned))
+        .chain(["EXPL1616.BIN", "EXPL3232.BIN", "EMPLGUN.BIN"].map(str::to_owned))
 }
 
 pub struct GameData {
@@ -171,12 +173,17 @@ impl GameData {
         pickups::parse(self.program()?, (letter as usize - 'A' as usize) / 4).map_err(|e| Self::named(PROGRAM, e))
     }
 
-    /// A character's stamina at the start of the game.
-    pub fn stamina(&self, character: usize) -> Result<u8, DataError> {
+    /// A character's entry in the settings.
+    fn record(&self, character: usize) -> Result<Vec<u8>, DataError> {
         let record = *RECORDS.get(character).ok_or(DataError::NoSuchCharacter(character))?;
         let settings = self.file(LEVEL_TABLE)?;
         let at = long(&settings, long(&settings, 8)? + record * 4)?;
-        settings.get(at + 7).copied().ok_or(DataError::BadSettings)
+        settings.get(at..at + 14).map(<[u8]>::to_vec).ok_or(DataError::BadSettings)
+    }
+
+    /// A character's stamina at the start of the game.
+    pub fn stamina(&self, character: usize) -> Result<u8, DataError> {
+        Ok(self.record(character)?[7])
     }
 
     /// Lives that each character starts the game with.
@@ -240,9 +247,32 @@ impl GameData {
         palette::from_program(self.program()?, index, bank).map_err(|e| Self::named(PROGRAM, e))
     }
 
-    /// Walking frames (four for each of eight directions) and colours of a monster.
-    pub fn monster(&self, letter: char) -> Result<(Vec<Sprite>, Palette), DataError> {
-        Ok((self.sprites(MONSTER.0)?, self.palette(letter, MONSTER.1)?))
+    /// Pictures of a kind of monster in this level's colours; `None` for what has none.
+    pub fn sheet(&self, letter: char, kind: u16) -> Result<Option<Sheet>, DataError> {
+        let entry = monsters::entry(self.program()?, kind).map_err(|e| Self::named(PROGRAM, e))?;
+        let Some(entry) = entry else {
+            return Ok(None);
+        };
+        let images = entry.decode(&self.file(&entry.file)?).map_err(|e| Self::named(&entry.file, e))?;
+        Ok(Some(Sheet { images, palette: self.palette(letter, entry.bank)? }))
+    }
+
+    /// Bursts, sparks and the larger shots: 16x16, then 32x32.
+    pub fn bursts(&self) -> Result<(Vec<Image>, Vec<Image>), DataError> {
+        let (small, large) = ("EXPL1616.BIN", "EXPL3232.BIN");
+        let large = gfx::decode_pieces(&self.file(large)?, 32, 32).map_err(|e| Self::named(large, e))?;
+        Ok((self.images(small, 16, 16)?, large))
+    }
+
+    /// Shells of the gun emplacements: three for each of eight directions.
+    pub fn shells(&self) -> Result<Vec<Image>, DataError> {
+        self.images("EMPLGUN.BIN", 16, 16)
+    }
+
+    /// What a character fires, by power from the least.
+    pub fn weapon(&self, character: usize) -> Result<Vec<Volley>, DataError> {
+        let shot = self.record(character)?.get(..2).map(|b| u16::from_be_bytes([b[0], b[1]]));
+        weapons::parse(self.program()?, shot.ok_or(DataError::BadSettings)?).map_err(|e| Self::named(PROGRAM, e))
     }
 
     fn program(&self) -> Result<&[u8], DataError> {

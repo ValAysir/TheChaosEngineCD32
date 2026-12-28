@@ -46,3 +46,25 @@ pub const TETHER: i32 = 96;
 pub const NODE_FOOT: i32 = 34;
 /// From the middle of an arrival point to the first character's sprite.
 pub const ARRIVE: (i32, i32) = (-32, -24);
+/// Monsters do one part in this many of the damage they did in the original.
+pub const DAMAGE_SHARE: u8 = 3;
+/// The computer's character takes this much of what a person would, as in the original.
+pub const PARTNER_SHARE: (u8, u8) = (2, 5);
+/// Half pixels per tick, and ticks between shots, whatever the level says.
+pub const FASTEST: u8 = 5;
+pub const SOONEST_RELOAD: u16 = 24;
+/// Monsters' shots go this much faster than in the original.
+pub const SHOT_PACE: (i32, i32) = (5, 4);
+/// Monsters further off than this do nothing at all.
+pub const STIRS: i32 = 260;
+/// How far monsters keep from each other, and how long one stops after hurting someone.
+pub const ELBOW_ROOM: i32 = 14;
+pub const PAUSE: u16 = 20;
+/// How near something thrown must land to hurt.
+pub const LOB_REACH: i32 = 14;
+/// Ticks for which something hit shows it.
+pub const HURT_SHOWS: u8 = 4;
+/// What the coin of a small monster is worth, and of a large one.
+pub const COIN: (u8, u8) = (5, 10);
+/// Effects shown at once.
+pub const MOST_SIGHTS: usize = 120;

@@ -43,7 +43,7 @@ pub struct Pickup {
 }
 
 /// Something placed on the level; `x`, `y` is its sprite's top-left in pixels.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Object {
     pub x: u16,
     pub y: u16,
@@ -52,6 +52,25 @@ pub struct Object {
     pub health: u8,
     /// Raised when it is destroyed; 0 for none.
     pub event: u8,
+    /// An event that takes it away; 0 for none.
+    pub gone_on: u8,
+    /// Pixels it moves in one of the original's steps, which last two ticks.
+    pub speed: u8,
+    /// Its first image.
+    pub image: u8,
+    /// The round it walks until it is disturbed; 0 for none. For what stands still,
+    /// one more than the direction it faces, or 0 to turn to people.
+    pub patrol: u8,
+    /// How it shoots; 0 for not at all.
+    pub shot: u8,
+    /// Ticks between its shots.
+    pub reload: u16,
+    /// As `speed`.
+    pub shot_speed: u8,
+    /// In cells.
+    pub shot_range: u8,
+    pub damage: u8,
+    pub points: u16,
 }
 
 pub const NODE: u16 = 7;
@@ -105,6 +124,12 @@ pub struct Contents {
     /// Where people arrive, by entrance: between the two characters, in pixels.
     pub starts: Vec<(u16, u16)>,
     pub exits: Vec<Exit>,
+    /// Rounds that monsters walk, as moves for every second tick. Number 0 is empty.
+    pub patrols: Vec<Vec<(i8, i8)>>,
+    /// By kind of object: whether it leaves a coin.
+    pub leaves_coin: Vec<bool>,
+    /// How long a coin lies there.
+    pub coin_ticks: u16,
 }
 
 fn word(data: &[u8], at: usize) -> Result<u16, DataError> {
@@ -130,13 +155,17 @@ pub fn parse(level: &Level, levels: &[u8], placed: &[u8], index: usize) -> Resul
     let table = long(levels, 0)?;
     let about = long(levels, table + index * 4)?;
     let (kinds, starts, exits) = (long(levels, about)?, long(levels, about + 4)?, long(levels, about + 8)?);
+    let points = long(levels, about + 14)?;
     let mut contents = Contents {
         stamps: stamps(level.section(1))?,
         triggers: triggers(level.section(3))?,
         changes: changes(level.section(4))?,
         pickups: pickups(level.section(5))?,
-        objects: objects(placed, levels, kinds)?,
+        objects: objects(placed, levels, kinds, points)?,
         things: things(level.section(2), levels)?,
+        patrols: patrols(levels)?,
+        leaves_coin: leaves_coin(levels)?,
+        coin_ticks: word(levels, long(levels, 0xC)? + 18)?.saturating_mul(2),
         ..Contents::default()
     };
     // Neither table has a length: read as many exits as the level uses,
@@ -269,14 +298,53 @@ fn things(section: &[u8], levels: &[u8]) -> Result<Vec<Thing>, DataError> {
         .collect()
 }
 
-fn objects(placed: &[u8], levels: &[u8], kinds: usize) -> Result<Vec<Object>, DataError> {
+/// As many rounds as offsets fit before the first of them.
+fn patrols(levels: &[u8]) -> Result<Vec<Vec<(i8, i8)>>, DataError> {
+    let table = long(levels, 0x10)?;
+    let count = usize::from(word(levels, table)?) / 2;
+    let mut all = vec![Vec::new()];
+    for n in 1..count {
+        let at = table + usize::from(word(levels, table + n * 2)?);
+        let moves = levels.get(at..).ok_or(DataError::BadLevel)?.iter().take_while(|&&b| b != 0xFF);
+        let along = |b: u8, back: u8, on: u8| i8::from(b & on != 0) - i8::from(b & back != 0);
+        all.push(moves.map(|&b| (along(b, 4, 8), along(b, 1, 2))).collect());
+    }
+    Ok(all)
+}
+
+/// Kinds of object from this number on never leave one.
+const COIN_KINDS: usize = 43;
+
+fn leaves_coin(levels: &[u8]) -> Result<Vec<bool>, DataError> {
+    let at = long(levels, 0x48)?;
+    let table = levels.get(at..at + COIN_KINDS).ok_or(DataError::BadLevel)?;
+    Ok(table.iter().map(|&b| b == 1).collect())
+}
+
+fn objects(placed: &[u8], levels: &[u8], kinds: usize, points: usize) -> Result<Vec<Object>, DataError> {
     let length = usize::from(word(placed, 0)?);
     let list = placed.get(2..2 + length).ok_or(DataError::BadLevel)?;
     list.chunks_exact(20)
         .filter(|r| r[..4] != [0; 4])
         .map(|r| {
             let kind = word(levels, kinds + usize::from(r[11]) * 20)?;
-            Ok(Object { x: word(r, 0)?, y: word(r, 2)?, kind, health: r[4], event: r[17] })
+            Ok(Object {
+                x: word(r, 0)?,
+                y: word(r, 2)?,
+                kind,
+                health: r[4],
+                event: r[17],
+                gone_on: r[8],
+                speed: r[5],
+                image: r[7],
+                patrol: r[9],
+                shot: r[12] & 0x7F,
+                reload: u16::from(r[13]) * 2,
+                shot_speed: r[14],
+                shot_range: r[15],
+                damage: r[16],
+                points: word(levels, points + usize::from(r[11]) * 2)?,
+            })
         })
         .collect()
 }
@@ -333,16 +401,18 @@ mod tests {
     #[test]
     fn objects_take_their_kind_from_the_level_table() {
         let mut record = bytes(&[100, 200]);
-        record.extend([4, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 6, 0, 0]);
+        record.extend([4, 3, 0, 2, 12, 5, 0, 1, 0x95, 25, 6, 8, 9, 6, 0, 0]);
         let mut placed = bytes(&[40]);
         placed.extend(&record);
         placed.extend([0; 20]);
         let mut levels = vec![0; 20];
-        levels.extend(bytes(&[7]));
-        let o = objects(&placed, &levels, 0).unwrap();
-        assert_eq!(o, [Object { x: 100, y: 200, kind: NODE, health: 4, event: 6 }]);
-        assert!(objects(&placed[..30], &levels, 0).is_err());
-        assert!(objects(&placed, &levels[..10], 0).is_err());
+        levels.extend(bytes(&[7, 0, 30]));
+        let o = objects(&placed, &levels, 0, 22).unwrap();
+        let shooting = Object { shot: 21, reload: 50, shot_speed: 6, shot_range: 8, damage: 9, ..Object::default() };
+        let expected = Object { x: 100, y: 200, kind: NODE, health: 4, event: 6, gone_on: 12, speed: 3, image: 2, patrol: 5, points: 30, ..shooting };
+        assert_eq!(o, [expected]);
+        assert!(objects(&placed[..30], &levels, 0, 22).is_err());
+        assert!(objects(&placed, &levels[..10], 0, 0).is_err());
     }
 
     #[test]
@@ -361,6 +431,16 @@ mod tests {
         assert_eq!((thing.idle, thing.awake, thing.broken), (Some(5), Some(2), Broken::Bare));
         assert_eq!((thing.event, thing.wakes_on, thing.breaks_on), (2, 1, 9));
         assert!(things(&bytes(&words), &levels[..0x50]).is_err());
+    }
+
+    #[test]
+    fn rounds_are_moves_up_to_the_end_mark() {
+        let mut levels = vec![0u8; 0x14];
+        levels[0x13] = 0x14;
+        // Offsets of two rounds, the first of them unused.
+        levels.extend([0, 4, 0, 4, 1, 10, 0, 0xFF, 9]);
+        assert_eq!(patrols(&levels).unwrap(), [vec![], vec![(0, -1), (1, 1), (0, 0)]]);
+        assert!(patrols(&levels[..0x15]).is_err());
     }
 
     #[test]

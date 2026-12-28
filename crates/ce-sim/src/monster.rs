@@ -1,53 +1,625 @@
-use crate::tuning::{BOX, MONSTER_HEALTH, MONSTER_SPEED, STEP_TICKS, WAKE_DISTANCE};
-use crate::{Actor, Dir8, Map};
+use crate::bullet::{Look, Pictures, FINE};
+use crate::chance::pick;
+use crate::node::clear_of;
+use crate::trail::Trail;
+use crate::tuning::{self, BOX, MONSTER_HEALTH, STEP_TICKS, WAKE_DISTANCE};
+use crate::{Actor, Bullet, Dir8, Map, Node};
+use ce_data::contents::Object;
+
+const LIZARD: u16 = 21;
+const FROG: u16 = 20;
+const GUARD: u16 = 23;
+const BLOB: u16 = 10;
+const THUMPER: u16 = 13;
+const STEAM: u16 = 28;
+const FACE: u16 = 29;
+/// Fire that shoots up out of the floor, with nothing to be seen before.
+const FIRE: u16 = 39;
+
+/// Ticks that something stands still to shoot, and to look at after shooting.
+const AIMING: u16 = 14;
+/// A frog sits, then leaps, for this long.
+const SIT: u16 = 26;
+const LEAP: u16 = 22;
+/// The blob gathers itself, then leaps up and comes down.
+const BLOB_REST: u16 = 90;
+const BLOB_LEAP: u16 = 48;
+/// Steam blows for this long. Its first four images are of the shut valve.
+const STEAM_BLOWS: u16 = 96;
+
+/// The ways monsters behave.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Family {
+    Walker,
+    Leaper,
+    /// Stays where it is.
+    Turret,
+    Bouncer,
+    Blob,
+    Steam,
+}
+
+fn family(kind: u16) -> Family {
+    match kind {
+        FROG => Family::Leaper,
+        9 | THUMPER | 14 | 17 | FACE | 30 | FIRE | 40 | 41 => Family::Turret,
+        19 | 25 | 33 | 35 => Family::Bouncer,
+        BLOB => Family::Blob,
+        STEAM => Family::Steam,
+        _ => Family::Walker,
+    }
+}
+
+/// From the top-left of its pictures to that of a 32x32 sprite with its feet in the same place.
+fn origin(kind: u16) -> (i32, i32) {
+    match kind {
+        3 | 12 | THUMPER | 16 | 18 | 22 | STEAM | 34 | FIRE | 40 => (8, 16),
+        BLOB => (8, 0),
+        17 => (0, -16),
+        _ => (0, 0),
+    }
+}
+
+/// What a monster can see and bump into.
+pub(crate) struct Around<'a> {
+    pub map: &'a Map,
+    pub nodes: &'a [Node],
+    pub people: Vec<Actor>,
+    pub trail: Trail,
+    pub patrols: &'a [Vec<(i8, i8)>],
+    /// The other monsters that move, by number.
+    pub others: Vec<(u32, (i32, i32))>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Monster {
     pub body: Actor,
+    pub kind: u16,
     pub health: u8,
-    /// Set once the player has come near.
+    /// Set once somebody has come near.
     pub awake: bool,
+    /// Ticks for which it still shows that it was hit.
+    pub hurt: u8,
+    pub(crate) id: u32,
     /// Raised when it dies; 0 for none.
     pub(crate) event: u16,
+    /// Takes it away; 0 for none.
+    pub(crate) gone_on: u16,
+    pub(crate) damage: u8,
+    pub(crate) points: u16,
+    /// The player who hit it last.
+    pub(crate) hit_by: Option<usize>,
+    /// Half pixels per tick, and the half left over from the last.
+    pub(crate) speed: u8,
+    half: u8,
+    /// The round it walks, and how far along it is, in ticks.
+    patrol: u8,
+    along: u16,
+    shot: u8,
+    reload: u16,
+    /// Ticks until it can shoot again.
+    wait: u16,
+    shot_speed: u8,
+    shot_range: u8,
+    /// Ticks for which it goes on standing still.
+    rest: u16,
+    /// Ticks it has been doing what it does.
+    clock: u16,
+    /// Ticks for which it still goes by the trail instead of straight at someone.
+    round: u8,
+    drift: Dir8,
 }
 
 impl Monster {
+    /// A lizard man with nothing special about it.
     pub(crate) fn new(map: &Map, x: i32, y: i32) -> Monster {
-        Monster { body: Actor::new(map, (x, y)), health: MONSTER_HEALTH, awake: false, event: 0 }
+        Monster {
+            body: Actor::new(map, (x, y)),
+            kind: LIZARD,
+            health: MONSTER_HEALTH,
+            awake: false,
+            hurt: 0,
+            id: 0,
+            event: 0,
+            gone_on: 0,
+            damage: 1,
+            points: 0,
+            hit_by: None,
+            speed: 2,
+            half: 0,
+            patrol: 0,
+            along: 0,
+            shot: 0,
+            reload: 0,
+            wait: 0,
+            shot_speed: 0,
+            shot_range: 0,
+            rest: 0,
+            clock: 0,
+            round: 0,
+            drift: Dir8::SE,
+        }
     }
 
-    /// Wakes when the player is near, then heads straight for them.
-    pub(crate) fn advance(&mut self, map: &Map, player: &Actor) {
-        let (px, py) = player.centre();
+    pub(crate) fn placed(map: &Map, object: &Object, id: u32) -> Monster {
+        let (dx, dy) = origin(object.kind);
+        let mut monster = Monster {
+            kind: object.kind,
+            health: object.health,
+            id,
+            event: object.event.into(),
+            gone_on: object.gone_on.into(),
+            damage: (object.damage.saturating_add(1) / tuning::DAMAGE_SHARE).max(1),
+            points: object.points,
+            speed: object.speed.min(tuning::FASTEST),
+            patrol: object.patrol,
+            shot: object.shot,
+            reload: object.reload.max(tuning::SOONEST_RELOAD),
+            shot_speed: object.shot_speed,
+            shot_range: object.shot_range,
+            // So that a row of them does not do everything in step.
+            clock: (id * 13 % 60) as u16,
+            drift: [Dir8::SE, Dir8::SW, Dir8::NW, Dir8::NE][id as usize % 4],
+            ..Monster::new(map, i32::from(object.x) - dx, i32::from(object.y) - dy)
+        };
+        match monster.family() {
+            Family::Turret if monster.patrol > 0 => monster.body.facing = Dir8::ALL[usize::from(monster.patrol - 1) % 8],
+            Family::Steam => monster.shot = 0,
+            Family::Turret => {}
+            _ => map.settle(&mut monster.body),
+        }
+        monster
+    }
+
+    fn family(&self) -> Family {
+        family(self.kind)
+    }
+
+    /// Whether changes of the scenery push it aside. Some are part of a wall.
+    pub(crate) fn moves(&self) -> bool {
+        !matches!(self.family(), Family::Turret | Family::Steam)
+    }
+
+    /// Steam and hidden fire cannot be shot.
+    pub fn can_be_hit(&self) -> bool {
+        !matches!(self.kind, STEAM | FIRE)
+    }
+
+    pub(crate) fn is_small(&self) -> bool {
+        origin(self.kind).0 != 0
+    }
+
+    pub(crate) fn act(&mut self, around: &Around, seed: &mut u32) -> Vec<Bullet> {
+        self.hurt = self.hurt.saturating_sub(1);
         let (x, y) = self.body.centre();
-        let (dx, dy) = (px - x, py - y);
-        self.awake |= dx * dx + dy * dy <= WAKE_DISTANCE * WAKE_DISTANCE;
-        match Dir8::toward(dx, dy).filter(|_| self.awake) {
-            Some(dir) => {
-                self.body.facing = dir;
-                self.body.walk(map, dir, MONSTER_SPEED);
+        let offset = |p: &Actor| (p.centre().0 - x, p.centre().1 - y);
+        let Some((dx, dy)) = around.people.iter().map(offset).min_by_key(|&(dx, dy)| dx * dx + dy * dy) else {
+            self.body.walking_ticks = 0;
+            return Vec::new();
+        };
+        let far = dx.abs().max(dy.abs());
+        // Far off the screen everything stands still.
+        if far > tuning::STIRS && !self.awake {
+            return Vec::new();
+        }
+        self.clock = self.clock.wrapping_add(1);
+        self.wait = self.wait.saturating_sub(1);
+        if !self.awake && dx * dx + dy * dy <= WAKE_DISTANCE * WAKE_DISTANCE {
+            self.awake = self.sees(around.map, dx, dy) || around.trail.from(self.body.cell()).is_some();
+            // Not at once: there must be time to see it.
+            self.wait = self.reload / 2;
+        }
+        match self.family() {
+            Family::Walker | Family::Leaper => self.hunt(around, (dx, dy), seed),
+            Family::Turret => self.stand(around, (dx, dy), seed),
+            Family::Bouncer => self.bounce(around, (dx, dy), seed),
+            Family::Blob => {
+                if self.awake || self.clock > BLOB_REST {
+                    self.clock %= BLOB_REST + BLOB_LEAP;
+                } else {
+                    self.clock = 0;
+                }
+                let lands = self.clock == BLOB_REST + BLOB_LEAP - 1;
+                if lands { self.shoot(Dir8::S, (dx, dy), seed) } else { Vec::new() }
+            }
+            Family::Steam => {
+                self.clock %= self.reload * 4 + STEAM_BLOWS;
+                Vec::new()
+            }
+        }
+    }
+
+    /// Whether nothing solid lies between it and that offset. It may look out of its own wall.
+    fn sees(&self, map: &Map, dx: i32, dy: i32) -> bool {
+        let (x, y) = self.body.centre();
+        let far = dx.abs().max(dy.abs()).max(1);
+        let stops = |i: &i32| map.stops_shot(x + dx * i / far, y + dy * i / far, self.body.height);
+        let out = if self.moves() { 0 } else { (0..far.min(40)).take_while(stops).count() as i32 };
+        (out..=far).step_by(4).all(|i| !stops(&i))
+    }
+
+    /// Whether its whole box could be moved straight to that offset.
+    fn has_room(&self, map: &Map, dx: i32, dy: i32) -> bool {
+        let (left, top) = (self.body.x + BOX.0, self.body.y + BOX.1);
+        let corners = [(0, 0), (BOX.2 - 1, 0), (0, BOX.3 - 1), (BOX.2 - 1, BOX.3 - 1)];
+        let far = dx.abs().max(dy.abs()).max(1);
+        (0..=far).step_by(4).all(|i| {
+            let (x, y) = (left + dx * i / far, top + dy * i / far);
+            corners.iter().all(|(cx, cy)| map.enter(x + cx, y + cy, self.body.height, false).is_some())
+        })
+    }
+
+    fn hunt(&mut self, around: &Around, (dx, dy): (i32, i32), seed: &mut u32) -> Vec<Bullet> {
+        if self.rest > 0 {
+            self.rest -= 1;
+            self.body.walking_ticks = 0;
+            return Vec::new();
+        }
+        if !self.awake {
+            self.walk_round(around);
+            return Vec::new();
+        }
+        if let Some(dir) = self.aim(around.map, dx, dy) {
+            self.body.facing = dir;
+            self.rest = AIMING;
+            self.body.walking_ticks = 0;
+            return self.shoot(dir, (dx, dy), seed);
+        }
+        let mut speed = self.speed;
+        if self.family() == Family::Leaper {
+            self.clock %= SIT + LEAP;
+            if self.clock < SIT {
+                self.body.walking_ticks = 0;
+                return Vec::new();
+            }
+            speed = speed * 5 / 4;
+        }
+        self.round = self.round.saturating_sub(1);
+        let straight = self.round == 0 && self.has_room(around.map, dx, dy);
+        // Close by, the last few pixels are walked straight.
+        let near = dx.abs() < 20 && dy.abs() < 20;
+        let way = if straight || near { heading(dx, dy) } else { self.follow(around) };
+        let pixels = self.pixels(speed);
+        let Some(way) = way else {
+            self.body.walking_ticks = 0;
+            return Vec::new();
+        };
+        if pixels > 0 && !self.go(around, way, pixels) {
+            // Something is in the way: round it on one side or the other.
+            self.round = 24;
+            let turn = if self.id % 2 == 0 { [1, 7, 2, 6] } else { [7, 1, 6, 2] };
+            if !turn.iter().any(|t| self.go(around, Dir8::ALL[(way.index() + t) % 8], pixels)) {
+                self.body.walking_ticks = 0;
+                return Vec::new();
+            }
+        } else {
+            self.body.facing = way;
+        }
+        self.body.walking_ticks = self.body.walking_ticks.wrapping_add(1);
+        Vec::new()
+    }
+
+    /// The next steps along its round, until it is disturbed.
+    fn walk_round(&mut self, around: &Around) {
+        let moves = around.patrols.get(usize::from(self.patrol)).map_or(&[][..], Vec::as_slice);
+        // Each of its steps lasts two ticks.
+        let Some(&step) = moves.get(usize::from(self.along / 2)) else {
+            self.body.walking_ticks = 0;
+            return;
+        };
+        self.along = (self.along + 1) % (moves.len() * 2) as u16;
+        let pixels = self.pixels(self.speed);
+        match Dir8::toward(step.0.into(), step.1.into()) {
+            Some(way) => {
+                self.body.facing = way;
+                self.go(around, way, pixels);
                 self.body.walking_ticks = self.body.walking_ticks.wrapping_add(1);
             }
             None => self.body.walking_ticks = 0,
         }
     }
 
+    fn pixels(&mut self, speed: u8) -> i32 {
+        let owed = self.half + speed;
+        self.half = owed % 2;
+        i32::from(owed / 2)
+    }
+
+    /// Walks if it can; false if it did not get anywhere.
+    fn go(&mut self, around: &Around, way: Dir8, pixels: i32) -> bool {
+        let before = (self.body.x, self.body.y);
+        let close: Vec<(i32, i32)> = around
+            .others
+            .iter()
+            .filter(|&&(id, (x, y))| id != self.id && (x - before.0).abs() < 24 && (y - before.1).abs() < 24)
+            .map(|&(_, at)| at)
+            .collect();
+        let apart = |(ax, ay): (i32, i32), (bx, by): (i32, i32)| (ax - bx).abs().max((ay - by).abs());
+        self.body.walk_while(around.map, way, pixels, |from, to| {
+            clear_of(around.nodes, from, to)
+                && close.iter().all(|&o| apart(to, o) >= tuning::ELBOW_ROOM || apart(to, o) >= apart(from, o))
+        });
+        (self.body.x, self.body.y) != before
+    }
+
+    /// The way along the trail to somebody, keeping its box in line with gaps.
+    fn follow(&self, around: &Around) -> Option<Dir8> {
+        let (x, y) = around.trail.next(around.map, self.body.cell())?;
+        let (dx, dy) = (x * 16 - BOX.0 - self.body.x, y * 16 - BOX.1 - self.body.y);
+        // First get in line, then go.
+        match (dx.abs() > dy.abs(), dx.abs(), dy.abs()) {
+            (true, _, 1..) => Dir8::toward(0, dy).filter(|_| !self.free(around, dx.signum(), 0)),
+            (false, 1.., _) => Dir8::toward(dx, 0).filter(|_| !self.free(around, 0, dy.signum())),
+            _ => None,
+        }
+        .or_else(|| if dx.abs() > dy.abs() { Dir8::toward(dx, 0) } else { Dir8::toward(0, dy) })
+    }
+
+    fn free(&self, around: &Around, dx: i32, dy: i32) -> bool {
+        let mut trial = self.body.clone();
+        let Some(way) = Dir8::toward(dx, dy) else {
+            return false;
+        };
+        trial.walk(around.map, way, 1);
+        (trial.x, trial.y) != (self.body.x, self.body.y)
+    }
+
+    /// The direction to shoot in, once it is ready and has somebody in line.
+    fn aim(&self, map: &Map, dx: i32, dy: i32) -> Option<Dir8> {
+        let far = dx.abs().max(dy.abs());
+        let reach = (i32::from(self.shot_range) * 16).max(64);
+        if self.shot == 0 || self.wait > 0 || self.kind == FROG || far > reach {
+            return None;
+        }
+        if pattern(self.shot).lobbed {
+            return Dir8::toward(dx, dy);
+        }
+        let in_line = dx.abs() <= 10 || dy.abs() <= 10 || (dx.abs() - dy.abs()).abs() <= 14;
+        (in_line && self.sees(map, dx, dy)).then(|| heading(dx, dy)).flatten()
+    }
+
+    fn stand(&mut self, around: &Around, (dx, dy): (i32, i32), seed: &mut u32) -> Vec<Bullet> {
+        if !self.awake {
+            return Vec::new();
+        }
+        let toward = heading(dx, dy).unwrap_or(self.body.facing);
+        if self.kind == FACE {
+            // It looks out of the wall, downwards.
+            if dy <= 0 {
+                return Vec::new();
+            }
+            self.body.facing = match toward {
+                Dir8::E | Dir8::SE => Dir8::SE,
+                Dir8::W | Dir8::SW => Dir8::SW,
+                _ => Dir8::S,
+            };
+        } else if self.patrol == 0 {
+            self.body.facing = toward;
+        }
+        let far = dx.abs().max(dy.abs());
+        let reach = (i32::from(self.shot_range) * 16).max(96);
+        let clear = pattern(self.shot).lobbed || self.patrol > 0 || self.sees(around.map, dx, dy);
+        if self.shot == 0 || self.wait > 0 || far > reach || !clear {
+            return Vec::new();
+        }
+        self.shoot(self.body.facing, (dx, dy), seed)
+    }
+
+    fn bounce(&mut self, around: &Around, (dx, dy): (i32, i32), seed: &mut u32) -> Vec<Bullet> {
+        self.body.walking_ticks = self.body.walking_ticks.wrapping_add(1);
+        if self.patrol > 0 {
+            let ticks = self.body.walking_ticks;
+            self.walk_round(around);
+            self.body.walking_ticks = ticks;
+            return Vec::new();
+        }
+        for _ in 0..self.pixels(self.speed) {
+            let (sx, sy) = self.drift.step();
+            for (sx, sy) in [(sx, 0), (0, sy)] {
+                let before = (self.body.x, self.body.y);
+                if let Some(way) = Dir8::toward(sx, sy) {
+                    self.body.walk_while(around.map, way, 1, |from, to| clear_of(around.nodes, from, to));
+                    if (self.body.x, self.body.y) == before {
+                        let (ox, oy) = self.drift.step();
+                        self.drift = Dir8::toward(ox - 2 * sx, oy - 2 * sy).unwrap_or(self.drift);
+                    }
+                }
+            }
+        }
+        if self.shot == 0 || self.wait > 0 || !self.awake || !self.sees(around.map, dx, dy) {
+            return Vec::new();
+        }
+        // It flings things about without looking.
+        let way = Dir8::ALL[pick(seed, 8) as usize];
+        let shots = self.shoot(way, (dx, dy), seed);
+        self.wait += pick(seed, 60) as u16;
+        shots
+    }
+
+    fn shoot(&mut self, way: Dir8, (dx, dy): (i32, i32), seed: &mut u32) -> Vec<Bullet> {
+        self.wait = self.reload;
+        let pattern = pattern(self.shot);
+        let ways = if pattern.around { Dir8::ALL.to_vec() } else { vec![way] };
+        let (x, y) = self.body.centre();
+        // Its speed is in pixels for each of the original's steps, of two ticks.
+        let speed = (i32::from(self.shot_speed).clamp(4, 8) * FINE * tuning::SHOT_PACE.0) / (2 * tuning::SHOT_PACE.1);
+        let range = i32::from(self.shot_range).max(2) * 16 * FINE;
+        ways.into_iter()
+            .map(|dir| {
+                let (sx, sy) = dir.step();
+                let mut bullet = Bullet {
+                    x,
+                    y,
+                    rest: (0, 0),
+                    speed: (sx * speed, sy * speed),
+                    dir,
+                    height: self.body.height,
+                    life: (range / speed).clamp(10, 250) as u8,
+                    age: 0,
+                    by: None,
+                    damage: self.damage,
+                    look: pattern.look,
+                    pierces: false,
+                    through: Vec::new(),
+                    inside: true,
+                    lob: None,
+                };
+                if pattern.lobbed {
+                    // Where they are now, or near it.
+                    let miss = |seed: &mut u32| pick(seed, 25) as i32 - 12;
+                    let (tx, ty) = (dx + miss(seed), dy + miss(seed));
+                    let ticks = (tx.abs().max(ty.abs()) / 3).clamp(30, 80);
+                    bullet.speed = (tx * FINE / ticks, ty * FINE / ticks);
+                    bullet.life = ticks as u8;
+                    bullet.lob = Some(ticks as u8);
+                }
+                bullet
+            })
+            .collect()
+    }
+
     /// Whether a bullet at this map pixel strikes it; taller than the collision box.
     pub(crate) fn is_hit(&self, px: i32, py: i32) -> bool {
+        if !self.can_be_hit() {
+            return false;
+        }
         let (x, y) = (px - self.body.x, py - self.body.y);
-        (BOX.0..BOX.0 + BOX.2).contains(&x) && (4..BOX.1 + BOX.3).contains(&y)
+        let top = match self.kind {
+            _ if self.kind != BLOB && self.is_small() => 14,
+            17 => -8,
+            _ => 4,
+        };
+        // Those in a wall are hit through its edge.
+        let bottom = BOX.1 + BOX.3 + if self.kind == FACE { 12 } else { 0 };
+        (BOX.0..BOX.0 + BOX.2).contains(&x) && (top..bottom).contains(&y)
     }
 
     pub(crate) fn touches(&self, other: &Actor) -> bool {
-        (self.body.x - other.x).abs() < BOX.2 && (self.body.y - other.y).abs() < BOX.3
+        let (dx, dy) = (other.x - self.body.x, other.y - self.body.y);
+        match self.kind {
+            FIRE => false,
+            STEAM => {
+                let length = 16 * self.steam().len() as i32;
+                self.blows() && dx.abs() < 14 && dy > -10 && dy < length
+            }
+            // Under it while it is up in the air is safe.
+            BLOB if (BLOB_REST + 12..BLOB_REST + BLOB_LEAP - 8).contains(&self.clock) => false,
+            _ => dx.abs() < BOX.2 && dy.abs() < BOX.3,
+        }
     }
 
-    /// Which of the monster's walking sprites to show.
-    pub fn frame(&self) -> usize {
-        4 * self.body.facing.index() + (self.body.walking_ticks / STEP_TICKS % 4) as usize
+    /// Having hurt someone it stops for a moment.
+    pub(crate) fn pause(&mut self) {
+        self.rest = self.rest.max(tuning::PAUSE);
+    }
+
+    fn blows(&self) -> bool {
+        self.clock >= self.reload * 4
+    }
+
+    /// The pictures of steam, one below the other.
+    fn steam(&self) -> &'static [u8] {
+        const SHUT: [&[u8]; 4] = [&[0], &[1], &[2], &[3]];
+        const STARTS: [&[u8]; 4] = [&[4, 8], &[5, 12, 9], &[6, 13, 17, 10], &[7, 14, 18, 22, 11]];
+        const FULL: [&[u8]; 4] = [&[4, 12, 16, 20, 24], &[5, 13, 17, 21, 25], &[6, 14, 18, 22, 26], &[7, 15, 19, 23, 27]];
+        match self.clock.checked_sub(self.reload * 4) {
+            None => SHUT[usize::from(self.clock / 8 % 4)],
+            Some(t @ 0..16) => STARTS[usize::from(t / 4)],
+            Some(t) if t >= STEAM_BLOWS - 16 => STARTS[usize::from((STEAM_BLOWS - 1 - t.min(STEAM_BLOWS - 1)) / 4)],
+            Some(t) => FULL[usize::from(t / 4 % 4)],
+        }
+    }
+
+    /// Which of its pictures to show, each with its top-left in map pixels.
+    pub fn pictures(&self) -> Vec<(usize, (i32, i32))> {
+        let (dx, dy) = origin(self.kind);
+        let (x, y) = (self.body.x + dx, self.body.y + dy);
+        let d = self.body.facing.index();
+        let step = (self.body.walking_ticks / STEP_TICKS % 4) as usize;
+        let ago = self.reload.saturating_sub(self.wait);
+        let just_shot = self.wait > 0 && ago < AIMING;
+        let spin = |n: u32| (self.body.walking_ticks / 3 % n) as usize;
+        let clock = usize::from(self.clock);
+        let image = match self.kind {
+            STEAM => return self.steam().iter().enumerate().map(|(i, &n)| (n.into(), (x, y + 16 * i as i32))).collect(),
+            FIRE => return Vec::new(),
+            3 | 12 => 3 * d + [0, 1, 2, 1][step],
+            FROG => match self.clock.checked_sub(SIT).filter(|_| self.awake && self.body.walking_ticks > 0) {
+                Some(t) => 5 * d + 1 + usize::from(t * 4 / LEAP).min(3),
+                None => 5 * d,
+            },
+            36 => 5 * d + step,
+            GUARD => 7 * (d / 2) + if self.rest > 0 && just_shot { 4 + usize::from(ago / 5).min(2) } else { step },
+            9 => d % 2,
+            BLOB => match self.clock.checked_sub(BLOB_REST) {
+                None => [0, 1][clock / 12 % 2],
+                Some(t) => [2, 3, 4, 5, 6, 6, 5, 7, 8][usize::from(t * 9 / BLOB_LEAP).min(8)],
+            },
+            THUMPER => if just_shot { usize::from(ago / 4).min(3) } else { 0 },
+            14 => clock / 8 % 4,
+            17 => d + if just_shot { 8 } else { 0 },
+            FACE => {
+                let side = [Dir8::SW, Dir8::S, Dir8::SE].iter().position(|&s| s == self.body.facing).unwrap_or(1);
+                3 * side + if just_shot { 2 } else { usize::from(self.awake && self.wait < 20) }
+            }
+            19 | 33 => spin(16),
+            35 => spin(17),
+            25 => spin(20),
+            40 => clock / 4 % 15,
+            30 | 41 => 0,
+            _ => 4 * d + step,
+        };
+        vec![(image, (x, y))]
+    }
+
+    /// Where fire is about to come out of the floor.
+    pub fn smoulders(&self) -> Option<(i32, i32)> {
+        (self.kind == FIRE && self.awake && self.wait < 24).then(|| self.body.centre())
     }
 
     pub(crate) fn words(&self) -> impl Iterator<Item = i64> {
-        self.body.words().into_iter().chain([self.health.into(), self.awake.into()])
+        let own = [self.id.into(), i64::from(self.health), self.awake.into(), self.hurt.into(), self.half.into()];
+        let doing = [self.along, self.wait, self.rest, self.clock, self.round.into()].map(i64::from);
+        let hit = [self.hit_by.map_or(-1, |i| i as i64), self.drift.index() as i64];
+        self.body.words().into_iter().chain(own).chain(doing).chain(hit)
     }
+}
+
+/// The nearest of the eight directions to an offset.
+fn heading(dx: i32, dy: i32) -> Option<Dir8> {
+    let (ax, ay) = (dx.abs(), dy.abs());
+    // tan 22.5 degrees is about 5/12.
+    let small = |a: i32, b: i32| a * 12 <= b * 5;
+    Dir8::toward(if small(ax, ay) { 0 } else { dx }, if small(ay, ax) { 0 } else { dy })
+}
+
+#[derive(Clone, Copy)]
+struct Pattern {
+    look: Look,
+    /// All eight directions at once.
+    around: bool,
+    /// Thrown high, over walls, to where somebody stands.
+    lobbed: bool,
+}
+
+/// What each of the original's shot types is like.
+fn pattern(shot: u8) -> Pattern {
+    use Pictures::{Large, Shell, Small};
+    let look = match shot {
+        11 => Look::new(Small, 17, 1),
+        12 => Look::turning(Small, 40),
+        13 | 19 => Look::new(Large, 92, 4),
+        14 | 30 => Look::turning(Shell, 0),
+        15 => Look::new(Large, 72, 5),
+        16 => Look::new(Pictures::Monster(THUMPER), 4, 4),
+        18 => Look::new(Large, 12, 2),
+        22 => Look::new(Large, 65, 4),
+        24 => Look::new(Large, 32, 4),
+        25 => Look::new(Large, 77, 1),
+        28 => Look::new(Large, 36, 1),
+        29 => Look { tail: [Some(6), Some(7), None, None], gap: 6, ..Look::new(Small, 5, 1) },
+        34 => Look::new(Large, 44, 8),
+        _ => Look::new(Large, 61, 4),
+    };
+    Pattern { look, around: matches!(shot, 13 | 19 | 25), lobbed: matches!(shot, 16 | 28) }
 }

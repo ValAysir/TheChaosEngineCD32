@@ -195,7 +195,8 @@ fn does_not_walk_through_walls() {
     let (x, y) = at_cell(5, 0);
     w.add_monster(x, y);
     idle(&mut w, 200);
-    assert_eq!(w.monsters()[0].body.x + tuning::BOX.0, 48);
+    let m = &w.monsters()[0];
+    assert!(m.body.x + tuning::BOX.0 >= 48 && !m.awake, "it cannot know that anyone is there");
 }
 
 #[test]

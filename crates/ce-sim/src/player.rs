@@ -19,6 +19,10 @@ pub struct Player {
     pub lives: u8,
     pub special: u8,
     pub score: u32,
+    /// Weapon power-ups collected.
+    pub power: u8,
+    /// Ticks for which it still shows that they were hurt.
+    pub hurt: u8,
     /// Ticks until the player can be hurt again.
     pub immune: u8,
     /// Ticks until the next shot is allowed.
@@ -41,6 +45,8 @@ impl Player {
             lives: member.lives,
             special: member.special,
             score: member.score,
+            power: member.power,
+            hurt: 0,
             immune: 0,
             reload: 0,
             firing: false,
@@ -51,7 +57,7 @@ impl Player {
     }
 
     pub(crate) fn member(&self) -> Member {
-        Member { stamina: self.most, lives: self.lives, special: self.special, score: self.score }
+        Member { stamina: self.most, lives: self.lives, special: self.special, score: self.score, power: self.power }
     }
 
     /// Back in the game at this place, with everything but health as it was.
@@ -80,6 +86,8 @@ impl Player {
             self.firing.into(),
             self.out.into(),
             self.away.into(),
+            self.power.into(),
+            self.hurt.into(),
             i64::from(self.control == Control::Partner),
         ])
     }

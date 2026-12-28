@@ -113,7 +113,7 @@ fn reads_what_level_a_holds() {
     let gates: Vec<_> = a.changes.iter().filter(|c| matches!(c.when, When::Nodes { .. })).collect();
     assert_eq!(gates.len(), 1);
     assert_eq!(gates[0].when, When::Nodes { needed: 3, exit: 0 });
-    assert_eq!(data.monster('A').unwrap().0.len(), 32);
+    assert_eq!(data.sheet('A', 21).unwrap().unwrap().images.len(), 32);
     assert_eq!((data.nodes().unwrap().len(), data.small().unwrap().len()), (12, 164));
 }
 
@@ -169,4 +169,60 @@ fn reads_characters_and_panel() {
     assert_eq!(data.panel().unwrap().digits.len(), 10);
     assert_eq!(data.face(5).unwrap().pixels.len(), 32 * 24);
     assert_eq!(data.signs().unwrap().map(|s| (s.width, s.pixels.len())), [(128, 128 * 48), (96, 96 * 48)]);
+}
+
+#[test]
+#[ignore]
+fn every_monster_has_its_pictures() {
+    let data = GameData::open(&data_dir()).unwrap();
+    let size = |letter, kind| {
+        let sheet = data.sheet(letter, kind).unwrap().unwrap();
+        (sheet.images.len(), sheet.images[0].width, sheet.images[0].pixels.len() / sheet.images[0].width)
+    };
+    assert_eq!((size('C', 21), size('C', 3), size('E', 10), size('M', 17)), ((32, 32, 32), (25, 16, 16), (9, 16, 32), (16, 32, 48)));
+    for letter in 'A'..='P' {
+        for o in data.contents(letter).unwrap().objects.iter().filter(|o| o.kind != NODE && o.health > 0) {
+            assert!(data.sheet(letter, o.kind).unwrap().is_some_and(|s| s.images.len() > 1), "{letter}: {o:?}");
+        }
+    }
+    let burst = data.bursts().unwrap();
+    assert_eq!((burst.0.len(), burst.1.len()), (103, 18));
+}
+
+#[test]
+#[ignore]
+fn monsters_come_with_their_numbers() {
+    let data = GameData::open(&data_dir()).unwrap();
+    let a = data.contents('A').unwrap();
+    let rock = a.objects.iter().find(|o| o.kind == 11 && o.shot == 21 && o.health == 11).unwrap();
+    assert_eq!((rock.speed, rock.damage, rock.points, rock.shot_range), (3, 7, 10, 8));
+    assert_eq!(a.objects.iter().find(|o| o.kind == NODE).unwrap().points, 100);
+    assert_eq!(a.coin_ticks, 160);
+    assert!(a.leaves_coin[11] && !a.leaves_coin[9]);
+    for letter in 'A'..='P' {
+        let c = data.contents(letter).unwrap();
+        assert!(c.objects.iter().all(|o| usize::from(o.patrol) < c.patrols.len()), "{letter}");
+    }
+    // Round the block: up first, and back to where it began.
+    assert_eq!(a.patrols[1][0], (0, -1));
+    assert!(a.patrols[0].is_empty());
+}
+
+#[test]
+#[ignore]
+fn each_character_has_a_weapon() {
+    use ce_data::weapons::Shape;
+    let data = GameData::open(&data_dir()).unwrap();
+    // Navvie, Thug, Mercenary, Gentleman, Brigand, Preacher.
+    let all: Vec<_> = (0..6).map(|c| data.weapon(c).unwrap()).collect();
+    assert_eq!(all.iter().map(Vec::len).collect::<Vec<_>>(), [17, 16, 13, 14, 16, 12]);
+    let first: Vec<_> = all.iter().map(|w| (w[0].shots, w[0].damage, w[0].pierces)).collect();
+    assert_eq!(first, [(1, 8, false), (2, 4, false), (3, 4, false), (1, 5, true), (1, 7, false), (1, 5, true)]);
+    assert!(matches!((all[0][0].shape, all[1][0].shape, all[5][0].shape), (Shape::Row, Shape::Fan(_), Shape::Beam { .. })));
+    assert_eq!((all[0][16].shots, all[4][15].shots, all[1][15].shots), (4, 4, 7));
+    for weapon in &all {
+        assert!(weapon.iter().all(|v| usize::from(v.image) + 8 < 164));
+        let strength = |v: &ce_data::weapons::Volley| u32::from(v.shots) * u32::from(v.damage);
+        assert!(strength(weapon.last().unwrap()) > strength(&weapon[0]) * 2);
+    }
 }

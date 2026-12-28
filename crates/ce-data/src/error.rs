@@ -11,6 +11,10 @@ pub enum DataError {
     BadPalette { index: u8, bank: u8 },
     #[error("the pickup table is not where it should be")]
     BadPickups,
+    #[error("the weapon tables are not where they should be")]
+    BadWeapons,
+    #[error("the monster table is not where it should be")]
+    BadMonsters,
     #[error("the panel file is too short")]
     BadPanel,
     #[error("the settings file has no such entry")]

@@ -127,7 +127,7 @@ fn plays_through(mut w: World, mut seed: u32, careful: bool) -> bool {
             match *shot {
                 Shot::Node(i) => {
                     while !w.nodes[i].active() {
-                        w.hit_node(i);
+                        w.hit_node(i, None);
                     }
                 }
                 Shot::Scenery(x, y) => {

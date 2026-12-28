@@ -9,6 +9,8 @@ pub struct Member {
     pub lives: u8,
     pub special: u8,
     pub score: u32,
+    /// Weapon power-ups collected.
+    pub power: u8,
 }
 
 /// Both characters, and the treasure they share.
@@ -20,12 +22,12 @@ pub struct Party {
 
 impl Party {
     pub fn new(stamina: [u8; 2], lives: u8) -> Party {
-        Party { members: stamina.map(|stamina| Member { stamina, lives, special: 0, score: 0 }), treasure: 0 }
+        Party { members: stamina.map(|stamina| Member { stamina, lives, special: 0, score: 0, power: 0 }), treasure: 0 }
     }
 
     pub(crate) fn words(&self) -> impl Iterator<Item = i64> {
         let members = self.members.into_iter();
-        let words = |m: Member| [m.stamina.into(), m.lives.into(), m.special.into(), i64::from(m.score)];
+        let words = |m: Member| [m.stamina.into(), m.lives.into(), m.special.into(), i64::from(m.score), m.power.into()];
         members.flat_map(words).chain([self.treasure.into()])
     }
 }

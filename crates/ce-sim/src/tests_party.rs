@@ -373,7 +373,7 @@ fn finishing_brings_back_the_fallen() {
     fell(&mut w, 1);
     let party = w.leave_with();
     assert_eq!(party.treasure, 5);
-    assert_eq!(party.members[0], Member { stamina: 20, lives: 3, special: 4, score: 9 });
+    assert_eq!(party.members[0], Member { stamina: 20, lives: 3, special: 4, score: 9, power: 0 });
     assert_eq!(party.members[1].lives, 2);
     // Without a life left, one is given: buying it comes later.
     w.players[1].lives = 0;
@@ -439,7 +439,7 @@ fn leaving_with_someone_out_works_through_a_door() {
     let mut c = contents((40, 40));
     c.exits = vec![Exit { level: 'B', entrance: 0 }];
     c.changes = vec![Change { x: 10, y: 8, when: When::Nodes { needed: 0, exit: 0 }, stamp: -2 }];
-    c.objects = vec![Object { x: 200, y: 20, kind: 7, health: 9, event: 0 }];
+    c.objects = vec![Object { x: 200, y: 20, kind: 7, health: 9, event: 0, ..Object::default() }];
     let mut w = World::open(&level(&OPEN), 'A', c, 0);
     w.add_player(Control::Human);
     fell(&mut w, 1);

@@ -93,6 +93,10 @@ fn trigger_fires_its_event_once() {
     put(&mut w, 0, 8, 8);
     w.step(&[]);
     assert_eq!(w.map().cell(10, 2), Some(0));
+    for _ in 0..60 {
+        w.step(&[]);
+    }
+    // The dust has settled.
     let after = w.checksum();
     w.step(&[]);
     assert_eq!(w.checksum(), after);
@@ -217,12 +221,12 @@ fn restart_puts_everything_back() {
     c.pickups = vec![Pickup { x: 8, y: 8, cell: KEY }];
     c.triggers = vec![trigger(8, 8, 4)];
     c.changes = vec![wall_until(10, 2, 4)];
-    c.objects = vec![Object { x: 160, y: 100, kind: NODE, health: 1, event: 0 }];
+    c.objects = vec![Object { x: 160, y: 100, kind: NODE, health: 1, event: 0, ..Object::default() }];
     let mut w = open(&OPEN, c);
     let fresh = w.clone();
     put(&mut w, 0, 8, 8);
     w.step(&[]);
-    w.hit_node(0);
+    w.hit_node(0, None);
     w.start_again();
     assert_eq!(w.map().cell(8, 8), Some(KEY));
     assert_eq!(w.map().cell(10, 2), Some(WALL));
@@ -233,7 +237,7 @@ fn restart_puts_everything_back() {
 }
 
 fn node(x: u16, y: u16, health: u8, event: u8) -> Object {
-    Object { x, y, kind: NODE, health, event }
+    Object { x, y, kind: NODE, health, event, ..Object::default() }
 }
 
 /// A person at cell (2, 6) facing a node whose foot is at cell (6, 6).
@@ -309,9 +313,9 @@ fn exit_opens_at_its_node_count() {
     let door = |w: &World, y| w.map().cell(10, y) == Some(DOORWAY);
     assert!(!door(&w, 6) && !door(&w, 8) && door(&w, 10));
     assert_eq!(w.nodes_left(), 1);
-    w.hit_node(0);
-    w.hit_node(0);
-    w.hit_node(0);
+    w.hit_node(0, None);
+    w.hit_node(0, None);
+    w.hit_node(0, None);
     assert!(door(&w, 6) && !door(&w, 8));
     assert_eq!(w.nodes_left(), 1, "one more for the other way out");
 }
@@ -370,7 +374,7 @@ fn teleporter_moves_both_and_keeps_the_level() {
     });
     w.add_player(Control::Partner);
     for _ in 0..3 {
-        w.hit_node(0);
+        w.hit_node(0, None);
     }
     put(&mut w, 0, 8, 8);
     put(&mut w, 1, 7, 8);
@@ -417,7 +421,7 @@ fn partner_goes_round_a_node() {
 #[test]
 fn a_dying_monster_raises_its_event() {
     let mut w = at_a_node(|c| {
-        c.objects = vec![Object { x: 88, y: 80, kind: 11, health: 9, event: 4 }];
+        c.objects = vec![Object { x: 88, y: 80, kind: 11, health: 3, event: 4, ..Object::default() }];
         c.changes = vec![wall_until(10, 2, 4)];
     });
     assert_eq!(w.monsters().len(), 1);

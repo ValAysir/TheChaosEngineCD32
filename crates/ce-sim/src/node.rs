@@ -8,6 +8,8 @@ pub struct Node {
     pub y: i32,
     pub health: u8,
     pub(crate) event: u16,
+    /// For whoever activates it.
+    pub(crate) points: u16,
     /// Ticks since it was activated, up to 255.
     pub age: u8,
 }
@@ -16,7 +18,7 @@ impl Node {
     pub(crate) fn new(object: &Object) -> Node {
         // One without strength still has to be shot.
         let health = object.health.max(1);
-        Node { x: object.x.into(), y: object.y.into(), health, event: object.event.into(), age: 0 }
+        Node { x: object.x.into(), y: object.y.into(), health, event: object.event.into(), points: object.points, age: 0 }
     }
 
     pub fn active(&self) -> bool {
@@ -68,7 +70,7 @@ mod tests {
 
     #[test]
     fn foot_lines_up_with_the_people_beside_it() {
-        let object = Object { x: 96, y: 64, kind: 7, health: 2, event: 0 };
+        let object = Object { x: 96, y: 64, kind: 7, health: 2, ..Object::default() };
         let node = Node::new(&object);
         assert_eq!(node.centre(), (104, 105));
         let person = Actor { x: 88, y: 82, height: 0, facing: Dir8::N, walking_ticks: 0 };
