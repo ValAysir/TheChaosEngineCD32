@@ -2,6 +2,7 @@
 
 pub mod anim;
 pub mod contents;
+pub mod disc;
 mod error;
 pub mod gfx;
 pub mod level;
@@ -12,6 +13,7 @@ pub mod pickups;
 pub mod rnc;
 pub mod shop;
 pub mod song;
+pub mod sounds;
 pub mod story;
 pub mod weapons;
 
@@ -26,6 +28,8 @@ use pickups::PickupKind;
 use anim::Film;
 use story::{Ending, Menu, Painting, Picture, Scene};
 use shop::{Ability, Art, Growth, Prices};
+use song::Songs;
+use sounds::{Cue, Music};
 use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -55,6 +59,12 @@ const ARCHIVE_HIRE: usize = 27;
 const ARCHIVE_TITLE: usize = 28;
 const ARCHIVE_OBJECTS: usize = 7;
 const ARCHIVE_PICKUPS: usize = 23;
+/// Songs of the four worlds; then those of the shop and menus.
+const ARCHIVE_SONGS: usize = 0;
+const ARCHIVE_SHOP_SONGS: usize = 4;
+/// Samples that all worlds share, before their own; and what the shop's songs count to its second file.
+const SAMPLES: &str = "LEV9.INS";
+const SHOP_SAMPLES: usize = 0x1721E;
 const LEVEL_TABLE: &str = "LEVSDAT.BIN";
 /// Pictures of the monsters, so that a missing one is known at once and not levels later.
 const MONSTERS: [&str; 32] = [
@@ -196,6 +206,48 @@ impl GameData {
     pub fn pickup_kinds(&self, letter: char) -> Result<Vec<PickupKind>, DataError> {
         check_letter(letter)?;
         pickups::parse(self.program()?, (letter as usize - 'A' as usize) / 4).map_err(|e| Self::named(PROGRAM, e))
+    }
+
+    /// Songs and effects of `world`, 0 to 3.
+    pub fn songs(&self, world: usize) -> Result<Songs, DataError> {
+        let own = format!("LEV{}.INS", world + 1);
+        let samples = [self.file(SAMPLES)?, self.file(&own)?].concat();
+        Songs::new(&self.archived(ARCHIVE_SONGS + world)?, samples)
+    }
+
+    /// Songs for the menus and the shop, where there is no disc to play from.
+    pub fn shop_songs(&self) -> Result<Songs, DataError> {
+        Songs::new(&self.archived(ARCHIVE_SHOP_SONGS)?, self.file("SHOP.INS")?)
+    }
+
+    pub fn ending_songs(&self) -> Result<Songs, DataError> {
+        let mut samples = self.file("SHOP.INS")?;
+        samples.resize(SHOP_SAMPLES, 0);
+        samples.extend(self.file("SHOP1.INS")?);
+        Songs::new(&self.file("SHOP1.SNG")?, samples)
+    }
+
+    /// By number, as `world` plays them.
+    pub fn effects(&self, world: usize) -> Result<Vec<Cue>, DataError> {
+        sounds::effects(&self.file(LEVEL_TABLE)?, world)
+    }
+
+    /// Music of a level's fifteen zones.
+    pub fn music(&self, world: usize) -> Result<Vec<Music>, DataError> {
+        sounds::music(self.program()?, world)
+    }
+
+    pub fn bar(&self, world: usize) -> Result<u32, DataError> {
+        sounds::bar(self.program()?, world)
+    }
+
+    /// Effect numbers of the abilities, and of the pickups of `world`.
+    pub fn ability_cues(&self) -> Result<Vec<u8>, DataError> {
+        sounds::abilities(self.program()?)
+    }
+
+    pub fn pickup_cues(&self, world: usize) -> Result<Vec<u8>, DataError> {
+        sounds::pickups(self.program()?, world)
     }
 
     /// A character's entry in the settings.

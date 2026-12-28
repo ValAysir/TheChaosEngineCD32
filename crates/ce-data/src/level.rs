@@ -3,6 +3,8 @@
 use crate::DataError;
 
 const SECTIONS: usize = 16;
+/// One byte for each 4x4 cells.
+const ZONES: usize = 6;
 /// The upper seven bits of a cell are not yet understood.
 const TILE_MASK: u16 = 0x1FF;
 
@@ -86,6 +88,16 @@ impl Level {
         }
         let index = usize::from(y) * usize::from(self.width) + usize::from(x);
         self.cells.get(index).map(|&word| Cell::new(word))
+    }
+
+    /// Which part of the level is at a map pixel, for the music: 1 to 15, or 0 for no part.
+    pub fn zone(&self, x: i32, y: i32) -> u8 {
+        let across = i32::from(self.width) / 4;
+        let (x, y) = (x.div_euclid(64), y.div_euclid(64));
+        if !(0..across).contains(&x) || y < 0 {
+            return 0;
+        }
+        self.section(ZONES).get((y * across + x) as usize).map_or(0, |b| b & 15)
     }
 
     /// Bytes of section `n`, empty if the file has none.

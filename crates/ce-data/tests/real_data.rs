@@ -353,3 +353,86 @@ fn title_hiring_and_ending_are_there() {
     assert_eq!(end.speech.len(), 226);
     assert!(end.speech.iter().all(|&[m, upper, lower]| m <= 10 && upper <= 6 && lower <= 6));
 }
+
+#[test]
+#[ignore]
+fn songs_play_and_effects_are_heard() {
+    let data = GameData::open(&data_dir()).unwrap();
+    let mut all: Vec<_> = (0..4).map(|w| data.songs(w).unwrap()).collect();
+    for songs in &all {
+        for pattern in [1, 2, 3, 4, 5, 6, 7, 8, 12, 13, 14, 16, 17, 18, 19, 20, 21, 22, 24, 28, 30, 31, 32, 40, 45, 46, 47] {
+            let clip = songs.effect(pattern, 22050);
+            let loudest = clip.iter().fold(0f32, |a, v| a.max(v.abs()));
+            assert!(clip.len() > 2000 && clip.len() < 22050 * 2 && loudest > 0.3, "{pattern}: {} {loudest}", clip.len());
+        }
+    }
+    all.extend([data.shop_songs().unwrap(), data.ending_songs().unwrap()]);
+    for (n, songs) in all.into_iter().map(std::sync::Arc::new).enumerate() {
+        for song in 1..songs.count() {
+            let mut out = vec![0f32; 2 * 8000 * 30];
+            songs.play(song).mix(&mut out, 8000, 1.0);
+            let loud = |part: &[f32]| (part.iter().map(|v| v * v).sum::<f32>() / part.len() as f32).sqrt();
+            println!("{n} {song}: {:.3} {:.3} {:.3}", loud(&out[..160_000]), loud(&out[160_000..320_000]), loud(&out[320_000..]));
+            assert!(out.iter().all(|v| v.abs() < 1.5));
+        }
+    }
+}
+
+#[test]
+#[ignore]
+fn every_part_of_every_level_has_its_music() {
+    use ce_data::sounds::{Choice, Music};
+    let data = GameData::open(&data_dir()).unwrap();
+    assert_eq!((0..4).map(|w| data.bar(w).unwrap()).collect::<Vec<_>>(), [160, 192, 192, 288]);
+    let music = data.music(0).unwrap();
+    assert_eq!(music[1], Music { song: Some(18), track: Some(6) });
+    assert_eq!(music[0], Music { song: Some(18), track: None });
+    for letter in 'A'..='P' {
+        let world = (letter as usize - 'A' as usize) / 4;
+        let (level, music) = (data.level(letter).unwrap(), data.music(world).unwrap());
+        let songs = data.songs(world).unwrap();
+        let mut zones = std::collections::BTreeSet::new();
+        for y in (0..i32::from(level.height) * 16).step_by(64) {
+            for x in (0..i32::from(level.width) * 16).step_by(64) {
+                zones.insert(level.zone(x, y));
+            }
+        }
+        println!("{letter} {zones:?}");
+        assert!(zones.iter().any(|&z| z > 0));
+        for zone in zones.into_iter().filter(|&z| z > 0) {
+            let music = music[usize::from(zone) - 1];
+            assert!(usize::from(music.song.unwrap()) < songs.count());
+            assert!(music.track.is_none_or(|t| (5..=14).contains(&t)));
+        }
+    }
+    let effects = data.effects(2).unwrap();
+    assert_eq!((effects[28].choice, &effects[28].parts[..]), (Choice::InOrder, &[(24, 50), (10, 50)][..]));
+    assert_eq!((effects[4].choice, &effects[4].parts[..]), (Choice::Any, &[(3, 35), (2, 35)][..]));
+    assert!(effects[17].parts.is_empty() && !data.effects(0).unwrap()[17].parts.is_empty());
+    assert_eq!(data.ability_cues().unwrap()[..4], [45, 44, 49, 0]);
+    assert_eq!(data.pickup_cues(0).unwrap()[..9], [54, 55, 61, 57, 53, 56, 88, 52, 34]);
+}
+
+/// `CHAOS_DISC` is an image of the disc.
+#[test]
+#[ignore]
+fn the_disc_plays() {
+    use ce_data::disc::Disc;
+    let Some(path) = std::env::var_os("CHAOS_DISC") else {
+        println!("CHAOS_DISC is not set");
+        return;
+    };
+    let disc = Disc::open(std::path::Path::new(&path)).unwrap();
+    // CRC-16 of the first million bytes, high byte first, of a raw copy of the disc.
+    for (n, crc) in [(2, 0x5E6Cu16), (7, 0xD90D), (14, 0x681F)] {
+        let mut out = vec![0i16; 500_000];
+        disc.track(n).unwrap().read(&mut out).unwrap();
+        let bytes: Vec<u8> = out.iter().flat_map(|s| s.to_be_bytes()).collect();
+        assert_eq!(rnc::crc16(&bytes), crc, "track {n}");
+    }
+    assert_eq!(disc.track(2).unwrap().ticks(), 3386);
+    let mut track = disc.track(14).unwrap();
+    let mut all = vec![0i16; 15480 * 1176 + 1000];
+    track.read(&mut all).unwrap();
+    assert!(all[..1000] == all[15480 * 1176..], "goes round");
+}

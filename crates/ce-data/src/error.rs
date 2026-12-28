@@ -21,6 +21,8 @@ pub enum DataError {
     BadShop,
     #[error("an animation is damaged")]
     BadAnimation,
+    #[error("the tables of sounds are not where they should be")]
+    BadSounds,
     #[error("a song file is damaged")]
     BadSong,
     #[error("a text is not where it should be")]
