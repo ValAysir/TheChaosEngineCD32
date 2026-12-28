@@ -89,7 +89,7 @@ As on the CD32, the characters' guns make no sound; what they hit does.
 
 ## Building
 
-Needs Rust 1.85 or newer, CMake and a C compiler (SDL3 is built from source).
+Needs Rust 1.89 or newer, CMake and a C compiler (SDL3 is built from source).
 
 - **Windows:** Rust (MSVC toolchain), Visual Studio Build Tools with the
   "Desktop development with C++" workload, and CMake on PATH.
