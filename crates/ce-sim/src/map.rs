@@ -1,4 +1,5 @@
 use ce_data::level::{Cell, Level};
+use std::collections::BTreeSet;
 
 const TILE: i32 = 16;
 
@@ -38,6 +39,58 @@ impl Map {
             0 | 6 => (cell.height == height).then_some(height),
             _ => Some(height),
         }
+    }
+
+    /// How many cells can be walked to from this one.
+    pub fn reach(&self, x: i32, y: i32) -> usize {
+        self.area(x, y).len()
+    }
+
+    /// The plain floor cell nearest the middle of the largest walkable area.
+    pub fn open_start(&self) -> Option<(i32, i32)> {
+        let mut seen = BTreeSet::new();
+        let mut largest = BTreeSet::new();
+        for y in 0..self.height {
+            for x in 0..self.width {
+                if self.is_floor(x, y) && !seen.contains(&(x, y)) {
+                    let area = self.area(x, y);
+                    seen.extend(area.iter().copied());
+                    if area.len() > largest.len() {
+                        largest = area;
+                    }
+                }
+            }
+        }
+        let (mx, my) = (self.width / 2, self.height / 2);
+        largest
+            .into_iter()
+            .filter(|&(x, y)| self.is_floor(x, y))
+            .min_by_key(|&(x, y)| ((x - mx).pow(2) + (y - my).pow(2), y, x))
+    }
+
+    fn is_floor(&self, x: i32, y: i32) -> bool {
+        self.at(x * TILE, y * TILE).is_some_and(|c| c.kind == 0)
+    }
+
+    /// Cells reachable by stepping between neighbours under the movement rule.
+    fn area(&self, x: i32, y: i32) -> BTreeSet<(i32, i32)> {
+        let mut cells = BTreeSet::new();
+        let Some(first) = self.at(x * TILE, y * TILE) else {
+            return cells;
+        };
+        let mut visited = BTreeSet::from([(x, y, first.height)]);
+        let mut todo = vec![(x, y, first.height)];
+        while let Some((x, y, height)) = todo.pop() {
+            cells.insert((x, y));
+            for (nx, ny) in [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)] {
+                if let Some(h) = self.enter(nx * TILE, ny * TILE, height) {
+                    if visited.insert((nx, ny, h)) {
+                        todo.push((nx, ny, h));
+                    }
+                }
+            }
+        }
+        cells
     }
 
     pub fn is_solid(&self, px: i32, py: i32) -> bool {

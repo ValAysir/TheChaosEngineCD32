@@ -61,20 +61,15 @@ impl Scene {
 
     /// A new world: the player at the start, monsters where the level puts them.
     fn world(&self) -> World {
-        let (w, h) = (i32::from(self.level.width), i32::from(self.level.height));
+        let map = Map::from_level(&self.level);
+        let (x, y) = self
+            .start
+            .map(|(x, y)| (x.into(), y.into()))
+            .or_else(|| map.open_start())
+            .unwrap_or_default();
         let open = |x: u16, y: u16| self.level.cell(x, y).is_some_and(|c| c.kind == 0);
-        let (x, y) = self.start.map_or_else(
-            || {
-                (0..h)
-                    .flat_map(|y| (0..w).map(move |x| (x, y)))
-                    .filter(|&(x, y)| open(x as u16, y as u16))
-                    .min_by_key(|&(x, y)| (x - w / 2).pow(2) + (y - h / 2).pow(2))
-                    .unwrap_or((w / 2, h / 2))
-            },
-            |(x, y)| (i32::from(x), i32::from(y)),
-        );
         let place = |x: i32, y: i32| (x * 16 - BOX.0, y * 16 - BOX.1);
-        let mut world = World::new(Map::from_level(&self.level), place(x, y));
+        let mut world = World::new(map, place(x, y));
         // Spots under rocks are closed to walkers, so nothing is put there yet.
         for spawn in self.spawns.iter().filter(|s| open(s.x, s.y)) {
             let (x, y) = place(spawn.x.into(), spawn.y.into());

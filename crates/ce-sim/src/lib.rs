@@ -124,9 +124,10 @@ impl World {
         let (dx, dy) = self.player.facing.step();
         let (x, y) = (cx + dx * tuning::MUZZLE, cy + dy * tuning::MUZZLE);
         // A monster closer than the muzzle would otherwise be shot straight past.
-        let close = (0..=tuning::MUZZLE).find_map(|d| {
-            self.monsters.iter().position(|m| m.is_hit(cx + dx * d, cy + dy * d))
-        });
+        let close = (0..=tuning::MUZZLE)
+            .map(|d| (cx + dx * d, cy + dy * d))
+            .take_while(|&(px, py)| !self.map.is_solid(px, py))
+            .find_map(|(px, py)| self.monsters.iter().position(|m| m.is_hit(px, py)));
         if let Some(i) = close {
             self.monsters[i].health -= 1;
             self.monsters.retain(|m| m.health > 0);
@@ -444,6 +445,37 @@ mod tests {
         run(&mut w, FIRE, 1);
         assert_eq!(w.monsters()[0].health, 2);
         assert!(w.bullets().is_empty());
+    }
+
+    #[test]
+    fn point_blank_shots_do_not_pass_through_walls() {
+        let mut w = World::new(map(&["....", "####", "....", "...."]), at_cell(1, 0));
+        let (x, y) = at_cell(1, 2);
+        w.add_monster(x, y);
+        run(&mut w, Input { aim: Some(Dir8::S), ..Input::default() }, 40);
+        assert_eq!(w.monsters()[0].health, 3);
+    }
+
+    #[test]
+    fn start_is_in_the_largest_area_nearest_the_middle() {
+        // A two-cell pocket in the middle, a large room to the right.
+        let m = map(&["#####....", "#..##....", "#####....", "#####...."]);
+        assert_eq!(m.reach(1, 1), 2);
+        assert_eq!(m.reach(5, 0), 16);
+        assert_eq!(m.open_start(), Some((5, 2)));
+        assert_eq!(map(&["##"]).open_start(), None);
+    }
+
+    #[test]
+    #[ignore]
+    fn no_real_level_starts_sealed_in() {
+        let dir = std::env::var_os("CHAOS_DATA").expect("set CHAOS_DATA");
+        let data = ce_data::GameData::open(std::path::Path::new(&dir)).unwrap();
+        for letter in 'A'..='P' {
+            let m = Map::from_level(&data.level(letter).unwrap());
+            let (x, y) = data.start(letter).map_or_else(|| m.open_start().unwrap(), |(x, y)| (x.into(), y.into()));
+            assert!(m.reach(x, y) >= 300, "{letter}: {}", m.reach(x, y));
+        }
     }
 
     #[test]
