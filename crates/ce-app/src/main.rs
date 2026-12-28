@@ -27,6 +27,8 @@ struct Scene {
     level: Level,
     tiles: Vec<Tile>,
     sprite: Sprite,
+    tile_pal: Palette,
+    sprite_pal: Palette,
 }
 
 impl Scene {
@@ -35,7 +37,9 @@ impl Scene {
         let sprite = data.sprites(name)?.into_iter().next().ok_or_else(|| format!("{name}.BIN holds no sprites"))?;
         let level = data.level(letter as char)?;
         let tiles = data.tiles(letter as char)?;
-        Ok(Scene { letter, character, level, tiles, sprite })
+        let tile_pal = data.tile_palette(letter as char)?;
+        let sprite_pal = data.sprite_palette(letter as char, character)?;
+        Ok(Scene { letter, character, level, tiles, sprite, tile_pal, sprite_pal })
     }
 
     fn centre(&self) -> (i32, i32) {
@@ -83,7 +87,6 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut pads = Pads::default();
     let mut frame = vec![0u32; WIDTH * HEIGHT];
     let mut bytes = vec![0u8; WIDTH * HEIGHT * 4];
-    let (tile_pal, sprite_pal) = (Palette::grey(), Palette::grey());
     let mut fullscreen = false;
     let mut last = Instant::now();
     let mut owed = Duration::ZERO;
@@ -161,7 +164,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             owed -= TICK;
         }
 
-        compose::frame(&scene.level, &scene.tiles, &scene.sprite, pos, &tile_pal, &sprite_pal, &mut frame);
+        compose::frame(&scene.level, &scene.tiles, &scene.sprite, pos, &scene.tile_pal, &scene.sprite_pal, &mut frame);
         for (out, pixel) in bytes.chunks_exact_mut(4).zip(&frame) {
             out.copy_from_slice(&pixel.to_ne_bytes());
         }

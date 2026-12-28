@@ -7,6 +7,10 @@ pub enum DataError {
     PartialRecord { what: &'static str, len: usize, record: usize },
     #[error("level file is truncated or malformed")]
     BadLevel,
+    #[error("the game program has no palette {index}, bank {bank}")]
+    BadPalette { index: u8, bank: u8 },
+    #[error("there is no character number {0}")]
+    NoSuchCharacter(usize),
     #[error("there is no level {0:?}")]
     NoSuchLevel(char),
     #[error("data folder {}: cannot find or read {name}", dir.display())]

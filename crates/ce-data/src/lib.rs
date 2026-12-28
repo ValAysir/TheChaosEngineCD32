@@ -10,10 +10,18 @@ pub use error::DataError;
 use gfx::{Sprite, Tile};
 use level::Level;
 pub use palette::Palette;
+use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 const LEVELS: std::ops::RangeInclusive<char> = 'A'..='P';
+/// The program file, and where its packed image starts.
+const PROGRAM: &str = "ACHAOS";
+const PROGRAM_PACKED_AT: usize = 628;
+/// The last level has its own palette instead of the one its file names.
+const LAST_LEVEL_PALETTE: u8 = 41;
+/// Palette bank of each character, in `CHARACTERS` order.
+const CHARACTER_BANKS: [u8; 6] = [6, 8, 5, 4, 1, 7];
 /// File stems of the six characters.
 pub const CHARACTERS: [&str; 6] = ["NAVVIE", "THUG", "MERCENRY", "GENTLMAN", "BRIGAND", "PREACHER"];
 
@@ -22,12 +30,15 @@ fn required_files() -> impl Iterator<Item = String> {
         .map(|l| format!("{l}1CHAOS.CAS"))
         .chain((1..=6).map(|n| format!("LEV{n}BAK.BIN")))
         .chain(CHARACTERS.iter().map(|c| format!("{c}.BIN")))
+        .chain(std::iter::once(PROGRAM.to_owned()))
 }
 
 pub struct GameData {
     dir: PathBuf,
     /// Upper-cased name to real path, so lookups ignore case on every platform.
     files: HashMap<String, PathBuf>,
+    /// The unpacked program, filled on first use.
+    program: OnceCell<Vec<u8>>,
 }
 
 impl GameData {
@@ -38,7 +49,7 @@ impl GameData {
             .flatten()
             .map(|e| (e.file_name().to_string_lossy().to_ascii_uppercase(), e.path()))
             .collect();
-        let data = GameData { dir: dir.to_owned(), files };
+        let data = GameData { dir: dir.to_owned(), files, program: OnceCell::new() };
         match required_files().find(|name| !data.files.contains_key(name)) {
             Some(name) => Err(data.missing(&name)),
             None => Ok(data),
@@ -86,6 +97,35 @@ impl GameData {
             tiles.extend(gfx::decode_tiles(&self.file(&name)?).map_err(|e| Self::named(&name, e))?);
         }
         Ok(tiles)
+    }
+
+    pub fn tile_palette(&self, letter: char) -> Result<Palette, DataError> {
+        self.palette(letter, 0)
+    }
+
+    /// Colours for a character, numbered as in `CHARACTERS`.
+    pub fn sprite_palette(&self, letter: char, character: usize) -> Result<Palette, DataError> {
+        let bank = *CHARACTER_BANKS.get(character).ok_or(DataError::NoSuchCharacter(character))?;
+        self.palette(letter, bank)
+    }
+
+    fn palette(&self, letter: char, bank: u8) -> Result<Palette, DataError> {
+        // The low byte of the level's id picks the palette.
+        let index = match self.level(letter)?.id.to_be_bytes()[1] {
+            _ if letter == 'P' => LAST_LEVEL_PALETTE,
+            n => n,
+        };
+        palette::from_program(self.program()?, index, bank).map_err(|e| Self::named(PROGRAM, e))
+    }
+
+    fn program(&self) -> Result<&[u8], DataError> {
+        if let Some(program) = self.program.get() {
+            return Ok(program);
+        }
+        let raw = self.file(PROGRAM)?;
+        let packed = raw.get(PROGRAM_PACKED_AT..).unwrap_or_default();
+        let program = rnc::unpack(packed).map_err(|e| Self::named(PROGRAM, e.into()))?;
+        Ok(self.program.get_or_init(|| program))
     }
 
     /// Sprites for a character file stem such as `NAVVIE`.

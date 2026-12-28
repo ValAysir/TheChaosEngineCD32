@@ -50,3 +50,33 @@ fn every_level_fits_its_tileset() {
         assert!(max < tiles, "level {letter}: tile {max} of {tiles}");
     }
 }
+
+fn crc_of(p: &ce_data::Palette) -> u16 {
+    rnc::crc16(&p.0.iter().flat_map(|c| c.to_be_bytes()).collect::<Vec<u8>>())
+}
+
+#[test]
+#[ignore]
+fn every_level_and_character_has_colours() {
+    let data = GameData::open(&data_dir()).unwrap();
+    for letter in 'A'..='P' {
+        let tiles = data.tile_palette(letter).unwrap();
+        let distinct: std::collections::HashSet<_> = tiles.0.iter().collect();
+        assert!(distinct.len() >= 12, "level {letter}");
+        for character in 0..6 {
+            let sprite = data.sprite_palette(letter, character).unwrap();
+            let distinct: std::collections::HashSet<_> = sprite.0.iter().collect();
+            assert!(distinct.len() >= 12, "level {letter} character {character}");
+            assert!(sprite.0.iter().all(|&c| c <= 0xFF_FFFF));
+        }
+    }
+}
+
+#[test]
+#[ignore]
+fn level_a_colours_are_unchanged() {
+    let data = GameData::open(&data_dir()).unwrap();
+    assert_eq!(crc_of(&data.tile_palette('A').unwrap()), 0x4D2F);
+    // Character 0 is the Navvie.
+    assert_eq!(crc_of(&data.sprite_palette('A', 0).unwrap()), 0xB620);
+}
