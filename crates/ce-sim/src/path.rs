@@ -1,5 +1,6 @@
 //! Finding a way between cells under the movement rule.
 
+use crate::node::{clear_of, Node};
 use crate::{Actor, Dir8, Map};
 use crate::tuning::{BOX, WALK_SPEED};
 use std::collections::{BTreeSet, VecDeque};
@@ -12,26 +13,27 @@ fn cell(actor: &Actor) -> (i32, i32) {
 }
 
 /// The way to walk this tick to get from one actor to another, by the shortest route.
-/// `shut` cells are gone round.
-pub(crate) fn next_step(map: &Map, shut: &BTreeSet<(i32, i32)>, from: &Actor, to: &Actor) -> Option<Dir8> {
+/// Nodes that still stand are gone round.
+pub(crate) fn next_step(map: &Map, nodes: &[Node], from: &Actor, to: &Actor) -> Option<Dir8> {
     let (start, goal) = (cell(from), cell(to));
+    let shut: BTreeSet<_> = nodes.iter().flat_map(Node::cells).collect();
     let next = if start == goal {
         goal
     } else {
-        first_cell(map, shut, start, from.height, goal, to.height)?
+        first_cell(map, &shut, start, from.height, goal, to.height)?
     };
     // Line the collision box up with that cell, so that it fits through gaps one cell wide.
     let (x, y) = (next.0 * TILE - BOX.0, next.1 * TILE - BOX.1);
-    steer(map, from, x - from.x, y - from.y)
+    steer(map, nodes, from, x - from.x, y - from.y)
 }
 
 /// The direction for an offset. Steps are two pixels, so one pixel of error on an axis
 /// is left alone, unless walking straight would then catch on something.
-fn steer(map: &Map, from: &Actor, dx: i32, dy: i32) -> Option<Dir8> {
+fn steer(map: &Map, nodes: &[Node], from: &Actor, dx: i32, dy: i32) -> Option<Dir8> {
     let ignore_one = |v: i32| if v.abs() <= 1 { 0 } else { v };
     if let Some(dir) = Dir8::toward(ignore_one(dx), ignore_one(dy)) {
         let mut trial = from.clone();
-        trial.walk(map, dir, WALK_SPEED);
+        trial.walk_while(map, dir, WALK_SPEED, |from, to| clear_of(nodes, from, to));
         let (sx, sy) = dir.step();
         if (trial.x, trial.y) == (from.x + sx * WALK_SPEED, from.y + sy * WALK_SPEED) {
             return Some(dir);

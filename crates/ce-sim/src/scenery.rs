@@ -24,6 +24,8 @@ pub(crate) struct Scenery {
     fired: BTreeSet<u16>,
     /// By change: whether it has been made.
     done: Vec<bool>,
+    /// By change: the shooting that a barrier can still take.
+    wear: Vec<u16>,
     /// By thing: the shooting it can still take.
     strength: Vec<u16>,
     /// How often each entrance has been used.
@@ -45,6 +47,7 @@ impl Scenery {
         let mut scenery = Scenery {
             letter,
             done: vec![false; contents.changes.len()],
+            wear: vec![0; contents.changes.len()],
             strength: vec![0; contents.things.len()],
             visits: vec![0; contents.starts.len()],
             contents: Arc::new(contents),
@@ -66,6 +69,9 @@ impl Scenery {
         let mut map = Map::clone(&self.laid);
         for change in self.contents.changes.iter().filter(|c| c.stamp >= 0) {
             self.draw(&mut map, change, false);
+        }
+        for (left, change) in self.wear.iter_mut().zip(&self.contents.changes) {
+            *left = if let When::Shots(n) = change.when { n } else { 0 };
         }
         for (left, thing) in self.strength.iter_mut().zip(&self.contents.things) {
             // One without strength cannot be shot at all, only broken by an event.
@@ -117,25 +123,43 @@ impl Scenery {
         self.strength[i] > 0 && thing.strength > 0 && (thing.wakes_on == 0 || self.fired.contains(&thing.wakes_on))
     }
 
-    /// The thing, if any, that a shot into this pixel strikes.
-    pub fn thing_at(&self, map: &Map, px: i32, py: i32) -> Option<usize> {
-        if map.at(px, py)?.kind != 3 {
-            return None;
-        }
+    /// What a shot that is stopped at this pixel strikes, if it can be broken.
+    pub fn target(&self, map: &Map, px: i32, py: i32, height: u8) -> Option<Target> {
+        let cell = map.at(px, py).filter(|c| c.height == height)?;
         let (x, y) = (px.div_euclid(16), py.div_euclid(16));
-        (0..self.contents.things.len()).find(|&i| {
-            let thing = &self.contents.things[i];
-            let (dx, dy) = (x - i32::from(thing.x), y - i32::from(thing.y));
-            self.can_break(i) && (0..3).contains(&dx) && (0..3).contains(&dy)
-        })
+        let covers = |left: u16, top: u16| in_block(left, top, x, y).is_some();
+        match cell.kind {
+            3 => {
+                let mut things = self.contents.things.iter().enumerate();
+                things.find(|&(i, t)| self.can_break(i) && covers(t.x, t.y)).map(|(i, _)| Target::Thing(i))
+            }
+            5 => {
+                let mut changes = self.contents.changes.iter().enumerate();
+                changes.find(|&(i, c)| self.wear[i] > 0 && covers(c.x, c.y)).map(|(i, _)| Target::Barrier(i))
+            }
+            _ => None,
+        }
     }
 
-    /// One shot at a thing. Gives its event once it breaks.
-    pub fn hit(&mut self, map: &mut Map, i: usize) -> Option<u16> {
-        self.strength[i] = self.strength[i].saturating_sub(1);
-        (self.strength[i] == 0).then(|| self.shatter(map, i))
+    /// One shot at something. Gives its event once it breaks; that may be 0.
+    pub fn hit(&mut self, map: &mut Map, target: Target) -> Option<u16> {
+        match target {
+            Target::Thing(i) if self.can_break(i) => {
+                self.strength[i] -= 1;
+                (self.strength[i] == 0).then(|| self.shatter(map, i))
+            }
+            Target::Barrier(i) if self.wear[i] > 0 => {
+                self.wear[i] -= 1;
+                (self.wear[i] == 0).then(|| {
+                    self.make(map, i);
+                    0
+                })
+            }
+            _ => None,
+        }
     }
 
+    /// Breaks a thing; gives its event.
     fn shatter(&mut self, map: &mut Map, i: usize) -> u16 {
         self.strength[i] = 0;
         let thing = self.contents.things[i];
@@ -201,10 +225,14 @@ impl Scenery {
         changes.filter(|&(i, c)| !self.done[i] && wanted(c.when)).map(|(i, _)| i).collect()
     }
 
+    pub fn is_key(map: &Map, x: i32, y: i32) -> bool {
+        let tile = map.cell(x, y).map_or(0, |c| usize::from(c & 0x1FF));
+        tile.checked_sub(FIRST_PICKUP).is_some_and(|n| KEYS.contains(&n))
+    }
+
     /// Someone is on this cell: takes a key there, and gives the event that this sets off.
     pub fn tread(&self, map: &mut Map, x: i32, y: i32) -> Option<u16> {
-        let tile = usize::from(map.cell(x, y)? & 0x1FF);
-        if tile.checked_sub(FIRST_PICKUP).is_some_and(|n| KEYS.contains(&n)) {
+        if Self::is_key(map, x, y) {
             if let Some(under) = self.bare.cell(x, y) {
                 map.set(x, y, under);
             }
@@ -222,21 +250,24 @@ impl Scenery {
 
     /// Where an open doorway on this cell leads.
     pub fn exit_at(&self, map: &Map, x: i32, y: i32) -> Option<Exit> {
-        if map.cell(x, y).map(|c| c >> 11 & 7) != Some(5) {
+        let doorway = |x, y| map.cell(x, y).is_some_and(|c| c >> 11 & 7 == 5);
+        if !doorway(x, y) {
             return None;
         }
-        let changes = self.contents.changes.iter().zip(&self.done);
-        changes.filter(|&(_, &done)| done).find_map(|(c, _)| match c.when {
-            When::Nodes { exit, .. } => {
-                let (dx, dy) = (x - i32::from(c.x), y - i32::from(c.y));
-                let inside = (0..3).contains(&dx) && (0..3).contains(&dy);
-                // Two exits' blocks may overlap; each owns only the cells it changed.
-                let stamp = self.contents.stamps.get(usize::from(c.stamp.unsigned_abs()))?;
-                (inside && stamp[(dy * 3 + dx) as usize].is_some())
-                    .then(|| self.contents.exits.get(usize::from(exit)).copied())?
-            }
-            _ => None,
-        })
+        // As in the original: doorways are two cells wide and deep at most, and the exit is
+        // the one placed at their top left.
+        let left = if doorway(x - 1, y) { x - 1 } else { x };
+        let top = if doorway(left, y - 1) { y - 1 } else { y };
+        let open = || {
+            let changes = self.contents.changes.iter().zip(&self.done).filter(|&(_, &done)| done);
+            changes.filter_map(|(c, _)| match c.when {
+                When::Nodes { exit, .. } => Some((c, *self.contents.exits.get(usize::from(exit))?)),
+                _ => None,
+            })
+        };
+        let placed = open().find(|(c, _)| (i32::from(c.x), i32::from(c.y)) == (left, top));
+        // Failing that, any whose block takes in the doorway.
+        placed.or_else(|| open().find(|(c, _)| in_block(c.x, c.y, x, y).is_some())).map(|(_, exit)| exit)
     }
 
     /// Nodes still to activate before the next way out opens; 0 when none is left to open.
@@ -258,14 +289,23 @@ impl Scenery {
         self.bare.cell(x, y)
     }
 
-    #[cfg(test)]
-    pub fn fired_count(&self) -> usize {
-        self.fired.len()
-    }
-
     pub fn words(&self) -> impl Iterator<Item = i64> + '_ {
         let fired = self.fired.iter().map(|&e| e.into());
         let strength = self.strength.iter().map(|&s| s.into());
-        fired.chain(strength).chain(self.done.iter().map(|&d| d.into())).chain(self.visits.iter().map(|&v| v.into()))
+        let wear = self.wear.iter().map(|&s| s.into());
+        fired.chain(strength).chain(wear).chain(self.done.iter().map(|&d| d.into())).chain(self.visits.iter().map(|&v| v.into()))
     }
+}
+
+/// Something breakable, by its place in the level's lists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Target {
+    Thing(usize),
+    Barrier(usize),
+}
+
+/// A cell's place, 0 to 8, in the 3x3 block at `left`, `top`.
+fn in_block(left: u16, top: u16, x: i32, y: i32) -> Option<usize> {
+    let (dx, dy) = (x - i32::from(left), y - i32::from(top));
+    ((0..3).contains(&dx) && (0..3).contains(&dy)).then_some((dy * 3 + dx) as usize)
 }

@@ -1,5 +1,6 @@
 //! The computer's character: the same `Input` a person would give.
 
+use crate::node::clear_of;
 use crate::path;
 use crate::tuning::{FOLLOW_FAR, FOLLOW_NEAR, LINE_SLACK, SIGHT, TETHER, WALK_SPEED};
 use std::ops::RangeInclusive;
@@ -20,7 +21,7 @@ pub fn think(world: &World, player: usize) -> Input {
 
     // Monsters in range that it can see, nearest first, as offsets between centres.
     let (mx, my) = me.body.centre();
-    let near = |dx: i32, dy: i32| dx * dx + dy * dy <= SIGHT * SIGHT && in_sight(world, (mx, my), dx, dy);
+    let near = |dx: i32, dy: i32| dx * dx + dy * dy <= SIGHT * SIGHT && in_sight(world, me.body.height, (mx, my), dx, dy);
     let mut targets: Vec<(i32, i32)> = world
         .monsters()
         .iter()
@@ -34,7 +35,7 @@ pub fn think(world: &World, player: usize) -> Input {
     targets.sort_by_key(|&(dx, dy)| (dx * dx + dy * dy, dx, dy));
     let shot = targets.iter().find_map(|&(dx, dy)| {
         let dir = on_a_line(dx, dy)?;
-        clear(world, (mx, my), dir, dx.abs().max(dy.abs())).then_some(dir)
+        clear(world, me.body.height, (mx, my), dir, dx.abs().max(dy.abs())).then_some(dir)
     });
     if let Some(dir) = shot {
         input.aim = Some(dir);
@@ -52,12 +53,12 @@ pub fn think(world: &World, player: usize) -> Input {
         (true, false) => FOLLOW_FAR,
     };
     if dx * dx + dy * dy > slack * slack {
-        input.walk = path::next_step(world.map(), &world.node_cells(), &me.body, &leader.body);
+        input.walk = path::next_step(world.map(), world.nodes(), &me.body, &leader.body);
     } else if shot.is_none() {
         input.walk = targets.iter().find_map(|&(tx, ty)| {
             let step = line_up(tx, ty)?;
             let mut trial = me.body.clone();
-            trial.walk(world.map(), step, WALK_SPEED);
+            trial.walk_while(world.map(), step, WALK_SPEED, |from, to| clear_of(world.nodes(), from, to));
             let (nx, ny) = (leader.body.x - trial.x, leader.body.y - trial.y);
             // Only if it can move that way, and never further out than the tether.
             let moved = (trial.x, trial.y) != (me.body.x, me.body.y);
@@ -67,10 +68,10 @@ pub fn think(world: &World, player: usize) -> Input {
     input
 }
 
-/// Whether nothing solid lies between here and that offset.
-fn in_sight(world: &World, from: (i32, i32), dx: i32, dy: i32) -> bool {
+/// Whether a shot could pass from here to that offset.
+fn in_sight(world: &World, height: u8, from: (i32, i32), dx: i32, dy: i32) -> bool {
     let far = dx.abs().max(dy.abs()).max(1);
-    (0..=far).all(|i| !world.map().is_solid(from.0 + dx * i / far, from.1 + dy * i / far))
+    (0..=far).all(|i| !world.map().stops_shot(from.0 + dx * i / far, from.1 + dy * i / far, height))
 }
 
 /// The firing direction that would hit something at this offset. A monster's hit box
@@ -103,7 +104,7 @@ fn line_up(dx: i32, dy: i32) -> Option<Dir8> {
 }
 
 /// Whether a bullet could travel this far without meeting a wall.
-fn clear(world: &World, from: (i32, i32), dir: Dir8, distance: i32) -> bool {
+fn clear(world: &World, height: u8, from: (i32, i32), dir: Dir8, distance: i32) -> bool {
     let (sx, sy) = dir.step();
-    (0..=distance).all(|d| !world.map().is_solid(from.0 + sx * d, from.1 + sy * d))
+    (0..=distance).all(|d| !world.map().stops_shot(from.0 + sx * d, from.1 + sy * d, height))
 }

@@ -25,14 +25,17 @@ Or set `CHAOS_DATA` to that folder and leave `--data` off.
 | Hold facing, to strafe | left shoulder or left trigger | X |
 | Join or leave as player 2 | Start on a second controller | Enter (when player 1 has a controller) |
 | Change character | top face button (Y on Xbox) | C; V for player 2 |
-| Change level | Back (next) | `[` `]` |
+| Start the level again | Back | R |
+| Skip to another level | | `[` `]` |
 | Full screen | | F11 |
 | Quit | | Esc |
 
 Shoot a node until it opens up. The number at the top is how many are still
 needed before the next exit opens; walk into the open doorway to leave. Some
 doorways lead to another part of the same level. Keys and hidden trigger spots
-change the scenery, and some blocks are switches to shoot. Coins and other
+change the scenery, and some blocks are switches to shoot. Some ways close behind you, as in
+the original: if you are cut off from what you still need, start the level again.
+Shots fly over lower ground, such as slime, but not into higher ground. Coins and other
 pickups are shown but cannot be collected yet.
 
 A second character is always with you: the computer plays it until someone
@@ -56,4 +59,4 @@ Needs Rust 1.85 or newer, CMake and a C compiler (SDL3 is built from source).
 ## Tests
 
     cargo test
-    cargo test -- --include-ignored    # also needs CHAOS_DATA
+    cargo test --release -- --include-ignored    # also needs CHAOS_DATA; plays every level

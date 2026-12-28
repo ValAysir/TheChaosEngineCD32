@@ -1,0 +1,169 @@
+//! Plays the real levels. Needs CHAOS_DATA; run with `--release`, it is slow otherwise.
+//!
+//! One person, moving with their real size, is somewhere on the level. They can go anywhere
+//! that does not touch a live trigger, shoot whatever a bullet would really reach from there,
+//! step on one of the triggers in reach, or take a teleporter. Monsters are left out,
+//! except that one whose death matters can be shot.
+
+use super::*;
+use std::collections::VecDeque;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Shot {
+    Node(usize),
+    Scenery(i32, i32),
+    Monster(usize),
+}
+
+/// What a person might do next, and where they would stand.
+struct Choices {
+    treads: Vec<Actor>,
+    shots: Vec<(Shot, Actor)>,
+    doors: Vec<(Exit, Actor)>,
+}
+
+fn live_triggers(w: &World) -> BTreeSet<(i32, i32)> {
+    let mut map = w.map.clone();
+    let cells = w.scenery.contents.triggers.iter().map(|t| (t.x.into(), t.y.into()));
+    cells.filter(|&(x, y)| w.scenery.tread(&mut map, x, y).is_some()).collect()
+}
+
+fn strikes(w: &World, from: &Actor, dir: Dir8) -> Option<Shot> {
+    let ((cx, cy), (dx, dy)) = (from.centre(), dir.step());
+    let close = (0..=tuning::MUZZLE).map(|d| (cx + dx * d, cy + dy * d));
+    let flight = (1..i32::from(tuning::BULLET_LIFE)).map(|n| tuning::MUZZLE + n * tuning::BULLET_SPEED);
+    for (x, y) in close.chain(flight.map(|d| (cx + dx * d, cy + dy * d))) {
+        if w.map.stops_shot(x, y, from.height) {
+            let target = w.scenery.target(&w.map, x, y, from.height);
+            return target.map(|_| Shot::Scenery(x.div_euclid(16), y.div_euclid(16)));
+        }
+        if let Some(i) = w.monsters.iter().position(|m| m.event != 0 && m.is_hit(x, y)) {
+            return Some(Shot::Monster(i));
+        }
+        if let Some(i) = w.nodes.iter().position(|n| n.is_hit(x, y)) {
+            return Some(Shot::Node(i));
+        }
+    }
+    None
+}
+
+fn choices(w: &World) -> Choices {
+    let live = live_triggers(w);
+    let start = w.players[0].body.clone();
+    let (width, depth) = w.map.pixel_size();
+    let index = |a: &Actor| (((a.y + 32) * (width + 64) + a.x + 32) * 4 + i32::from(a.height)) as usize;
+    let mut seen = vec![false; ((width + 64) * (depth + 64) * 4) as usize];
+    seen[index(&start)] = true;
+    let mut todo = VecDeque::from([start]);
+    let (mut treads, mut shots, mut doors) = (Vec::new(), Vec::new(), Vec::new());
+    let mut trodden = BTreeSet::new();
+    let mut struck = BTreeSet::new();
+    while let Some(at) = todo.pop_front() {
+        let (left, top) = (at.x + tuning::BOX.0, at.y + tuning::BOX.1);
+        let corners = [(left, top), (left + 15, top), (left, top + 13), (left + 15, top + 13)];
+        let on = corners.map(|(x, y)| (x.div_euclid(16), y.div_euclid(16))).map(|c| live.get(&c).copied());
+        if on.iter().any(Option::is_some) {
+            if trodden.insert(on) {
+                treads.push(at);
+            }
+            continue;
+        }
+        // Every eighth pixel is plenty for finding a line of fire.
+        if (left + top) % 8 == 0 && top % 8 == 0 {
+            for dir in Dir8::ALL {
+                if let Some(shot) = strikes(w, &at, dir).filter(|&s| struck.insert(s)) {
+                    shots.push((shot, at.clone()));
+                }
+            }
+        }
+        for dir in [Dir8::N, Dir8::E, Dir8::S, Dir8::W] {
+            let mut next = at.clone();
+            next.walk_while(&w.map, dir, 2, |from, to| node::clear_of(&w.nodes, from, to));
+            if (next.x, next.y) == (at.x, at.y) {
+                // Something in the way: perhaps a doorway.
+                for (x, y) in cells_under(&at, dir.step()) {
+                    if let Some(exit) = w.scenery.exit_at(&w.map, x, y) {
+                        if doors.iter().all(|(e, _)| *e != exit) {
+                            doors.push((exit, at.clone()));
+                        }
+                    }
+                }
+            }
+            if !std::mem::replace(&mut seen[index(&next)], true) {
+                todo.push_back(next);
+            }
+        }
+    }
+    Choices { treads, shots, doors }
+}
+
+/// Plays with choices made by `seed`. Careful people shoot all they can before moving on.
+fn plays_through(mut w: World, mut seed: u32, careful: bool) -> bool {
+    let mut pick = |n: usize| {
+        seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        (seed >> 16) as usize % n
+    };
+    // Going round and round by teleporter is no progress.
+    let mut rides = 0;
+    for _ in 0..400 {
+        let mut c = choices(&w);
+        if c.doors.iter().any(|(e, _)| e.level > w.scenery.letter) {
+            return true;
+        }
+        c.doors.retain(|(e, _)| e.level == w.scenery.letter && rides < 15);
+        let others = if careful && !c.shots.is_empty() { 0 } else { c.treads.len() + c.doors.len() };
+        if c.shots.len() + others == 0 {
+            return false;
+        }
+        let n = pick(c.shots.len() + others);
+        if let Some((shot, at)) = c.shots.get(n) {
+            w.players[0].body = at.clone();
+            match *shot {
+                Shot::Node(i) => {
+                    while !w.nodes[i].active() {
+                        w.hit_node(i);
+                    }
+                }
+                Shot::Scenery(x, y) => {
+                    while let Some(target) = w.scenery.target(&w.map, x * 16, y * 16, at.height) {
+                        w.hit_target(target);
+                    }
+                }
+                Shot::Monster(i) => {
+                    w.monsters[i].health = 0;
+                    w.bury();
+                }
+            }
+        } else if let Some(at) = c.treads.get(n - c.shots.len()) {
+            w.players[0].body = at.clone();
+            w.tread();
+        } else {
+            rides += 1;
+            let (_, at) = &c.doors[n - c.shots.len() - c.treads.len()];
+            w.players[0].body = at.clone();
+            for dir in Dir8::ALL {
+                w.leave(0, dir);
+            }
+        }
+    }
+    false
+}
+
+#[test]
+#[ignore]
+fn real_levels_can_be_played_through() {
+    let dir = std::env::var_os("CHAOS_DATA").expect("set CHAOS_DATA");
+    let data = ce_data::GameData::open(std::path::Path::new(&dir)).unwrap();
+    let mut never = Vec::new();
+    for letter in 'A'..='P' {
+        let (level, contents) = (data.level(letter).unwrap(), data.contents(letter).unwrap());
+        let world = || World::open(&level, letter, contents.clone(), 0);
+        let won = (0..8).position(|n| plays_through(world(), n * 7919 + 1, n % 2 == 0));
+        println!("{letter}: {won:?}");
+        if won.is_none() {
+            never.push(letter);
+        }
+    }
+    // Their gates wait for monsters that dens send out, and for the last boss (stage 4c).
+    assert_eq!(never, ['O', 'P']);
+}

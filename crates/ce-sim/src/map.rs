@@ -157,7 +157,6 @@ impl Map {
     }
 
     /// Everywhere that can be walked to from these cells and heights.
-    #[cfg(test)]
     pub(crate) fn walkable(&self, from: BTreeSet<(i32, i32, u8)>) -> BTreeSet<(i32, i32, u8)> {
         let mut visited = from;
         let mut todo: Vec<_> = visited.iter().copied().collect();
@@ -175,5 +174,15 @@ impl Map {
 
     pub fn is_solid(&self, px: i32, py: i32) -> bool {
         self.at(px, py).is_none_or(|c| matches!(c.kind, 1 | 3 | 5))
+    }
+
+    /// Whether a shot flying at this height is stopped here. Lower ground, even if it
+    /// cannot be walked on, is flown over; higher ground stops it.
+    pub(crate) fn stops_shot(&self, px: i32, py: i32, height: u8) -> bool {
+        self.at(px, py).is_none_or(|c| c.height > height || c.height == height && matches!(c.kind, 1 | 3 | 5))
+    }
+
+    pub(crate) fn words(&self) -> impl Iterator<Item = i64> + '_ {
+        self.cells.iter().map(|&c| c.into())
     }
 }

@@ -7,6 +7,8 @@ pub struct Bullet {
     pub x: i32,
     pub y: i32,
     pub dir: Dir8,
+    /// Of the floor that the shooter stood on.
+    pub height: u8,
     pub life: u8,
 }
 
@@ -17,6 +19,6 @@ impl Bullet {
         self.x += dx * BULLET_SPEED;
         self.y += dy * BULLET_SPEED;
         self.life -= 1;
-        self.life > 0 && !map.is_solid(self.x, self.y)
+        self.life > 0 && !map.stops_shot(self.x, self.y, self.height)
     }
 }

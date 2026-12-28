@@ -449,75 +449,149 @@ fn an_event_can_break_a_thing() {
     assert_eq!((w.map().cell(6, 6), w.map().cell(10, 2)), (Some(0), Some(0)));
 }
 
-/// Every level but the last two can be finished by walking, treading and shooting.
 #[test]
-#[ignore]
-fn every_real_level_can_be_finished() {
-    let dir = std::env::var_os("CHAOS_DATA").expect("set CHAOS_DATA");
-    let data = ce_data::GameData::open(std::path::Path::new(&dir)).unwrap();
-    let mut stuck = Vec::new();
-    for letter in 'A'..='P' {
-        let level = data.level(letter).unwrap();
-        let mut w = World::open(&level, letter, data.contents(letter).unwrap(), 0);
-        // Ways may close behind people, so walking goes on from everywhere they have been.
-        let body = w.players()[0].body.clone();
-        let (cx, cy) = body.centre();
-        let mut been = BTreeSet::from([(cx / 16, cy / 16, body.height)]);
-        let mut out = BTreeSet::new();
-        loop {
-            let before = (w.checksum(), been.len());
-            been = w.map().walkable(been);
-            for (x, y, _) in been.clone() {
-                if let Some(event) = w.scenery.tread(&mut w.map, x, y) {
-                    w.raise(event);
-                }
-                for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-                    let Some(exit) = w.scenery.exit_at(&w.map, x + dx, y + dy) else {
-                        continue;
-                    };
-                    if exit.level != letter {
-                        out.insert((exit.level, exit.entrance));
-                    } else if w.scenery.visits[usize::from(exit.entrance)] == 0 {
-                        w.scenery.arrive(exit.entrance.into());
-                        let mut a = Actor::new(&w.map, w.scenery.start(exit.entrance.into()));
-                        w.map.settle(&mut a);
-                        let (cx, cy) = a.centre();
-                        been.insert((cx / 16, cy / 16, a.height));
-                    }
-                }
+fn shots_pass_over_lower_ground_and_stop_at_higher() {
+    let hits = |rows: &[&str], height| {
+        let mut w = open(rows, Contents { objects: vec![node(96, 64, 1, 0)], ..contents((40, 40)) });
+        put(&mut w, 0, 2, 6);
+        w.players[0].body.height = height;
+        w.players[0].body.facing = Dir8::E;
+        shoot_for(&mut w, 40);
+        w.nodes()[0].active()
+    };
+    let mut rows = OPEN;
+    rows[6] = "...##...............";
+    assert!(!hits(&rows, 0), "a wall as high as the shooter");
+    rows[6] = "111##1111...........";
+    assert!(hits(&rows, 1), "slime below");
+    rows[6] = "...11...............";
+    assert!(!hits(&rows, 0), "a ledge above");
+}
+
+/// A teleporter whose own stamp is empty: the doorway is part of the map, or an event draws it.
+#[test]
+fn doorway_drawn_by_something_else_works() {
+    let run = |drawn_by_event: bool| {
+        let mut w = at_a_node(|c| {
+            c.exits = exits();
+            c.changes = vec![Change { stamp: 0, ..gate(0, 1, 8) }];
+            let door = Change { x: 10, y: 8, when: When::Event(4), stamp: -2 };
+            if drawn_by_event {
+                c.changes.push(door);
+            } else {
+                c.pickups = vec![Pickup { x: 10, y: 8, cell: DOORWAY }];
             }
-            for i in 0..w.scenery.contents.things.len() {
-                let t = w.scenery.contents.things[i];
-                let near = been.iter().any(|&(x, y, _)| (x - i32::from(t.x) - 1).abs().max((y - i32::from(t.y) - 1).abs()) <= 7);
-                while near && w.scenery.can_break(i) {
-                    w.hit_thing(i);
-                }
-            }
-            for i in 0..w.nodes().len() {
-                // Close enough to shoot from somewhere walked to.
-                let (nx, ny) = w.nodes()[i].centre();
-                let near = been.iter().any(|&(x, y, _)| {
-                    let (dx, dy) = ((x * 16 + 8 - nx).abs(), (y * 16 + 8 - ny).abs());
-                    dx.max(dy) <= 128 && (dx < 12 || dy < 24)
-                });
-                while near && !w.nodes()[i].active() {
-                    w.hit_node(i);
-                }
-            }
-            if before == (w.checksum(), been.len()) {
-                break;
-            }
-        }
-        let keys = w.scenery.contents.pickups.iter().filter(|p| [6, 8, 26, 28].contains(&((p.cell & 0x1FF) as usize).wrapping_sub(0x17C)));
-        println!(
-            "{letter}: {} cells, nodes {}/{}, events {}/{}, keys {}, out {out:?}",
-            been.len(), w.active_nodes(), w.nodes().len(), w.scenery.fired_count(),
-            w.scenery.contents.triggers.iter().map(|t| t.event).collect::<BTreeSet<_>>().len(), keys.count(),
-        );
-        if out.iter().all(|&(l, _)| l <= letter) {
-            stuck.push(letter);
-        }
+        });
+        w.raise(4);
+        put(&mut w, 0, 8, 8);
+        walk_east(&mut w);
+        w.finished()
+    };
+    assert_eq!(run(true), Some(exits()[1]));
+    assert_eq!(run(false), Some(exits()[1]));
+}
+
+#[test]
+fn doorway_belongs_to_the_exit_at_its_corner() {
+    // Two exits' blocks overlap; the two-cell doorway starts at the second one's corner.
+    let mut w = at_a_node(|c| {
+        c.exits = exits();
+        c.changes = vec![Change { stamp: 0, ..gate(0, 0, 7) }, Change { stamp: 0, ..gate(0, 1, 8) }];
+        c.pickups = [(10, 8), (10, 9)].map(|(x, y)| Pickup { x, y, cell: DOORWAY }).to_vec();
+    });
+    put(&mut w, 0, 8, 9);
+    walk_east(&mut w);
+    assert_eq!(w.finished(), Some(exits()[1]));
+}
+
+#[test]
+fn a_closing_way_does_not_part_two_people() {
+    let mut rows = OPEN;
+    for row in rows.iter_mut().take(5) {
+        *row = "............#.......";
     }
-    // Their gates wait for monsters that dens send out, and for the last boss (stage 4c).
-    assert_eq!(stuck, ['O', 'P']);
+    for row in rows.iter_mut().skip(8) {
+        *row = "............#.......";
+    }
+    let mut c = contents((40, 40));
+    c.stamps[1] = [None, Some(WALL), None, None, Some(WALL), None, None, Some(WALL), None];
+    c.triggers = vec![trigger(15, 6, 4)];
+    c.changes = vec![Change { x: 11, y: 5, when: When::Event(4), stamp: -1 }];
+    let mut w = open(&rows, c);
+    w.add_player(Control::Human);
+    put(&mut w, 0, 5, 6);
+    put(&mut w, 1, 15, 6);
+    w.step(&[]);
+    assert_eq!(w.map().cell(12, 6), Some(WALL));
+    assert!(cell_of(&w, 0).0 > 12, "{:?}", cell_of(&w, 0));
+    assert_eq!(cell_of(&w, 1), (15, 6));
+}
+
+#[test]
+fn the_computer_takes_keys_but_leaves_hidden_triggers() {
+    let mut c = contents((40, 40));
+    c.pickups = vec![Pickup { x: 8, y: 8, cell: KEY }];
+    c.triggers = vec![trigger(8, 8, 4), trigger(12, 8, 5)];
+    c.changes = vec![wall_until(10, 2, 4), wall_until(12, 2, 5)];
+    let mut w = open(&OPEN, c);
+    w.add_player(Control::Partner);
+    put(&mut w, 1, 12, 8);
+    w.step(&[]);
+    assert_eq!(w.map().cell(12, 2), Some(WALL));
+    put(&mut w, 1, 8, 8);
+    w.step(&[]);
+    assert_eq!((w.map().cell(8, 8), w.map().cell(10, 2)), (Some(0), Some(0)));
+}
+
+#[test]
+fn level_can_be_started_again_by_hand() {
+    let mut w = at_a_node(|c| c.changes = vec![wall_until(10, 2, 4)]);
+    w.add_player(Control::Partner);
+    let fresh = w.clone();
+    shoot_for(&mut w, 60);
+    w.start_again();
+    assert_eq!(w.nodes(), fresh.nodes());
+    assert_eq!((w.map().cell(10, 2), w.deaths()), (Some(WALL), 0));
+}
+
+#[test]
+fn partner_does_not_snag_on_a_node() {
+    let mut w = at_a_node(|c| c.objects[0].health = 255);
+    w.add_player(Control::Partner);
+    put(&mut w, 0, 6, 11);
+    put(&mut w, 1, 6, 3);
+    w.players[1].body.x -= 15; // one pixel in line with the node
+    w.players[1].body.walking_ticks = 1;
+    for _ in 0..150 {
+        let walk = path::next_step(w.map(), w.nodes(), &w.players()[1].body, &w.players()[0].body);
+        w.step(&[Input::default(), Input { walk, ..Input::default() }]);
+    }
+    assert!(cell_of(&w, 1).1 >= 7, "{:?}", cell_of(&w, 1));
+}
+
+#[test]
+fn checksum_sees_a_taken_key_and_the_way_out() {
+    let mut c = contents((40, 40));
+    c.pickups = vec![Pickup { x: 8, y: 8, cell: KEY }];
+    let mut w = open(&OPEN, c);
+    put(&mut w, 0, 8, 8);
+    let mut other = w.clone();
+    other.map.set(8, 8, 0);
+    assert_ne!(w.checksum(), other.checksum());
+    let (mut b, mut c) = (w.clone(), w);
+    (b.finished, c.finished) = (Some(exits()[0]), Some(exits()[1]));
+    assert_ne!(b.checksum(), c.checksum());
+}
+
+#[test]
+fn a_barrier_with_strength_can_be_shot_away() {
+    let mut w = at_a_node(|c| {
+        c.objects.clear();
+        c.changes = vec![Change { x: 6, y: 6, when: When::Shots(3), stamp: 2 }];
+    });
+    assert_eq!(w.map().cell(6, 6), Some(DOORWAY));
+    shoot_for(&mut w, 20);
+    assert_eq!(w.map().cell(6, 6), Some(DOORWAY));
+    shoot_for(&mut w, 30);
+    assert_eq!(w.map().cell(6, 6), Some(0));
 }

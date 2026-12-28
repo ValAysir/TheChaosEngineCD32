@@ -34,6 +34,12 @@ impl Actor {
         (self.x + BOX.0 + BOX.2 / 2, self.y + BOX.1 + BOX.3 / 2)
     }
 
+    /// The cell under its centre, and its height.
+    pub(crate) fn cell(&self) -> (i32, i32, u8) {
+        let (x, y) = self.centre();
+        (x.div_euclid(16), y.div_euclid(16), self.height)
+    }
+
     /// Each axis moves on its own, a pixel at a time, so walls can be slid along.
     pub(crate) fn walk(&mut self, map: &Map, dir: Dir8, pixels: i32) {
         self.walk_while(map, dir, pixels, |_, _| true);

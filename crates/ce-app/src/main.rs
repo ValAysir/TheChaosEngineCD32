@@ -180,7 +180,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 Event::GamepadButtonDown { which, button, .. } => match button {
-                    Button::Back => level_step += 1,
+                    Button::Back => world.start_again(),
                     Button::Start => {
                         if seats.toggle(Device::Pad(which.raw()), pads.first()) {
                             world.set_control(1, control(&seats));
@@ -191,6 +191,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 },
                 Event::KeyDown { keycode: Some(key), repeat: false, .. } => match key {
                     Keycode::Escape => return Ok(()),
+                    Keycode::R => world.start_again(),
                     Keycode::LeftBracket => level_step -= 1,
                     Keycode::RightBracket => level_step += 1,
                     Keycode::Return => {

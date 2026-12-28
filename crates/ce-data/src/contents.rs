@@ -21,8 +21,8 @@ pub enum When {
     Event(u16),
     /// An exit, which opens once this many nodes are active.
     Nodes { needed: u8, exit: u8 },
-    /// Nothing in the level changes it.
-    Never,
+    /// A barrier that takes this much shooting.
+    Shots(u16),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -189,7 +189,7 @@ fn changes(section: &[u8]) -> Result<Vec<Change>, DataError> {
             } else if code & 0x2000 != 0 {
                 When::Event((code | 0xC000).wrapping_neg())
             } else {
-                When::Never
+                When::Shots(code)
             };
             Ok(Change { x: word(r, 0)?, y: word(r, 2)?, when, stamp: byte(r, 29)? as i8 })
         })
@@ -313,11 +313,11 @@ mod tests {
         let mut words = vec![3, 30];
         words.extend(record(0x3FF1, 0xFB05));
         words.extend(record(0x8203, 0x00F3));
-        words.extend(record(0, 0));
+        words.extend(record(10, 0));
         let c = changes(&bytes(&words)).unwrap();
         assert_eq!(c[0], Change { x: 7, y: 9, when: When::Event(15), stamp: 5 });
         assert_eq!(c[1], Change { x: 7, y: 9, when: When::Nodes { needed: 3, exit: 2 }, stamp: -13 });
-        assert_eq!(c[2].when, When::Never);
+        assert_eq!(c[2].when, When::Shots(10));
     }
 
     #[test]

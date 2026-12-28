@@ -23,7 +23,7 @@ pub use player::{Control, Player};
 
 use ce_data::contents::{Contents, Exit, NODE};
 use ce_data::level::Level;
-use scenery::Scenery;
+use scenery::{Scenery, Target};
 use std::collections::BTreeSet;
 
 /// One player's controls for one tick.
@@ -122,11 +122,6 @@ impl World {
         self.nodes.iter().filter(|n| n.active()).count() as u8
     }
 
-    /// Cells where a node stands in the way.
-    pub(crate) fn node_cells(&self) -> BTreeSet<(i32, i32)> {
-        self.nodes.iter().flat_map(Node::cells).collect()
-    }
-
     /// Opens what the active nodes allow, and frees anyone caught in changed scenery.
     fn changed(&mut self) {
         let active = self.active_nodes();
@@ -138,8 +133,31 @@ impl World {
     }
 
     fn raise(&mut self, event: u16) {
+        self.raise_by(event, None);
+    }
+
+    /// `by` is the player who set it off, if someone in particular did.
+    fn raise_by(&mut self, event: u16, by: Option<usize>) {
         if self.scenery.raise(&mut self.map, event) {
             self.changed();
+            self.reunite(by);
+        }
+    }
+
+    /// Ways can close for good, so nobody is left on the far side of one from a person.
+    fn reunite(&mut self, by: Option<usize>) {
+        let person = |p: &Player| p.standing() && p.control == Control::Human;
+        let chosen = by.filter(|&i| person(&self.players[i]));
+        let Some(lead) = chosen.or_else(|| self.players.iter().position(person)) else {
+            return;
+        };
+        let lead = self.players[lead].body.clone();
+        let area = self.map.walkable(BTreeSet::from([lead.cell()]));
+        for p in self.players.iter_mut().filter(|p| p.standing()) {
+            if !area.contains(&p.body.cell()) {
+                p.body = player::beside(&self.map, &lead);
+                p.away = 0;
+            }
         }
     }
 
@@ -153,8 +171,8 @@ impl World {
         }
     }
 
-    fn hit_thing(&mut self, i: usize) {
-        if let Some(event) = self.scenery.hit(&mut self.map, i) {
+    fn hit_target(&mut self, target: Target) {
+        if let Some(event) = self.scenery.hit(&mut self.map, target) {
             self.raise(event);
             self.changed();
         }
@@ -175,9 +193,15 @@ impl World {
             if !self.players[i].standing() {
                 continue;
             }
+            let person = self.players[i].control == Control::Human;
             for (x, y) in cells_under(&self.players[i].body, (0, 0)) {
+                // The computer fetches keys, but as in the original it never sets off
+                // a hidden trigger: that could shut a way that people still need.
+                if !person && !Scenery::is_key(&self.map, x, y) {
+                    continue;
+                }
                 if let Some(event) = self.scenery.tread(&mut self.map, x, y) {
-                    self.raise(event);
+                    self.raise_by(event, Some(i));
                 }
             }
         }
@@ -285,7 +309,7 @@ impl World {
         let scenery = &self.scenery;
         self.bullets.retain_mut(|b| {
             if !b.advance(map) {
-                thing_hits.extend(scenery.thing_at(map, b.x, b.y));
+                thing_hits.extend(scenery.target(map, b.x, b.y, b.height));
                 return false;
             }
             if let Some(m) = monsters.iter_mut().find(|m| m.health > 0 && m.is_hit(b.x, b.y)) {
@@ -302,10 +326,8 @@ impl World {
                 self.hit_node(i);
             }
         }
-        for i in thing_hits {
-            if self.scenery.can_break(i) {
-                self.hit_thing(i);
-            }
+        for target in thing_hits {
+            self.hit_target(target);
         }
         self.bury();
         for i in 0..self.players.len() {
@@ -443,12 +465,12 @@ impl World {
         let body = &self.players[i].body;
         let (cx, cy) = body.centre();
         let (dx, dy) = body.facing.step();
-        let dir = body.facing;
+        let (dir, height) = (body.facing, body.height);
         let (x, y) = (cx + dx * tuning::MUZZLE, cy + dy * tuning::MUZZLE);
         // A monster closer than the muzzle would otherwise be shot straight past.
         let reach: Vec<_> = (0..=tuning::MUZZLE)
             .map(|d| (cx + dx * d, cy + dy * d))
-            .take_while(|&(px, py)| !self.map.is_solid(px, py))
+            .take_while(|&(px, py)| !self.map.stops_shot(px, py, height))
             .collect();
         let monster = reach.iter().find_map(|&(px, py)| self.monsters.iter().position(|m| m.is_hit(px, py)));
         let node = reach.iter().find_map(|&(px, py)| self.nodes.iter().position(|n| n.is_hit(px, py)));
@@ -457,10 +479,10 @@ impl World {
             self.bury();
         } else if let Some(i) = node {
             self.hit_node(i);
-        } else if let Some(i) = self.scenery.thing_at(&self.map, x, y) {
-            self.hit_thing(i);
-        } else if !self.map.is_solid(x, y) {
-            self.bullets.push(Bullet { x, y, dir, life: tuning::BULLET_LIFE });
+        } else if let Some(target) = self.scenery.target(&self.map, x, y, height) {
+            self.hit_target(target);
+        } else if !self.map.stops_shot(x, y, height) {
+            self.bullets.push(Bullet { x, y, dir, height, life: tuning::BULLET_LIFE });
         }
     }
 
@@ -473,6 +495,12 @@ impl World {
 
     pub fn monsters(&self) -> &[Monster] {
         &self.monsters
+    }
+
+    /// Starts the level again, for when the way on has been lost.
+    pub fn start_again(&mut self) {
+        self.restart();
+        self.deaths -= 1;
     }
 
     pub fn deaths(&self) -> u32 {
@@ -503,11 +531,11 @@ impl World {
     pub fn checksum(&self) -> u64 {
         let own = [i64::from(self.deaths), self.players.len() as i64, self.bullets.len() as i64];
         let players = self.players.iter().flat_map(Player::words);
-        let bullets = self.bullets.iter().flat_map(|b| [b.x.into(), b.y.into(), b.dir.index() as i64, b.life.into()]);
+        let bullets = self.bullets.iter().flat_map(|b| [b.x.into(), b.y.into(), b.dir.index() as i64, b.height.into(), b.life.into()]);
         let monsters = self.monsters.iter().flat_map(Monster::words);
         let nodes = self.nodes.iter().flat_map(Node::words);
-        let finished = [i64::from(self.finished.is_some())];
-        let level = nodes.chain(self.scenery.words()).chain(finished);
+        let finished = self.finished.map_or([0; 2], |e| [i64::from(u32::from(e.level)), e.entrance.into()]);
+        let level = nodes.chain(self.scenery.words()).chain(finished).chain(self.map.words());
         // FNV-1a.
         own.into_iter().chain(players).chain(bullets).chain(monsters).chain(level).fold(0xcbf2_9ce4_8422_2325, |h, v| {
             (h ^ v as u64).wrapping_mul(0x0100_0000_01b3)
@@ -530,3 +558,5 @@ pub(crate) mod test_maps;
 mod tests;
 #[cfg(test)]
 mod tests_level;
+#[cfg(test)]
+mod tests_real;

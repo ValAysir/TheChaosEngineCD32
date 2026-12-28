@@ -76,7 +76,14 @@ at 128104-128944). Offsets in bytes.
   nothing, 0xFF: the map underneath), 14 raises its event, 4 repeats, 6 and 10
   end; 0, 20 and 22 take one byte (sound, puff, wait); 2, 12, 18, 24 none.
 
-An open exit is entered by walking onto a cell of kind 5 in its block.
+An open exit is entered by walking into a cell of kind 5. Doorways are at most two
+cells each way; the exit is the one placed at the doorway's top left cell. Many
+teleporters have an empty stamp, their doorway being drawn by an event.
+Word 26 with neither bit: a barrier; the word is the shooting it takes.
+
+A shot flies at the height of the shooter's floor: over anything lower, stopped by
+anything higher, and by kinds 1, 3 and 5 at the same height (byte 91518).
+The computer's character does not set off triggers (byte 129864).
 
 ## `SNGARC.BIN`
 
