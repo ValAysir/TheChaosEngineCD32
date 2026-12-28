@@ -463,6 +463,12 @@ impl World {
         }
     }
 
+    /// Ends it all at once, for trying what comes after.
+    #[doc(hidden)]
+    pub fn end(&mut self, won: bool) {
+        if won { self.win() } else { self.over = true }
+    }
+
     /// Everything dies with him.
     fn win(&mut self) {
         (self.won, self.map_open) = (true, false);

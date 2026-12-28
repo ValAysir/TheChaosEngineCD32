@@ -4,9 +4,10 @@ use crate::compose::{set, HEIGHT, WIDTH};
 use ce_data::contents::{Contents, When};
 use ce_data::gfx::{Image, Tile};
 use ce_data::shop::{Ability, Art};
+use ce_data::story::Painting;
 use ce_data::Palette;
 use ce_sim::interlude::{Item, Phase, Refusal};
-use ce_sim::{Interlude, World};
+use ce_sim::{Hire, Interlude, Kit, Member, World};
 
 /// The pictures are 200 lines high; they sit in the middle.
 const TOP: i32 = (HEIGHT as i32 - 200) / 2;
@@ -23,7 +24,7 @@ pub fn draw(art: &Art, it: &Interlude, characters: [usize; 2], out: &mut [u32]) 
         Phase::Revive(_) => &art.dead_colours,
         Phase::Shop(_) => &art.shop_colours,
     };
-    let mut page = Page { art, colours, out };
+    let mut page = Page { top: TOP, art, colours, out };
     match it.phase() {
         Phase::Bonus | Phase::Done => page.bonus(it, characters),
         Phase::Revive(i) => page.revive(it, i, characters),
@@ -32,6 +33,8 @@ pub fn draw(art: &Art, it: &Interlude, characters: [usize; 2], out: &mut [u32]) 
 }
 
 struct Page<'a> {
+    /// Line of the screen where it begins.
+    top: i32,
     art: &'a Art,
     colours: &'a [u32],
     out: &'a mut [u32],
@@ -40,7 +43,7 @@ struct Page<'a> {
 impl Page<'_> {
     /// Colour 0 is see-through.
     fn put(&mut self, image: &Image, x: i32, y: i32) {
-        stamp(image, self.colours, (x, TOP + y), self.out);
+        stamp(image, self.colours, (x, self.top + y), self.out);
     }
 
     /// `count` digits with zeros in front; too large a number shows as all nines.
@@ -54,11 +57,11 @@ impl Page<'_> {
     }
 
     /// One word to a line, in the middle of the shop's plate.
-    fn words(&mut self, text: &str) {
+    fn words(&mut self, text: &str, middle: i32) {
         let art = self.art;
         let lines: Vec<&str> = text.split(' ').collect();
         let apart = if lines.len() > 2 { 8 } else { 10 };
-        let top = 106 - apart * lines.len() as i32 / 2;
+        let top = middle - apart * lines.len() as i32 / 2;
         for (n, line) in lines.iter().enumerate() {
             let left = 277 - line.len() as i32 * GLYPH / 2;
             for (i, letter) in line.bytes().enumerate() {
@@ -78,7 +81,7 @@ impl Page<'_> {
             let from = if bar == 2 { 4 + column % 24 } else { column };
             for line in 0..8 {
                 let colour = bars[bar].pixels[line * bars[bar].width + from];
-                set(self.out, x + column as i32, TOP + y + line as i32, self.colours[usize::from(colour)]);
+                set(self.out, x + column as i32, self.top + y + line as i32, self.colours[usize::from(colour)]);
             }
         }
     }
@@ -114,18 +117,15 @@ impl Page<'_> {
         }
     }
 
-    /// The left half of the shop: what character `i` has.
-    fn character(&mut self, it: &Interlude, i: usize, character: usize) {
+    /// The left half: what a character has.
+    fn character(&mut self, m: &Member, kit: &Kit, character: usize) {
         let art = self.art;
-        let (m, kit) = (it.member(i), it.kit(i));
         let (now, top) = (kit.limits(m.skill), kit.limits(u8::MAX));
         self.put(&art.portraits[character], 17, 32);
-        self.number(m.skill.into(), 2, 8, 12);
         self.bar(&art.bars, (m.skill.into(), 0, 10), 97, 23);
         self.bar(&art.bars, (m.stamina.into(), now.stamina.into(), top.stamina.into()), 105, 43);
         self.bar(&art.bars, (m.speed.into(), now.speed.into(), 10), 105, 63);
         self.bar(&art.bars, (m.wisdom.into(), now.wisdom.into(), 10), 97, 83);
-        self.number(m.money, 6, 18, 125);
         self.put(&art.weapons[character], 80, 112);
         self.bar(&art.bars, (m.power.into(), now.power.into(), top.power.into()), 96, 140);
         self.bar(&art.bars, (m.special.into(), 0, 6), 96, 181);
@@ -139,7 +139,9 @@ impl Page<'_> {
     fn shop(&mut self, it: &Interlude, i: usize, characters: [usize; 2]) {
         let art = self.art;
         self.put(&art.shop, 0, 0);
-        self.character(it, i, characters[i]);
+        self.character(it.member(i), it.kit(i), characters[i]);
+        self.number(it.member(i).skill.into(), 2, 8, 12);
+        self.number(it.member(i).money, 6, 18, 125);
         for (n, x) in [224, 272].into_iter().enumerate() {
             self.put(&art.faces[characters[n]], x, 15);
         }
@@ -196,21 +198,60 @@ impl Page<'_> {
             (None, Item::SpecialPower) => "SPECIAL POWER",
             (None, Item::Ability(n)) => ability(n),
             (None, Item::Exit) => "EXIT",
-        });
+        }, 106);
     }
 
     fn revive(&mut self, it: &Interlude, i: usize, characters: [usize; 2]) {
         let art = self.art;
         self.put(&art.dead, 0, 0);
-        self.character(it, 1 - i, characters[1 - i]);
+        self.character(it.member(1 - i), it.kit(1 - i), characters[1 - i]);
+        self.number(it.member(1 - i).skill.into(), 2, 8, 12);
+        self.number(it.member(1 - i).money, 6, 18, 125);
         self.put(&art.portraits[characters[i]], 255, 31);
         self.number(it.life_price().into(), 4, 224, 149);
         // Lamps by "yes" and "no".
         let x = if it.yes() { 165 } else { 301 };
         for (dx, dy) in (0..36).map(|n| (n % 6, n / 6)).filter(|&(x, y)| !(matches!(x, 0 | 5) && matches!(y, 0 | 5))) {
-            set(self.out, x + 5 + dx, TOP + 172 + dy, 0x00_C8_00);
+            set(self.out, x + 5 + dx, self.top + 172 + dy, 0x00_C8_00);
         }
     }
+}
+
+pub const NAMES: [&str; 6] = ["NAVVIE", "THUG", "MERCENARY", "GENTLEMAN", "BRIGAND", "PREACHER"];
+
+/// The hiring screen, at the top, so that there is room below it.
+pub fn hire(art: &Art, back: &Painting, it: &Hire, kits: &[Kit; 6], lives: u8, out: &mut [u32]) {
+    out.fill(0);
+    let mut page = Page { top: 0, art, colours: &back.colours, out };
+    page.put(&back.image, 0, 0);
+    let full = it.picks().len() == 2;
+    let shown = if full { it.picks()[1] } else { it.cursor() };
+    page.character(&kits[shown].member(lives), &kits[shown], shown);
+    page.words(NAMES[shown], 83);
+    for (n, face) in art.faces.iter().enumerate().filter(|(n, _)| !it.picks().contains(n)) {
+        let (x, y) = (42 * (n % 3) as i32, 43 * (n / 3) as i32);
+        page.put(face, 174 + x, 110 + y);
+        if !full && n == it.cursor() {
+            page.put(&art.small_lamps[0], 165 + x, 101 + y);
+        }
+    }
+    for (&pick, x) in it.picks().iter().zip([192, 264]) {
+        page.put(&art.faces[pick], x, 9);
+    }
+    if full {
+        page.put(&art.small_lamps[0], 305, 164);
+    }
+}
+
+/// A whole picture at a place, on black.
+pub fn painting(p: &Painting, at: (i32, i32), out: &mut [u32]) {
+    out.fill(0);
+    stamp(&p.image, &p.colours, at, out);
+}
+
+/// Darkens everything, for something to be read over it.
+pub fn dim(out: &mut [u32]) {
+    out.iter_mut().for_each(|p| *p = *p >> 1 & 0x7F_7F7F);
 }
 
 fn stamp(image: &Image, colours: &[u32], (left, top): (i32, i32), out: &mut [u32]) {

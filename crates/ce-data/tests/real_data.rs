@@ -332,7 +332,6 @@ fn story_plays_to_its_end() {
 #[test]
 #[ignore]
 fn title_hiring_and_ending_are_there() {
-    use ce_data::story::Speech;
     let data = GameData::open(&data_dir()).unwrap();
     for painting in [data.hire_screen().unwrap(), data.title().unwrap(), data.menu().unwrap().back] {
         assert_eq!((painting.image.pixels.len(), painting.colours.len()), (64000, 256));
@@ -346,10 +345,6 @@ fn title_hiring_and_ending_are_there() {
     println!("{:?} {:?} {}", end.text, end.credits, end.speech.len());
     assert_eq!((end.faces.len(), end.mouths.len(), end.text.len()), (7, 10, 4));
     assert_eq!((end.text[0].as_str(), end.credits.first().map(String::as_str)), ("I HAVE GUIDED YOU HERE..", Some("DESIGN")));
-    for step in &end.speech {
-        match *step {
-            Speech::Look([m, l, u]) => assert!(m <= 10 && l <= 6 && u <= 6, "{step:?}"),
-            Speech::Text(n) => assert!(n <= 4, "{step:?}"),
-        }
-    }
+    assert_eq!(end.speech.len(), 226);
+    assert!(end.speech.iter().all(|&[m, upper, lower]| m <= 10 && upper <= 6 && lower <= 6));
 }

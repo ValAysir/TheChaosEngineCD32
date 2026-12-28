@@ -270,3 +270,20 @@ shield 150, +0x1A repel 100, +0x1C freeze 110, +0x1E party power 150, +0x20 mine
 
 Skill can be bought once the rest, each as a part of what the present skill allows, comes to
 85 percent on average (u16 at u32 0x30, + 4); wisdom counts only for the computer.
+
+## Story, title, hiring and ending
+
+- `ENGINPIC.PIC` (224x232), `A-BARON2`, `A-BARON`, `A-MANOR`, `A-MUTANT`, `GROUP` (`.PIC`, 320x200):
+  eight whole planes, in this order with palettes 49, 53, 51, 59, 61, 71.
+- `.ANI`: `FORM ILBM` after `FORM ILBM`, each with `ANHD` (method 5) and `DLTA`: eight u32 to
+  the planes, then for each byte column a count of steps: 1-127 skip lines, 0 n b repeat,
+  128+n copy. Each frame changes the one before the last.
+- `SNGARC.BIN` 27 is the hiring screen (palette 19), 28 the title (17): five whole planes.
+- `AM_BACK` with palette 11 is behind the menu. `AM_FONT.BIN`: 16x16, five planes by line:
+  A-Z, gap, 0-9, `&`, `#`, arrow, END, arrow, dot; from 43 the same lit. `AM_ITEXT.BIN` from
+  3072: 8x8, one plane, A-Z `& ( ) - .` 1 9 9 3.
+- Texts in the program end lines with bytes that are not letters, and the whole with 0: story
+  43297, 43348, 43447, 43609; reports 43738 to 44478; ending 48120; credits 68297.
+- Ending, palette 37: `AM_OUTR0` behind; `AM_OUTR1` seven faces 80x96 at 119,48; `AM_OUTR2` ten
+  mouths 48x48 at 137,102, from 14400 six upper eyes 48x8 at 138,81, from 15840 lower at 137,91.
+  From 48264 of the program three bytes a step choose mouth, upper and lower, counted from one.

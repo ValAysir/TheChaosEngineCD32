@@ -1,0 +1,195 @@
+//! The story before the game and the ending after it.
+
+use crate::compose::{set, HEIGHT, WIDTH};
+use crate::text::{wrap, Small};
+use ce_data::gfx::Image;
+use ce_data::story::{Ending, Picture, Scene};
+
+const FADE: u32 = 15;
+/// For each scene: how long it stays, ticks for each frame, and whether it begins again.
+const PACE: [(u32, u32, bool); 6] = [(420, 1, false), (400, 6, true), (300, 10, false), (420, 5, true), (620, 4, false), (360, 1, false)];
+/// The second one stands in a corner of its picture.
+const SHIFTS: [(i32, i32); 6] = [(0, 0), (81, 34), (0, 0), (0, 0), (0, 0), (0, 0)];
+/// Lines of a picture, and where the texts below begin.
+const LINES: i32 = 200;
+const TEXT_TOP: i32 = 206;
+const TEXT: u32 = 0xF0_D8_A0;
+
+pub struct Story {
+    scenes: Vec<Scene>,
+    at: usize,
+    ticks: u32,
+    /// The frame that shows, once it has been drawn.
+    image: Option<Image>,
+}
+
+impl Story {
+    pub fn new(scenes: Vec<Scene>) -> Story {
+        Story { scenes, at: 0, ticks: 0, image: None }
+    }
+
+    /// Whether it goes on.
+    pub fn tick(&mut self) -> bool {
+        let Some(scene) = self.scenes.get_mut(self.at) else {
+            return false;
+        };
+        let (stay, each, again) = PACE[self.at.min(PACE.len() - 1)];
+        self.ticks += 1;
+        if let Picture::Moving(film) = &mut scene.picture {
+            if self.ticks % each == 0 || self.image.is_none() {
+                match film.advance() {
+                    Ok(true) => self.image = Some(film.image()),
+                    Ok(false) if again => film.rewind(),
+                    // A damaged one stands still from here.
+                    Ok(false) | Err(_) => {}
+                }
+            }
+        }
+        if self.ticks >= stay {
+            (self.at, self.ticks, self.image) = (self.at + 1, 0, None);
+        }
+        self.at < self.scenes.len()
+    }
+
+    pub fn draw(&self, small: &Small, out: &mut [u32]) {
+        out.fill(0);
+        let Some(scene) = self.scenes.get(self.at) else {
+            return;
+        };
+        let stay = PACE[self.at.min(PACE.len() - 1)].0;
+        let light = self.ticks.min(stay.saturating_sub(self.ticks)).min(FADE);
+        let image = match &scene.picture {
+            Picture::Still(image) => Some(image),
+            Picture::Moving(_) => self.image.as_ref(),
+        };
+        if let Some(image) = image {
+            // A high one moves slowly by.
+            let spare = (image.pixels.len() / image.width) as i32 - LINES;
+            let from = (spare.max(0) * self.ticks as i32 / stay as i32) as usize;
+            let (right, down) = SHIFTS[self.at.min(SHIFTS.len() - 1)];
+            let left = (WIDTH as i32 - image.width.min(WIDTH) as i32) / 2 + right;
+            for (y, row) in image.pixels.chunks_exact(image.width).skip(from).take(LINES as usize).enumerate() {
+                for (x, &value) in row.iter().enumerate() {
+                    set(out, left + x as i32, y as i32 + down, scene.colours[usize::from(value)]);
+                }
+            }
+        }
+        for (n, line) in scene.text.iter().enumerate() {
+            small.centred(line, TEXT_TOP + 11 * n as i32, TEXT, out);
+        }
+        dim(light, FADE, out);
+    }
+}
+
+fn dim(light: u32, full: u32, out: &mut [u32]) {
+    if light < full {
+        for pixel in out.iter_mut() {
+            let part = |shift: u32| (*pixel >> shift & 0xFF) * light / full << shift;
+            *pixel = part(16) | part(8) | part(0);
+        }
+    }
+}
+
+/// Ticks for a step of the face, and for each picture in which it goes.
+const STEP: u32 = 4;
+const GOING: u32 = 8;
+/// Ticks for a line of the credits to move up by one.
+const ROLL: u32 = 2;
+/// Lines of the credits that say what somebody did.
+const HEADINGS: [&str; 7] = ["DESIGN", "GRAPHICS", "CODE", "MUSIC", "MANAGEMENT", "TESTERS", "THANKS"];
+const FACE: (i32, i32) = (119, 48);
+
+pub struct Finale {
+    ending: Ending,
+    ticks: u32,
+}
+
+impl Finale {
+    pub fn new(ending: Ending) -> Finale {
+        Finale { ending, ticks: 0 }
+    }
+
+    fn speaking(&self) -> u32 {
+        self.ending.speech.len() as u32 * STEP
+    }
+
+    fn going(&self) -> u32 {
+        self.ending.faces.len() as u32 * GOING
+    }
+
+    /// Whether it goes on.
+    pub fn tick(&mut self) -> bool {
+        self.ticks += 1;
+        let credits = (HEIGHT as u32 + self.ending.credits.len() as u32 * 16 + 60) * ROLL;
+        self.ticks < self.speaking() + self.going() + credits
+    }
+
+    pub fn draw(&self, small: &Small, out: &mut [u32]) {
+        out.fill(0);
+        let e = &self.ending;
+        let mut put = |image: Option<&Image>, left: i32, top: i32| {
+            let Some(image) = image else {
+                return;
+            };
+            for (i, &value) in image.pixels.iter().enumerate().filter(|&(_, &v)| v != 0) {
+                let (x, y) = ((i % image.width) as i32, (i / image.width) as i32);
+                set(out, left + x, top + y, e.back.colours[usize::from(value)]);
+            }
+        };
+        if self.ticks < self.speaking() + self.going() {
+            let going = self.ticks.saturating_sub(self.speaking()) / GOING;
+            if going == 0 {
+                put(Some(&e.back.image), 0, 0);
+            }
+            put(e.faces.get(going as usize), FACE.0, FACE.1);
+            let done = &e.speech[..((self.ticks / STEP) as usize).min(e.speech.len())];
+            if let Some([mouth, upper, lower]) = done.last().copied().filter(|_| going == 0) {
+                // They are counted from one; none is the face as it is.
+                let piece = |images: &'_ [Image], n: u8| usize::from(n).checked_sub(1).filter(|&n| n < images.len());
+                put(piece(&e.mouths, mouth).map(|n| &e.mouths[n]), FACE.0 + 18, FACE.1 + 54);
+                put(piece(&e.eyes[0], lower).map(|n| &e.eyes[0][n]), FACE.0 + 18, FACE.1 + 43);
+                put(piece(&e.eyes[1], upper).map(|n| &e.eyes[1][n]), FACE.0 + 19, FACE.1 + 33);
+            }
+            // The words are spread over the time that it speaks.
+            let text = e.text.get(done.len() * e.text.len() / e.speech.len().max(1)).or(e.text.last());
+            for (n, line) in text.iter().flat_map(|t| wrap(t, 38)).enumerate() {
+                small.centred(&line, TEXT_TOP + 11 * n as i32, TEXT, out);
+            }
+            return;
+        }
+        let up = ((self.ticks - self.speaking() - self.going()) / ROLL) as i32;
+        for (n, line) in e.credits.iter().enumerate() {
+            let top = HEIGHT as i32 + 16 * n as i32 - up;
+            if (-8..HEIGHT as i32).contains(&top) {
+                let what = HEADINGS.iter().any(|h| line.contains(h));
+                small.centred(line, top, if what { 0x90_D0_F0 } else { TEXT }, out);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scene(width: usize) -> Scene {
+        let picture = Picture::Still(Image { width, pixels: vec![1; width * 232] });
+        Scene { picture, colours: vec![0xFF_FFFF; 256], text: vec!["HELLO".into()] }
+    }
+
+    #[test]
+    fn a_story_ends_and_draws_all_the_way() {
+        let mut out = vec![0; WIDTH * HEIGHT];
+        let mut story = Story::new((0..8).map(|n| scene(if n % 2 == 0 { 224 } else { 400 })).collect());
+        let mut ticks = 0;
+        while story.tick() {
+            ticks += 1;
+            if ticks % 37 == 0 {
+                story.draw(&Small(Vec::new()), &mut out);
+            }
+        }
+        story.draw(&Small(Vec::new()), &mut out);
+        assert!((2000..4000).contains(&ticks), "{ticks}");
+        assert!(!Story::new(Vec::new()).tick());
+    }
+}

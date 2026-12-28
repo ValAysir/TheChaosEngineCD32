@@ -86,31 +86,27 @@ fn number(n: u32, count: u32, digits: &[Image], step: i32, at: (i32, i32), put: 
 
 /// Puts a sign in the middle of the playing area.
 pub fn sign(image: &Image, palette: &Palette, out: &mut [u32]) {
-    let height = image.pixels.len() / image.width;
-    let at = ((WIDTH - image.width) / 2, (TOP as usize - height) / 2);
-    blit(&Drawn::image(image, (0, 0), palette), (at.0 as i32, at.1 as i32), out);
+    let height = (image.pixels.len() / image.width) as i32;
+    sign_at(image, palette, (TOP - height) / 2, out);
+}
+
+pub fn sign_at(image: &Image, palette: &Palette, top: i32, out: &mut [u32]) {
+    let left = (WIDTH as i32 - image.width as i32) / 2;
+    blit(&Drawn::image(image, (0, 0), palette), (left, top), out);
 }
 
 const A: [u8; 7] = [14, 17, 17, 31, 17, 17, 17];
-const D: [u8; 7] = [30, 17, 17, 17, 17, 17, 30];
 const E: [u8; 7] = [31, 16, 16, 30, 16, 16, 31];
 const G: [u8; 7] = [14, 17, 16, 23, 17, 17, 14];
-const H: [u8; 7] = [17, 17, 17, 31, 17, 17, 17];
 const M: [u8; 7] = [17, 27, 21, 21, 17, 17, 17];
-const N: [u8; 7] = [17, 25, 21, 19, 17, 17, 17];
 const O: [u8; 7] = [14, 17, 17, 17, 17, 17, 14];
 const R: [u8; 7] = [30, 17, 17, 30, 20, 18, 17];
-const T: [u8; 7] = [31, 4, 4, 4, 4, 4, 4];
 const V: [u8; 7] = [17, 17, 17, 17, 17, 10, 4];
 const GAP: [u8; 7] = [0; 7];
 
 /// The original files have no such signs.
 pub fn game_over() -> Image {
     spelled(&[G, A, M, E, GAP, O, V, E, R])
-}
-
-pub fn the_end() -> Image {
-    spelled(&[T, H, E, GAP, E, N, D])
 }
 
 /// 5x7 letters, two pixels to a dot.

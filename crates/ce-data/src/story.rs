@@ -18,7 +18,7 @@ pub(crate) const HIRE_PALETTE: u8 = 19;
 pub(crate) const TITLE_PALETTE: u8 = 17;
 pub(crate) const MENU_PALETTE: u8 = 11;
 pub(crate) const FACE_PALETTE: u8 = 37;
-/// How the face moves while it speaks: three bytes a step, or a zero and which text comes next.
+/// How the face moves while it speaks, three bytes a step.
 pub(crate) const SPEECH: usize = 48_264;
 
 /// A picture and its colours.
@@ -41,15 +41,6 @@ pub struct Scene {
     pub text: Vec<String>,
 }
 
-/// One step of the face in the ending.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Speech {
-    /// Which mouth, lower and upper part of the eyes.
-    Look([u8; 3]),
-    /// The next text.
-    Text(u8),
-}
-
 pub struct Ending {
     pub back: Painting,
     /// 80x96: the face, then six in which it goes.
@@ -57,7 +48,8 @@ pub struct Ending {
     /// 48x48 and 48x8, for over the first face.
     pub mouths: Vec<Image>,
     pub eyes: [Vec<Image>; 2],
-    pub speech: Vec<Speech>,
+    /// Step by step: which mouth, upper and lower part of the eyes, counted from one.
+    pub speech: Vec<[u8; 3]>,
     pub text: Vec<String>,
     pub credits: Vec<String>,
 }
@@ -76,22 +68,8 @@ pub(crate) fn lines(data: &[u8]) -> Vec<String> {
     lines.filter(|l| !l.is_empty()).collect()
 }
 
-pub(crate) fn speech(data: &[u8]) -> Vec<Speech> {
-    let mut steps = Vec::new();
-    let mut rest = data;
-    loop {
-        match rest {
-            [0, n, more @ ..] => {
-                steps.push(Speech::Text(*n));
-                rest = more;
-            }
-            [mouth @ 1..=0x7F, lower, upper, more @ ..] => {
-                steps.push(Speech::Look([*mouth, *lower, *upper]));
-                rest = more;
-            }
-            _ => return steps,
-        }
-    }
+pub(crate) fn speech(data: &[u8]) -> Vec<[u8; 3]> {
+    data.chunks_exact(3).take_while(|s| (1..0x80).contains(&s[0])).map(|s| [s[0], s[1], s[2]]).collect()
 }
 
 #[cfg(test)]
@@ -106,8 +84,7 @@ mod tests {
 
     #[test]
     fn speech_ends_at_a_high_byte_or_the_end() {
-        let look = |a, b, c| Speech::Look([a, b, c]);
-        assert_eq!(speech(&[0, 1, 2, 1, 3, 4, 1, 1, 0x80, 9]), [Speech::Text(1), look(2, 1, 3), look(4, 1, 1)]);
-        assert_eq!(speech(&[1, 2]), []);
+        assert_eq!(speech(&[2, 1, 3, 4, 1, 1, 0xFF, 1, 1]), [[2, 1, 3], [4, 1, 1]]);
+        assert!(speech(&[1, 2]).is_empty());
     }
 }

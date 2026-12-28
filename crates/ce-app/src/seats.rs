@@ -55,16 +55,6 @@ impl Seats {
     }
 }
 
-/// The next of `count` characters that the other player is not using.
-pub fn next_character(current: usize, other: usize, count: usize) -> usize {
-    let next = (current + 1) % count;
-    if next == other {
-        (next + 1) % count
-    } else {
-        next
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -107,12 +97,5 @@ mod tests {
         assert!(!seats.toggle(Device::Keyboard, None), "player 1 would have nothing to play with");
         assert!(seats.toggle(Device::Keyboard, Some(1)));
         assert_eq!((seats.owner(Device::Keyboard), seats.owner(Device::Pad(1))), (1, 0));
-    }
-
-    #[test]
-    fn characters_never_match() {
-        assert_eq!(next_character(0, 1, 6), 2);
-        assert_eq!(next_character(5, 0, 6), 1);
-        assert_eq!(next_character(2, 4, 6), 3);
     }
 }

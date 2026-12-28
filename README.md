@@ -3,17 +3,18 @@
 A new program for playing the Amiga CD32 version of The Chaos Engine.
 You supply your own game files; none are included here.
 
-So far (stage 4d of 6, first half): one or two players, with a computer partner, can play all
-sixteen levels from the start to the Baron. Monsters are placed or come out of
-dens and ambushes, each character has their own weapon, and pickups, lives, score
-the original status panel, all fourteen special abilities and the shop work.
-There is no menu, saving or sound yet, and winning shows only "THE END".
+So far (stage 4d of 6): one or two players, with a computer partner, can play the whole
+game: story, menu, hiring characters, all sixteen levels with the shop between them, and
+the ending. The game saves by itself. There is no sound yet.
 
 ## Run
 
     cargo run --release -p ce-app -- --data "F:\Projects\Chaos Engine\ChaosEngine CD32"
 
 Or set `CHAOS_DATA` to that folder and leave `--data` off.
+
+Saves and options are small text files in your own application data folder
+(`ChaosEnginePort\ChaosEngine`), or in the folder that `CHAOS_SAVES` names.
 
 ## Controls
 
@@ -27,26 +28,28 @@ Or set `CHAOS_DATA` to that folder and leave `--data` off.
 | Make the next ability ready | X | S |
 | Computer partner's ability | tap the right shoulder; hold it and press X for his next one | tap D; hold it and press S |
 | Join or leave as player 2 | Start on a second controller | Enter (when player 1 has a controller) |
-| Change character | top face button (Y on Xbox) | C; V for player 2 |
-| Pause | Start on player 1's controller | P |
-| Start the level again | Back | R |
+| Pause menu | Start on player 1's controller, or Back | P, Esc or R |
 | Skip to another level | | `[` `]` |
 | End this level, as if you had left it | | F2 |
 | Full screen | | F11 |
-| Quit | | Esc |
+| Menus: choose, go back | A, B | Z, then A or Esc |
+
+A new game takes the first free of three places; with none free it asks which one to
+replace. Every level is saved as it starts, and "Continue" goes on from there. Alone you
+hire both characters; a second player can press Start on the hiring screen and pick their own.
 
 Shoot a node until it opens up. The left of the
 two numbers in the middle of the panel is how many are still needed before the next exit opens; walk into the open doorway to leave. Some
 doorways lead to another part of the same level. Keys and hidden trigger spots
 change the scenery, and some blocks are switches to shoot. Some ways close behind you, as in
-the original: if you are cut off from what you still need, start the level again.
+the original: if you are cut off from what you still need, start the level again from the pause menu.
 Shots fly over lower ground, such as slime, but not into higher ground. The other number
 is your shared treasure.
 
 Food gives stamina, shown by the bar under your score. If you fall, you wait
 until your partner touches a Death Zone token, falls too, or finishes the level;
 coming back costs a life. Playing alone, you go straight back to the last token,
-or the start; if you have no lives, you take one of the computer's. When nobody has a life left, press fire for a new game. Starting
+or the start; if you have no lives, you take one of the computer's. When nobody has a life left, you can try the level again with what you had as it began. Starting
 the level again costs nothing.
 
 The window on the panel shows your special ability; each use takes one of the six

@@ -1,0 +1,226 @@
+//! What is kept between one evening and the next, as plain text.
+
+use ce_data::CHARACTERS;
+use ce_sim::{tuning, Member, Party};
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+pub const SLOTS: usize = 3;
+const VERSION: &str = "chaos-engine-save 1";
+
+/// The start of a level.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Save {
+    pub level: char,
+    pub entrance: u8,
+    pub characters: [usize; 2],
+    pub party: Party,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Options {
+    pub full_screen: bool,
+    pub story: bool,
+}
+
+impl Default for Options {
+    fn default() -> Options {
+        Options { full_screen: false, story: true }
+    }
+}
+
+impl Save {
+    fn write(&self) -> String {
+        let member = |m: Member| {
+            let small = [m.stamina, m.lives, m.special, m.power, m.skill, m.speed, m.wisdom, m.owned, m.chosen];
+            let small: Vec<String> = small.iter().map(u8::to_string).collect();
+            format!("member {} {} {}", small.join(" "), m.score, m.money)
+        };
+        let [a, b] = self.party.members.map(member);
+        let [one, two] = self.characters;
+        format!(
+            "{VERSION}\nlevel {} {}\ncharacters {one} {two}\ntreasure {}\n{a}\n{b}\nend\n",
+            self.level, self.entrance, self.party.treasure
+        )
+    }
+
+    /// `None` for anything that this program did not write whole.
+    fn read(text: &str) -> Option<Save> {
+        let mut lines = text.lines();
+        if lines.next()? != VERSION {
+            return None;
+        }
+        let mut words = |name: &str| -> Option<Vec<&str>> {
+            let mut words = lines.next()?.split(' ');
+            (words.next()? == name).then(|| words.collect())
+        };
+        let place = words("level")?;
+        let level = place.first()?.parse().ok().filter(|l| ('A'..='P').contains(l))?;
+        let entrance = place.get(1)?.parse().ok().filter(|&e: &u8| e < 8)?;
+        let characters: [usize; 2] = numbers(&words("characters")?)?.try_into().ok()?;
+        if characters[0] == characters[1] || characters.iter().any(|&c| c >= CHARACTERS.len()) {
+            return None;
+        }
+        let treasure = *numbers(&words("treasure")?)?.first()?;
+        let members = [member(&words("member")?)?, member(&words("member")?)?];
+        words("end")?;
+        let party = Party { members, treasure };
+        members.iter().any(|m| m.lives > 0).then_some(Save { level, entrance, characters, party })
+    }
+}
+
+fn numbers<T: std::str::FromStr>(words: &[&str]) -> Option<Vec<T>> {
+    words.iter().map(|w| w.parse().ok()).collect()
+}
+
+fn member(words: &[&str]) -> Option<Member> {
+    let (small, large) = (numbers::<u8>(words.get(..9)?)?, numbers::<u32>(words.get(9..11)?)?);
+    let m = Member {
+        stamina: small[0],
+        lives: small[1],
+        special: small[2],
+        power: small[3],
+        skill: small[4],
+        speed: small[5],
+        wisdom: small[6],
+        owned: small[7],
+        chosen: small[8],
+        score: large[0],
+        money: large[1],
+    };
+    let sound = (1..=200).contains(&m.stamina)
+        && m.lives <= tuning::MOST_LIVES
+        && m.special <= tuning::MOST_SPECIAL
+        && m.power <= 20
+        && m.skill <= 10
+        && (1..=tuning::MOST_SPEED).contains(&m.speed)
+        && m.wisdom <= tuning::MOST_WISDOM
+        && m.chosen < 8;
+    sound.then_some(m)
+}
+
+/// The folder that everything is kept in; without one nothing is kept.
+#[derive(Debug, Default)]
+pub struct Slots(pub Option<PathBuf>);
+
+impl Slots {
+    fn path(&self, name: &str) -> Option<PathBuf> {
+        self.0.as_ref().map(|dir| dir.join(name))
+    }
+
+    pub fn read(&self) -> [Option<Save>; SLOTS] {
+        std::array::from_fn(|n| Save::read(&fs::read_to_string(self.path(&format!("save{}.txt", n + 1))?).ok()?))
+    }
+
+    pub fn write(&self, slot: usize, save: &Save) -> io::Result<()> {
+        self.put(&format!("save{}.txt", slot + 1), &save.write())
+    }
+
+    pub fn options(&self) -> Options {
+        let text = self.path("options.txt").and_then(|p| fs::read_to_string(p).ok()).unwrap_or_default();
+        let has = |line: &str| text.lines().any(|l| l == line);
+        Options { full_screen: has("full_screen on"), story: !has("story off") }
+    }
+
+    pub fn set_options(&self, o: Options) -> io::Result<()> {
+        let word = |on: bool| if on { "on" } else { "off" };
+        self.put("options.txt", &format!("full_screen {}\nstory {}\n", word(o.full_screen), word(o.story)))
+    }
+
+    /// Whole or not at all: first beside the old one, then in its place.
+    fn put(&self, name: &str, text: &str) -> io::Result<()> {
+        let path = self.path(name).ok_or(io::ErrorKind::NotFound)?;
+        let new = path.with_extension("new");
+        let done = replace(&new, &path, text);
+        if done.is_err() {
+            let _ = fs::remove_file(new);
+        }
+        done
+    }
+}
+
+fn replace(new: &Path, path: &Path, text: &str) -> io::Result<()> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    fs::write(new, text)?;
+    fs::rename(new, path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Temp(PathBuf);
+    impl Temp {
+        fn new(tag: &str) -> (Temp, Slots) {
+            let dir = std::env::temp_dir().join(format!("ce-save-{tag}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            (Temp(dir.clone()), Slots(Some(dir)))
+        }
+    }
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn save() -> Save {
+        let mut party = Party::new([30, 25], 3);
+        party.treasure = 12;
+        party.members[0] =
+            Member { stamina: 45, lives: 2, special: 4, power: 7, skill: 3, speed: 8, wisdom: 5, owned: 0b101, chosen: 2, score: 4_000_000_000, money: 1234 };
+        party.members[1].lives = 0;
+        Save { level: 'G', entrance: 1, characters: [3, 5], party }
+    }
+
+    #[test]
+    fn comes_back_exactly() {
+        let (_t, slots) = Temp::new("exact");
+        assert_eq!(slots.read(), [None; 3]);
+        slots.write(1, &save()).unwrap();
+        assert_eq!(slots.read(), [None, Some(save()), None]);
+    }
+
+    #[test]
+    fn damaged_or_newer_is_ignored() {
+        let whole = save().write();
+        assert_eq!(Save::read(&whole), Some(save()));
+        // Cut anywhere, except for the end of the last line.
+        for n in 0..whole.len() - 1 {
+            assert_eq!(Save::read(&whole[..n]), None, "{n}");
+        }
+        assert_eq!(Save::read(&whole.replace("save 1", "save 2")), None);
+        assert_eq!(Save::read(&whole.replace("member", "member x")), None);
+    }
+
+    #[test]
+    fn values_out_of_range_are_refused() {
+        let whole = save().write();
+        for (from, to) in [("level G 1", "level Q 1"), ("level G 1", "level G 9"), ("characters 3 5", "characters 3 3"), ("characters 3 5", "characters 3 6"), ("member 45 2", "member 0 2"), ("member 45 2", "member 45 99"), ("member 45 2", "member 45 0"), ("3 8 5", "11 8 5"), ("3 8 5", "3 0 5")] {
+            assert!(whole.contains(from), "{from}");
+            assert_eq!(Save::read(&whole.replace(from, to)), None, "{to}");
+        }
+    }
+
+    #[test]
+    fn a_failed_write_keeps_the_old_one() {
+        let (t, slots) = Temp::new("failed");
+        slots.write(0, &save()).unwrap();
+        // Something that cannot be written over stands where the new one would go.
+        fs::create_dir_all(t.0.join("save1.new").join("x")).unwrap();
+        assert!(slots.write(0, &Save { level: 'H', ..save() }).is_err());
+        assert_eq!(slots.read()[0], Some(save()));
+        assert!(Slots(None).write(0, &save()).is_err());
+    }
+
+    #[test]
+    fn options_are_kept() {
+        let (_t, slots) = Temp::new("options");
+        assert_eq!(slots.options(), Options::default());
+        let o = Options { full_screen: true, story: false };
+        slots.set_options(o).unwrap();
+        assert_eq!(slots.options(), o);
+    }
+}
