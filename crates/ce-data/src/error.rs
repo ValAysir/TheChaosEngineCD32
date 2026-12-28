@@ -19,6 +19,10 @@ pub enum DataError {
     BadPanel,
     #[error("the shop's pictures are not where they should be")]
     BadShop,
+    #[error("an animation is damaged")]
+    BadAnimation,
+    #[error("a text is not where it should be")]
+    BadText,
     #[error("the settings file has no such entry")]
     BadSettings,
     #[error("there is no character number {0}")]

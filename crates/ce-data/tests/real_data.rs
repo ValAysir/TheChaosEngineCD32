@@ -305,3 +305,51 @@ fn thirteen_abilities_lie_on_the_floor() {
     }
     assert_eq!(found.len(), 13);
 }
+
+#[test]
+#[ignore]
+fn story_plays_to_its_end() {
+    use ce_data::story::Picture;
+    let story = GameData::open(&data_dir()).unwrap().story().unwrap();
+    let first: Vec<&str> = story.iter().map(|s| s.text[0].as_str()).collect();
+    assert_eq!(first, ["SOMETIME IN THE LAST CENTURY,", "ALTHOUGH PRIMITIVE, THE MACHINE", "AND TURNED AGAINST ITS CREATOR", "ITS POWER TO CORRUPT TIME", "HUMANS AND ANIMALS WERE", "ENTER SIX HARD NAILED"]);
+    let mut frames = Vec::new();
+    for scene in story {
+        assert_eq!(scene.colours.len(), 256);
+        if let Picture::Moving(mut film) = scene.picture {
+            let before = film.image().pixels;
+            let mut moved = false;
+            while film.advance().unwrap() {
+                moved |= film.image().pixels != before;
+            }
+            assert!(moved);
+            frames.push(film.frames());
+        }
+    }
+    assert_eq!(frames, [35, 19, 21, 137]);
+}
+
+#[test]
+#[ignore]
+fn title_hiring_and_ending_are_there() {
+    use ce_data::story::Speech;
+    let data = GameData::open(&data_dir()).unwrap();
+    for painting in [data.hire_screen().unwrap(), data.title().unwrap(), data.menu().unwrap().back] {
+        assert_eq!((painting.image.pixels.len(), painting.colours.len()), (64000, 256));
+    }
+    let reports: Vec<_> = (0..6).map(|c| data.report(c).unwrap().join(" ")).collect();
+    for (report, word) in reports.iter().zip(["STRONGEST", "THUG", "MAD", "DAPPER", "BANDIT", "GOD"]) {
+        assert!(report.contains(word), "{report}");
+    }
+    assert_eq!(data.small_letters().unwrap().len(), 31);
+    let end = data.ending().unwrap();
+    println!("{:?} {:?} {}", end.text, end.credits, end.speech.len());
+    assert_eq!((end.faces.len(), end.mouths.len(), end.text.len()), (7, 10, 4));
+    assert_eq!((end.text[0].as_str(), end.credits.first().map(String::as_str)), ("I HAVE GUIDED YOU HERE..", Some("DESIGN")));
+    for step in &end.speech {
+        match *step {
+            Speech::Look([m, l, u]) => assert!(m <= 10 && l <= 6 && u <= 6, "{step:?}"),
+            Speech::Text(n) => assert!(n <= 4, "{step:?}"),
+        }
+    }
+}

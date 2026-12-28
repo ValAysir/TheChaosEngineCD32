@@ -1,5 +1,6 @@
 //! Reads the original CD32 files. No SDL, no game logic.
 
+pub mod anim;
 pub mod contents;
 mod error;
 pub mod gfx;
@@ -10,6 +11,7 @@ pub mod panel;
 pub mod pickups;
 pub mod rnc;
 pub mod shop;
+pub mod story;
 pub mod weapons;
 
 pub use error::DataError;
@@ -20,6 +22,8 @@ use monsters::Sheet;
 pub use palette::Palette;
 use panel::Panel;
 use pickups::PickupKind;
+use anim::Film;
+use story::{Ending, Menu, Painting, Picture, Scene};
 use shop::{Ability, Art, Growth, Prices};
 use std::cell::OnceCell;
 use std::collections::HashMap;
@@ -45,6 +49,9 @@ pub const FIRST_PICKUP: usize = 0x17C;
 const ARCHIVE: &str = "SNGARC.BIN";
 const ARCHIVE_BONUS: usize = 5;
 const ARCHIVE_SHOP: usize = 6;
+/// The hiring screen and the title.
+const ARCHIVE_HIRE: usize = 27;
+const ARCHIVE_TITLE: usize = 28;
 const ARCHIVE_OBJECTS: usize = 7;
 const ARCHIVE_PICKUPS: usize = 23;
 const LEVEL_TABLE: &str = "LEVSDAT.BIN";
@@ -69,6 +76,9 @@ fn required_files() -> impl Iterator<Item = String> {
         .chain((1..=6).map(|n| format!("LEV{n}BAK.BIN")))
         .chain(CHARACTERS.iter().chain(&MONSTERS).map(|c| format!("{c}.BIN")))
         .chain([PROGRAM, ARCHIVE, LEVEL_TABLE, "NODES.BIN", "SP8X8.BIN", "PANEL.BIN", "GETREADY.BIN"].map(str::to_owned))
+        .chain(["AM_BACK", "AM_FONT", "AM_ITEXT", "AM_OUTR0", "AM_OUTR1", "AM_OUTR2"].map(|n| format!("{n}.BIN")))
+        .chain([story::ENGINE.0, story::GROUP.0].map(str::to_owned))
+        .chain(story::FILMS.iter().flat_map(|(n, _)| [format!("{n}.PIC"), format!("{n}.ANI")]))
         .chain(["EXPL1616.BIN", "EXPL3232.BIN", "EMPLGUN.BIN", "BARONGUN.BIN", "AM_EQUIP.BIN", "AM_DEAD.BIN"].map(str::to_owned))
 }
 
@@ -233,6 +243,96 @@ impl GameData {
         art.faces = RECORDS.map(|r| art.faces[r].clone()).to_vec();
         art.weapons = RECORDS.map(|r| art.weapons[r].clone()).to_vec();
         Ok(art)
+    }
+
+    /// All colours of a palette, however many it has.
+    fn colours(&self, palette: u8) -> Result<Vec<u32>, DataError> {
+        let program = self.program()?;
+        let banks = (0..16).map_while(|bank| palette::from_program(program, palette, bank).ok());
+        let mut colours: Vec<u32> = banks.flat_map(|p| p.0).collect();
+        if colours.is_empty() {
+            return Err(Self::named(PROGRAM, DataError::BadPalette { index: palette, bank: 0 }));
+        }
+        colours.resize(256, 0);
+        Ok(colours)
+    }
+
+    fn painting(&self, data: &[u8], width: usize, planes: usize, palette: u8) -> Result<Painting, DataError> {
+        Ok(Painting { image: gfx::decode_whole_planes(data, width, planes)?, colours: self.colours(palette)? })
+    }
+
+    fn text(&self, at: usize) -> Result<Vec<String>, DataError> {
+        let lines = self.program()?.get(at..).map(story::lines).unwrap_or_default();
+        if lines.is_empty() { Err(Self::named(PROGRAM, DataError::BadText)) } else { Ok(lines) }
+    }
+
+    /// "HIRE CHARACTER".
+    pub fn hire_screen(&self) -> Result<Painting, DataError> {
+        self.painting(&self.archived(ARCHIVE_HIRE)?, 320, 5, story::HIRE_PALETTE)
+    }
+
+    pub fn title(&self) -> Result<Painting, DataError> {
+        self.painting(&self.archived(ARCHIVE_TITLE)?, 320, 5, story::TITLE_PALETTE)
+    }
+
+    pub fn menu(&self) -> Result<Menu, DataError> {
+        let back = self.painting(&self.file("AM_BACK.BIN")?, 320, 5, story::MENU_PALETTE)?;
+        let letters = gfx::decode_deep(&self.file("AM_FONT.BIN")?, 16, 16, 5).map_err(|e| Self::named("AM_FONT.BIN", e))?;
+        let set = |from: usize| letters.get(from..from + 39).map(<[Image]>::to_vec).ok_or(DataError::BadShop);
+        Ok(Menu { back, plain: set(0)?, lit: set(43)? })
+    }
+
+    /// 8x8, colours 0 and 1: A to Z, then `& ( ) - .`.
+    pub fn small_letters(&self) -> Result<Vec<Image>, DataError> {
+        let name = "AM_ITEXT.BIN";
+        let data = self.file(name)?;
+        let letters = data.get(3072..3072 + 31 * 8).ok_or_else(|| Self::named(name, DataError::BadText))?;
+        gfx::decode_deep(letters, 8, 8, 1)
+    }
+
+    /// What the hiring screen tells about a character.
+    pub fn report(&self, character: usize) -> Result<Vec<String>, DataError> {
+        self.text(*story::REPORTS.get(character).ok_or(DataError::NoSuchCharacter(character))?)
+    }
+
+    /// The scenes before the title.
+    pub fn story(&self) -> Result<Vec<Scene>, DataError> {
+        let still = |(name, width, palette): (&str, usize, u8)| {
+            let p = self.painting(&self.file(name)?, width, 8, palette).map_err(|e| Self::named(name, e))?;
+            Ok::<_, DataError>((Picture::Still(p.image), p.colours))
+        };
+        let mut pictures = vec![still(story::ENGINE)?];
+        for (name, palette) in story::FILMS {
+            let (picture, moves) = (format!("{name}.PIC"), format!("{name}.ANI"));
+            let film = Film::new(self.file(&picture)?, &self.file(&moves)?).map_err(|e| Self::named(&moves, e))?;
+            pictures.push((Picture::Moving(Box::new(film)), self.colours(palette)?));
+        }
+        pictures.push(still(story::GROUP)?);
+        let scenes = pictures.into_iter().zip(story::STORY).map(|((picture, colours), (at, part))| {
+            let text = self.text(at)?.get(part).ok_or(DataError::BadText)?.to_vec();
+            Ok(Scene { picture, colours, text })
+        });
+        scenes.collect()
+    }
+
+    pub fn ending(&self) -> Result<Ending, DataError> {
+        let looks = self.file("AM_OUTR2.BIN")?;
+        let part = |at: usize, count: usize, height: usize| {
+            let data = looks.get(at..at + count * 30 * height).ok_or(DataError::BadShop)?;
+            gfx::decode_deep(data, 48, height, 5)
+        };
+        let text: Result<Vec<Vec<String>>, _> = story::ENDING.iter().map(|&at| self.text(at)).collect();
+        let program = self.program()?;
+        let credits = program.get(story::CREDITS).ok_or(DataError::BadText)?;
+        Ok(Ending {
+            back: self.painting(&self.file("AM_OUTR0.BIN")?, 320, 5, story::FACE_PALETTE)?,
+            faces: gfx::decode_deep(&self.file("AM_OUTR1.BIN")?, 80, 96, 5)?,
+            mouths: part(0, 10, 48)?,
+            eyes: [part(0x3DE0, 6, 8)?, part(0x3840, 6, 8)?],
+            speech: story::speech(program.get(story::SPEECH..).unwrap_or_default()),
+            text: text?.concat(),
+            credits: story::lines(credits),
+        })
     }
 
     pub fn panel(&self) -> Result<Panel, DataError> {
