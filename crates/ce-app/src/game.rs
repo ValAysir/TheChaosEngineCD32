@@ -451,7 +451,12 @@ impl Game {
             self.sound.sample(&self.data);
         }
         self.set_options();
-        self.options_at(line);
+        // The list stays, so that a held direction runs on.
+        let (music, effects) = (self.options.music, self.options.effects);
+        if let Stage::Menu(Page::Options, list) = &mut self.stage {
+            list.lines[1].text = format!("MUSIC {music}");
+            list.lines[2].text = format!("EFFECTS {effects}");
+        }
     }
 
     /// The page of options as it is now, on the same line.

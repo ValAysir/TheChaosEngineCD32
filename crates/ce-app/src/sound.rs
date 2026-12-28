@@ -6,7 +6,7 @@ use ce_data::disc::Disc;
 use ce_data::song::Songs;
 use ce_data::sounds::{Choice, Cue, Music};
 use ce_data::GameData;
-use ce_sim::Noise;
+use ce_sim::{tuning, Noise};
 use std::collections::HashMap;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
@@ -82,6 +82,11 @@ impl World {
         let mut clips = HashMap::new();
         for (pattern, _) in cues.iter().flat_map(|c| c.parts.iter().copied()) {
             clips.entry(pattern).or_insert_with(|| Arc::new(songs.effect(pattern.into(), RATE)));
+        }
+        // It burns on for ever in the file: here it lasts as long as the fuse.
+        for (pattern, _) in cues.get(usize::from(FUSE)).into_iter().flat_map(|c| c.parts.iter()) {
+            let clip: &mut Arc<Vec<f32>> = clips.entry(*pattern).or_default();
+            Arc::make_mut(clip).truncate(usize::from(tuning::FUSE) * (RATE / 50) as usize);
         }
         Ok(World { number, songs, clips, cues, pickups: data.pickup_cues(number)?, music: data.music(number)?, bar: data.bar(number)? })
     }
@@ -175,8 +180,8 @@ impl Sound {
         let same = self.now.is_some_and(|before| before.same(now));
         let before = self.now.replace(now);
         if !same {
-            // The end of a level is still heard in the shop.
-            if now != Now::Shop {
+            // The end of a level is still heard in the shop, and that of the last boss after him.
+            if !matches!(now, Now::Shop | Now::Silence) {
                 self.give(|| "quiet".into(), Order::Quiet);
             }
             self.playing = Music::default();
@@ -264,6 +269,8 @@ impl Sound {
             let n = match noise {
                 // Monsters' shots follow one after the other in the table, from the lobbed ones on.
                 Noise::Shot(kind @ 12..=15) => kind + 4,
+                Noise::Shot(19) => 22,
+                Noise::Shot(25) => 120,
                 Noise::Shot(30) => 18,
                 Noise::Shot(_) => 0,
                 Noise::Struck => STRUCK,
@@ -329,5 +336,38 @@ impl Sound {
             }
         };
         self.give(|| format!("effect {n}"), Order::Effect(effect));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore]
+    fn no_effect_goes_on_for_ever_and_shots_are_heard() {
+        let folder = std::env::var_os("CHAOS_DATA").expect("set CHAOS_DATA");
+        let data = GameData::open(std::path::Path::new(&folder)).unwrap();
+        let (mut sound, orders) = Sound::new(None);
+        for letter in [b'A', b'E', b'I', b'M'] {
+            sound.follow(&data, Now::Level { letter, visit: letter.into(), x: 0, y: 0 });
+            let world = world_of(letter);
+            let shots: Vec<u8> = (0..45).filter(|&kind| {
+                while orders.try_recv().is_ok() {}
+                sound.hear(&[Noise::Shot(kind)], [0, 1]);
+                orders.try_recv().is_ok()
+            }).collect();
+            let all = if world < 2 { vec![12, 13, 14, 15, 19, 25, 30] } else { vec![12, 14, 15, 25, 30] };
+            assert_eq!(shots, all, "{world}");
+            sound.hear(&[Noise::Fuse], [0, 1]);
+            let Ok(Order::Effect(fuse)) = orders.try_recv() else { panic!("no fuse") };
+            let ticks = fuse.clip.len() as u32 * 50 / RATE;
+            assert!((30..=u32::from(tuning::FUSE) + 1).contains(&ticks), "{ticks}");
+            for noise in [Noise::Struck, Noise::Clang, Noise::Small, Noise::Middle, Noise::Large, Noise::Node, Noise::Exits, Noise::Coin, Noise::Down(0), Noise::Over, Noise::Hurt(1)] {
+                sound.hear(&[noise], [0, 1]);
+                let Ok(Order::Effect(effect)) = orders.try_recv() else { panic!("{noise:?} is silent in world {world}") };
+                assert!(effect.clip.len() < 5 * RATE as usize, "{noise:?}");
+            }
+        }
     }
 }

@@ -18,6 +18,8 @@ const KNEE: f32 = 0.7;
 const GOING: f32 = 25.0;
 const CUT: f32 = 0.5;
 const EASE: f32 = 10.0;
+/// Samples in which an effect that is cut off stops.
+const SNIP: u32 = 220;
 /// Music while the game is paused.
 const HUSHED: f32 = 0.35;
 /// Samples that are read ahead from the disc: ten pieces a second, for a second and a half.
@@ -138,6 +140,30 @@ impl Layer {
 struct Voice {
     effect: Effect,
     at: usize,
+    /// Samples left, once it has been cut off.
+    last: Option<u32>,
+}
+
+impl Voice {
+    fn next(&mut self) -> f32 {
+        let value = self.effect.clip.get(self.at).map_or(0.0, |v| v * self.effect.volume);
+        self.at += 1;
+        match &mut self.last {
+            Some(left) => {
+                *left = left.saturating_sub(1);
+                value * *left as f32 / SNIP as f32
+            }
+            None => value,
+        }
+    }
+
+    fn cut(&mut self) {
+        self.last.get_or_insert(SNIP);
+    }
+
+    fn done(&self) -> bool {
+        self.at >= self.effect.clip.len() || self.last == Some(0)
+    }
 }
 
 pub struct Mixer {
@@ -153,6 +179,8 @@ pub struct Mixer {
     effects: [f32; 2],
     /// For the pause, on top of that.
     hush: [f32; 2],
+    /// Whether anybody has set the volumes.
+    begun: bool,
     sum: Vec<f32>,
     spare: Vec<f32>,
 }
@@ -185,6 +213,7 @@ impl Mixer {
             music: [1.0; 2],
             effects: [1.0; 2],
             hush: [1.0; 2],
+            begun: false,
             sum: Vec::new(),
             spare: Vec::new(),
         }
@@ -206,19 +235,24 @@ impl Mixer {
                 }));
             }
             Order::Effect(effect) => {
+                let mut playing: Vec<_> = self.voices.iter_mut().filter(|v| v.last.is_none()).collect();
                 if effect.alone {
-                    self.voices.clear();
-                } else if self.voices.iter().any(|v| v.effect.alone || v.effect.id == effect.id) {
+                    playing.iter_mut().for_each(|v| v.cut());
+                } else if playing.iter().any(|v| v.effect.alone || v.effect.id == effect.id) {
                     return;
+                } else if playing.len() >= VOICES {
+                    playing[0].cut();
                 }
-                if self.voices.len() >= VOICES {
-                    self.voices.remove(0);
-                }
-                self.voices.push(Voice { effect, at: 0 });
+                self.voices.push(Voice { effect, at: 0, last: None });
             }
-            Order::Quiet => self.voices.clear(),
+            Order::Quiet => self.voices.iter_mut().for_each(Voice::cut),
             Order::Hush(on) => self.hush[1] = if on { HUSHED } else { 1.0 },
-            Order::Volumes { music, effects } => (self.music[1], self.effects[1]) = (music, effects),
+            Order::Volumes { music, effects } => {
+                (self.music[1], self.effects[1]) = (music, effects);
+                if !std::mem::replace(&mut self.begun, true) {
+                    (self.music[0], self.effects[0]) = (music, effects);
+                }
+            }
         }
     }
 
@@ -284,14 +318,13 @@ impl Mixer {
             let music = ease(&mut self.music) * ease(&mut self.hush);
             let mut one = 0.0;
             for v in &mut self.voices {
-                one += v.effect.clip.get(v.at).map_or(0.0, |c| c * v.effect.volume);
-                v.at += 1;
+                one += v.next();
             }
             let one = one * ease(&mut self.effects);
             o[0] = press((s[0] * music + one) * MASTER);
             o[1] = press((s[1] * music + one) * MASTER);
         }
-        self.voices.retain(|v| v.at < v.effect.clip.len());
+        self.voices.retain(|v| !v.done());
     }
 }
 
@@ -357,19 +390,46 @@ mod tests {
         give.send(Order::Effect(effect(2, 0.2, 100))).unwrap();
         assert!((fill(&mut m, 50)[0] - 0.42).abs() < 0.001);
         give.send(Order::Quiet).unwrap();
-        assert_eq!(fill(&mut m, 50)[0], 0.0);
+        assert_eq!(fill(&mut m, 500)[999], 0.0);
     }
 
     #[test]
     fn one_that_wants_to_be_alone_is() {
         let (give, mut m) = mixer();
-        give.send(Order::Effect(effect(1, 0.1, 100))).unwrap();
-        give.send(Order::Effect(Effect { alone: true, ..effect(2, 0.2, 60) })).unwrap();
+        give.send(Order::Effect(effect(1, 0.1, 9000))).unwrap();
+        fill(&mut m, 10);
+        give.send(Order::Effect(Effect { alone: true, ..effect(2, 0.2, 600) })).unwrap();
         give.send(Order::Effect(effect(3, 0.1, 100))).unwrap();
-        let out = fill(&mut m, 100);
-        assert!((out[0] - 0.28).abs() < 0.001 && out[130] == 0.0);
+        let out = fill(&mut m, 700);
+        assert!((out[900] - 0.28).abs() < 0.001 && out[1300] == 0.0);
         give.send(Order::Effect(effect(3, 0.1, 100))).unwrap();
         assert!(fill(&mut m, 10)[0] > 0.1);
+    }
+
+    #[test]
+    fn effects_that_are_cut_do_not_click() {
+        let (give, mut m) = mixer();
+        give.send(Order::Effect(effect(1, 0.4, 10_000))).unwrap();
+        let mut all = fill(&mut m, 500);
+        give.send(Order::Quiet).unwrap();
+        all.extend(fill(&mut m, 500));
+        give.send(Order::Effect(effect(1, 0.4, 10_000))).unwrap();
+        fill(&mut m, 500);
+        give.send(Order::Effect(Effect { alone: true, ..effect(2, 0.4, 10_000) })).unwrap();
+        fill(&mut m, 500);
+        assert_eq!(m.voices.len(), 1);
+        let steps = all.chunks_exact(2).map(|s| s[0]).collect::<Vec<_>>();
+        assert!(steps.windows(2).all(|w| (w[0] - w[1]).abs() < 0.01), "it stops little by little");
+        assert_eq!(*steps.last().unwrap(), 0.0);
+    }
+
+    #[test]
+    fn the_first_volumes_hold_from_the_start() {
+        let (give, mut m) = mixer();
+        give.send(Order::Volumes { music: 0.0, effects: 0.0 }).unwrap();
+        give.send(Order::Song(Some(song(1)), Start::Now)).unwrap();
+        give.send(Order::Effect(effect(1, 0.4, 100))).unwrap();
+        assert!(fill(&mut m, 500).iter().all(|&v| v == 0.0));
     }
 
     #[test]

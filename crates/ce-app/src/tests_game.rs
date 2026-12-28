@@ -478,7 +478,8 @@ fn music_goes_with_what_is_shown() {
     p.game.win();
     p.wait(200);
     assert_eq!(p.at(), "ending");
-    assert_eq!(p.said(), ["quiet", "song None Now", "track None", "quiet", "track None", "song Some(20) Now"]);
+    // What blew up with him is still heard.
+    assert_eq!(p.said(), ["song None Now", "track None", "quiet", "track None", "song Some(20) Now"]);
     p.wait(2000);
     assert_eq!(p.said(), ["quiet", "song Some(19) Now", "quiet", "song Some(20) Now"]);
 }
@@ -540,4 +541,28 @@ fn volumes_change_on_the_page_of_options() {
     assert_eq!(p.game.said(), ["volumes 0.00 0.00"]);
     let kept = Player::open(&p.dir).options;
     assert_eq!((kept.music, kept.effects), (0, 7));
+}
+
+#[test]
+#[ignore]
+fn a_held_direction_runs_through_the_volumes() {
+    let mut p = Player::new("held");
+    p.game.press(Key::Escape);
+    p.press(FIRE);
+    p.press(DOWN);
+    p.press(FIRE);
+    p.press(DOWN);
+    p.wait(20);
+    for _ in 0..70 {
+        p.game.tick(&[Input { walk: Some(Dir8::W), ..NOTHING }, NOTHING], false).unwrap();
+    }
+    assert_eq!(p.game.options.music, 0);
+    // And quick taps all count.
+    for _ in 0..4 {
+        p.wait(3);
+        for _ in 0..3 {
+            p.game.tick(&[Input { walk: Some(Dir8::E), ..NOTHING }, NOTHING], false).unwrap();
+        }
+    }
+    assert_eq!(p.game.options.music, 4);
 }
