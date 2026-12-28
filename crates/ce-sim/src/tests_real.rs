@@ -442,3 +442,123 @@ fn dens_disappear_on_real_levels() {
     println!("{} left behind", bad.len());
     assert!(bad.is_empty(), "{:#?}", &bad[..bad.len().min(30)]);
 }
+
+fn real_kit(data: &ce_data::GameData, c: usize) -> Kit {
+    Kit {
+        stamina: data.stamina(c).unwrap(),
+        growth: data.growth(c).unwrap(),
+        abilities: data.abilities(c).unwrap(),
+        weapon: data.weapon(c).unwrap(),
+    }
+}
+
+/// From A to P with most of the money there is, buying all that it is good for.
+#[test]
+#[ignore]
+fn money_lasts_through_the_game() {
+    use crate::interlude::{Item, Phase};
+    let dir = std::env::var_os("CHAOS_DATA").expect("set CHAOS_DATA");
+    let data = ce_data::GameData::open(std::path::Path::new(&dir)).unwrap();
+    let prices = data.prices().unwrap();
+    for people in [[0, 3], [1, 5], [4, 2]] {
+        let kits = people.map(|c| real_kit(&data, c));
+        let mut party = Party::of([&kits[0], &kits[1]], 3);
+        for letter in 'A'..='O' {
+            let mut w = World::open(&data.level(letter).unwrap(), letter, data.contents(letter).unwrap(), 0);
+            w.add_player(Control::Partner);
+            w.set_party(party);
+            for (i, kit) in kits.iter().enumerate() {
+                w.set_kit(i, kit.clone());
+            }
+            let contents = &w.scenery.contents;
+            let worth = |cell: u16| match contents.kinds[usize::from(cell & 0x1FF) - ce_data::FIRST_PICKUP].effect {
+                Effect::Treasure(n) => u32::from(n),
+                _ => 0,
+            };
+            let lying: u32 = contents.pickups.iter().map(|p| worth(p.cell)).sum();
+            let coins: u32 = w.monsters.iter().filter(|m| contents.leaves_coin[usize::from(m.kind)]).map(|m| if m.is_small() { 5 } else { 10 }).sum();
+            w.treasure = (lying + coins) * 7 / 10;
+            let mut it = Interlude::after(&w, letter, prices);
+            let press = Input { fire: true, ..Input::default() };
+            for t in 0..20_000 {
+                if it.done() {
+                    break;
+                }
+                let before = it.party();
+                let money = |p: Party| p.members[0].money + p.members[1].money;
+                let towards = match it.phase() {
+                    Phase::Shop(_) if it.cursor() != Item::All && it.said().is_none() => Input { walk: Some(Dir8::S), ..Input::default() },
+                    Phase::Shop(_) if it.said().is_some_and(|(_, r)| r.is_err()) => Input { special: true, ..Input::default() },
+                    _ => press,
+                };
+                it.step(&[if t % 2 == 0 { towards } else { Input::default() }]);
+                assert!(money(it.party()) <= money(before));
+            }
+            assert!(it.done(), "{letter}");
+            party = it.party();
+            println!("{people:?} {letter}: {} lying, {coins} in coins; {:?}", lying, party.members.map(|m| (m.skill, m.stamina, m.speed, m.power, m.money)));
+        }
+        let end = party.members;
+        assert!(end.iter().all(|m| m.skill >= 4), "too poor: {end:?}");
+        assert!(end.iter().any(|m| m.skill < 10 || m.money < 3000), "too rich: {end:?}");
+    }
+}
+
+/// Every ability on every level, with people who press everything.
+#[test]
+#[ignore]
+fn abilities_on_real_levels() {
+    let dir = std::env::var_os("CHAOS_DATA").expect("set CHAOS_DATA");
+    let data = ce_data::GameData::open(std::path::Path::new(&dir)).unwrap();
+    let mut seed = 7;
+    let mut slowest = std::time::Duration::ZERO;
+    for letter in 'A'..='P' {
+        let (level, contents) = (data.level(letter).unwrap(), data.contents(letter).unwrap());
+        let whole = World::open(&level, letter, contents, 0);
+        let (mut ends, mut nodes) = (0, 0);
+        for (n, ability) in Ability::ALL.into_iter().enumerate() {
+            let mut w = whole.clone();
+            w.add_player(Control::Partner);
+            for i in 0..2 {
+                let mut kit = real_kit(&data, (n + i) % 6);
+                kit.abilities = vec![ability];
+                w.set_kit(i, kit);
+                (w.players[i].owned, w.players[i].most, w.players[i].health) = (1, 90, 90);
+            }
+            // Near something that matters, if there is any such.
+            let place = w.nodes.get(n % w.nodes.len().max(1)).map(|n| (n.x - 8, n.y + 40));
+            if let Some(at) = place {
+                let mut body = Actor::new(&w.map, at);
+                w.map.settle(&mut body);
+                w.players[0].body = body.clone();
+                w.players[1].body = body;
+            }
+            for t in 0..700u32 {
+                for p in &mut w.players {
+                    p.special = 3;
+                }
+                let r = chance::pick(&mut seed, 64);
+                let walk = Dir8::ALL[(t / 40 + n as u32) as usize % 8];
+                let person = Input { walk: (r < 50).then_some(walk), fire: r % 4 != 0, special: t % 90 < 3, switch: r == 9, ..Input::default() };
+                let mut other = partner::think(&w, 1);
+                other.special |= t % 110 == 50;
+                let before = w.scenery.contents.triggers.len();
+                let start = std::time::Instant::now();
+                w.step(&[person, other]);
+                slowest = slowest.max(start.elapsed());
+                assert_eq!(before, w.scenery.contents.triggers.len());
+                assert!(w.gadgets.len() <= tuning::MOST_GADGETS);
+                for p in w.players.iter().filter(|p| p.standing()) {
+                    assert!(w.map.fits(&p.body).is_some(), "{letter} {ability:?} {t}: {:?}", p.body);
+                }
+                for m in w.monsters.iter().filter(|m| m.moves()) {
+                    assert!(w.map.fits(&m.body).is_some(), "{letter} {ability:?} {t}: {m:?}");
+                }
+            }
+            ends += u8::from(w.finished.is_some() || w.over || w.won);
+            nodes += w.nodes.iter().filter(|n| n.active()).count();
+        }
+        println!("{letter}: {ends} ended, {nodes} nodes started");
+    }
+    println!("slowest tick {slowest:?}");
+}

@@ -3,11 +3,11 @@
 A new program for playing the Amiga CD32 version of The Chaos Engine.
 You supply your own game files; none are included here.
 
-So far (stage 4c of 6): one or two players, with a computer partner, can play all
+So far (stage 4d of 6, first half): one or two players, with a computer partner, can play all
 sixteen levels from the start to the Baron. Monsters are placed or come out of
 dens and ambushes, each character has their own weapon, and pickups, lives, score
-and the original status panel work. There is no shop, sound or menu yet, special
-abilities do nothing, and winning shows only "THE END".
+the original status panel, all fourteen special abilities and the shop work.
+There is no menu, saving or sound yet, and winning shows only "THE END".
 
 ## Run
 
@@ -23,6 +23,9 @@ Or set `CHAOS_DATA` to that folder and leave `--data` off.
 | Turn without moving | right stick | |
 | Fire the way you face (moving or standing) | R2 / right trigger, or A | Z |
 | Hold facing, to strafe | left shoulder or left trigger | X |
+| Use your special ability | B | A |
+| Make the next ability ready | X | S |
+| Computer partner's ability | tap the right shoulder; hold it and press X for his next one | tap D; hold it and press S |
 | Join or leave as player 2 | Start on a second controller | Enter (when player 1 has a controller) |
 | Change character | top face button (Y on Xbox) | C; V for player 2 |
 | Pause | Start on player 1's controller | P |
@@ -43,8 +46,22 @@ Food gives stamina, shown by the bar under your score. If you fall, you wait
 until your partner touches a Death Zone token, falls too, or finishes the level;
 coming back costs a life. Playing alone, you go straight back to the last token,
 or the start; if you have no lives, you take one of the computer's. When nobody has a life left, press fire for a new game. Starting
-the level again costs nothing. Special power is counted by the six marks on the
-panel, but there is no use for it yet. Special abilities stay on the floor for now.
+the level again costs nothing.
+
+The window on the panel shows your special ability; each use takes one of the six
+marks of special power beside it. One that could do nothing is not used up. Abilities that
+lie on the floor go off as soon as you touch them. The map shows nodes in yellow, exits in
+green and people in white; any button closes it. The computer uses its own ability only
+when it is in trouble.
+
+After every level the treasure is shared out: equally if you play alone, by the points each
+made if two people play. A partner with no lives left can be bought one, first with his money
+and then with yours; alone, you have no choice while there is enough. After every second level comes the shop: move with the stick, buy
+with fire, and leave with B or the lever at the right. Alone you shop for both, one after
+the other. Skill sets how far everything else can go, and can itself be raised only once the
+rest is nearly there. The lever at the left buys as much of all that as your money allows.
+Wisdom is for the computer: a wiser partner sees further and shoots sooner. Skipping
+levels leaves out these screens and gives everyone 500 to spend.
 
 Dens and ambushes send monsters out near the screen, though never while you stand on
 them; many can be shot to pieces. What comes out does no harm for half a second. The

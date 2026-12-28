@@ -91,6 +91,7 @@ The computer's character does not set off triggers (byte 129864).
 - 7-22: objects placed on levels A-P. u16 byte length, then 20-byte records:
   x, y (pixels, top-left, 0), health (4), event that removes it (8), index into the level's
   object kinds (11), event raised when destroyed (17).
+- 5, 6: see "Screens between levels".
 - 23-26: the 40 pickup tiles of worlds 1-4, same format as the scenery tiles.
 
 ## `LEVSDAT.BIN` (packed)
@@ -234,9 +235,16 @@ Thug 7, Preacher 8, Gentleman 10. Tables in the program, one entry for each leve
 ## Screens between levels
 
 `AM_BACK`, `AM_DEAD`, `AM_EQUIP`, `AM_OUTR0`, `AM_TITLE` (`.BIN`): 320x200, five whole
-planes one after the other. `STATIC.BIN` holds the shop's pieces, four planes by line:
-arrows and buttons from 0, figures, item pictures, portraits 48x48 from 29060 and
-32x32 from 37124. Palettes in the program are u16 count, then three bytes a colour:
+planes one after the other. So is entry 5 of `SNGARC.BIN`, the bonus screen. Entry 6 holds
+the pieces for all of these, planes by line (four, or five where it says so):
+
+- 2240 lamps 16x16 (5); 3920 arrows 16x19 (5); 6084 weapons 80x24; 11844 bars 48x8, full,
+  half and empty; 12420 letters 16x8 (5), A to Z, dash, gap, 1, 2; 15700 levers and frames
+  32x32 (5); 19540 fourteen abilities 16x18 (5) on green, 22060 the same on wood; 26500
+  digits 16x8, each followed by a half-turned one; 29060 portraits 48x48; 37124 faces 32x32.
+- Everything uses the 32 colours at 142834. People are in the order given below.
+
+`STATIC.BIN` is not used by the shop: it holds shots and explosions. Palettes in the program are u16 count, then three bytes a colour:
 32 colours from 141560 to 143226, 256 from 143324.
 
 Attributes: u32 at 0x1C of `LEVSDAT.BIN`. For each of six characters (Brigand,
@@ -251,3 +259,12 @@ Special abilities: 1 bomb, 2 shot burst, 3 map, 4 destroy nodes, 5 repel monster
 6 first aid, 7 freeze monsters, 8 shield, 9 party power, 10 air burst, 11 distract
 monsters, 12 molotov, 13 ground mine, 14 dynamite. Up to six special powers; using an
 ability takes one.
+
+Those that lie on the floor (routines in the pickup table): 90392 freeze, 90418 repel, 90444
+shield, 130262 molotov, 130334 party power, 130342 map, 130350 destroy nodes, 130358 shot
+burst, 130366 bomb, 130380 dynamite, 130394 air burst, 130420 mine, 130446 distract. How long
+they last, in the original's steps, from the settings at u32 0x0C: +0x14 distract 130, +0x16
+shield 150, +0x1A repel 100, +0x1C freeze 110, +0x1E party power 150, +0x20 mine 300.
+
+Skill can be bought once the rest, each as a part of what the present skill allows, comes to
+85 percent on average (u16 at u32 0x30, + 4); wisdom counts only for the computer.
