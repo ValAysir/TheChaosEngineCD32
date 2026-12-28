@@ -4,7 +4,7 @@ use crate::compose::{HEIGHT, WIDTH};
 use crate::input::Orders;
 use crate::menu::{Choice, Line, List};
 use crate::panel;
-use crate::save::{Options, Save, Slots, SLOTS};
+use crate::save::{Options, Place, Save, Slots, SLOTS};
 use crate::scene::{Scene, WHITE};
 use crate::screens::{self, NAMES};
 use crate::seats::{Device, Seats};
@@ -83,6 +83,28 @@ struct Play {
     pause: Option<List>,
     orders: Orders,
     order: Input,
+    /// Buttons of both players, and the one for the computer, that were held as a menu closed:
+    /// they count again once they have been let go.
+    muted: [bool; 3],
+    /// Whether "continue" would lead to this level.
+    saved: bool,
+}
+
+impl Play {
+    fn resume(&mut self) {
+        (self.pause, self.muted, self.orders, self.order) = (None, [true; 3], Orders::default(), Input::default());
+    }
+
+    fn mute(&mut self, inputs: &mut [Input; 2], ask: &mut bool) {
+        for (input, muted) in inputs.iter_mut().zip(&mut self.muted) {
+            *muted &= input.fire || input.special || input.switch;
+            if *muted {
+                (input.fire, input.special, input.switch) = (false, false, false);
+            }
+        }
+        self.muted[2] &= *ask;
+        *ask &= !self.muted[2];
+    }
 }
 
 enum Stage {
@@ -106,7 +128,7 @@ pub struct Game {
     kits: [Kit; 6],
     reports: Vec<Vec<String>>,
     slots: Slots,
-    saves: [Option<Save>; SLOTS],
+    saves: [Place; SLOTS],
     slot: usize,
     pub options: Options,
     pub seats: Seats,
@@ -117,6 +139,8 @@ pub struct Game {
     note: Option<(String, u32)>,
     /// What everyone held on the last tick, for the screens that any button ends.
     held: bool,
+    /// Start or Enter was pressed, which chooses in menus.
+    confirm: bool,
 }
 
 impl Game {
@@ -147,6 +171,7 @@ impl Game {
             ticks: 0,
             note: None,
             held: true,
+            confirm: false,
             data,
         };
         if options.story {
@@ -156,7 +181,7 @@ impl Game {
     }
 
     fn go(&mut self, stage: Stage) {
-        (self.stage, self.ticks, self.held) = (stage, 0, true);
+        (self.stage, self.ticks, self.held, self.confirm) = (stage, 0, true, false);
     }
 
     fn say(&mut self, text: impl Into<String>) {
@@ -170,11 +195,12 @@ impl Game {
     fn page(&mut self, page: Page) {
         let lines = match page {
             Page::Main => {
-                let saved = self.saves.iter().any(Option::is_some);
+                let saved = self.saves.iter().any(|s| matches!(s, Place::Saved(_)));
                 let words = ["NEW GAME", "CONTINUE", "OPTIONS", "QUIT"];
                 words.map(|w| Line::new(w).open(w != "CONTINUE" || saved)).to_vec()
             }
-            Page::Load | Page::Replace => self.saves.iter().enumerate().map(|(n, save)| slot_line(n, save)).collect(),
+            Page::Load => self.saves.iter().enumerate().map(|(n, place)| slot_line(n, place)).collect(),
+            Page::Replace => self.saves.iter().enumerate().map(|(n, place)| slot_line(n, place).open(true)).collect(),
             Page::Options => {
                 let on = |on: bool| if on { "ON" } else { "OFF" };
                 let (full, story) = (on(self.options.full_screen), on(self.options.story));
@@ -183,7 +209,7 @@ impl Game {
             Page::Controls => vec![Line::new("BACK")],
         };
         let mut list = List::new(lines);
-        if page == Page::Main && self.saves.iter().any(Option::is_some) {
+        if page == Page::Main && self.saves.iter().any(|s| matches!(s, Place::Saved(_))) {
             list = list.at(1);
         }
         self.go(Stage::Menu(page, list));
@@ -214,7 +240,12 @@ impl Game {
                 }
             }
             Key::Menu | Key::Pause | Key::Escape => match &mut self.stage {
-                Stage::Play(play) if play.pause.is_some() => play.pause = None,
+                Stage::Play(play) if play.pause.is_some() => {
+                    // There is nothing to go back to once it is over.
+                    if !play.world.game_over() {
+                        play.resume();
+                    }
+                }
                 Stage::Play(_) => self.pause(),
                 _ if key == Key::Pause => {}
                 Stage::Menu(page, list) => {
@@ -222,7 +253,7 @@ impl Game {
                     // On the first page there is only the way out.
                     if page == Page::Main { list.cursor = list.lines.len() - 1 } else { self.back(page) }
                 }
-                Stage::Hire(_) => self.page(Page::Main),
+                Stage::Hire(hire) => hire.undo(),
                 Stage::Story(_) | Stage::Finale(_) => self.go(Stage::Title),
                 Stage::Title => self.page(Page::Main),
             },
@@ -230,7 +261,7 @@ impl Game {
             Key::Finish => {
                 let prices = self.prices;
                 if let Stage::Play(play) = &mut self.stage {
-                    let playing = play.between.is_none() && !play.world.game_over() && !play.world.won();
+                    let playing = play.between.is_none() && play.pause.is_none() && !play.world.game_over() && !play.world.won();
                     if playing && play.scene.letter < b'P' {
                         let exit = Exit { level: (play.scene.letter + 1) as char, entrance: 0 };
                         play.between = Some((Interlude::after(&play.world, play.scene.letter as char, prices), exit));
@@ -241,15 +272,22 @@ impl Game {
     }
 
     fn start(&mut self, device: Device, first: Option<u32>) {
-        let playing = matches!(self.stage, Stage::Play(_));
+        let joins = match &self.stage {
+            Stage::Play(play) => play.pause.is_none(),
+            Stage::Hire(_) => true,
+            _ => false,
+        };
         let pauses = match device {
             Device::Pad(id) => self.seats.pauses(id, first),
             Device::Keyboard => false,
         };
-        if playing && pauses {
+        if joins && pauses && matches!(self.stage, Stage::Play(_)) {
             self.press(Key::Pause);
-        } else if (playing || matches!(self.stage, Stage::Hire(_))) && self.seats.toggle(device, first) {
+        } else if joins && self.seats.toggle(device, first) {
             self.set_control();
+            self.say(if self.seats.two_people() { "PLAYER 2 HAS JOINED" } else { "PLAYER 2 HAS LEFT" });
+        } else {
+            self.confirm = true;
         }
     }
 
@@ -271,13 +309,20 @@ impl Game {
     fn pause(&mut self) {
         if let Stage::Play(play) = &mut self.stage {
             if !play.world.won() {
-                let leave = Line::new(LEAVE).with("CONTINUE BRINGS YOU BACK TO THIS LEVEL");
+                let leave = Line::new(LEAVE).with(if !play.saved {
+                    "THIS LEVEL COULD NOT BE SAVED"
+                } else if play.between.is_some() {
+                    "THIS LEVEL WILL HAVE TO BE PLAYED AGAIN"
+                } else {
+                    "CONTINUE BRINGS YOU BACK TO THIS LEVEL"
+                });
                 let lines = if play.world.game_over() {
                     vec![Line::new(AGAIN).with("FROM THE START OF THIS LEVEL"), leave]
                 } else {
                     vec![Line::new("RESUME"), Line::new(RESTART).open(play.between.is_none()), leave]
                 };
-                play.pause = Some(List::new(lines));
+                let settle = if play.world.game_over() { 25 } else { 8 };
+                play.pause = Some(List::new(lines).after(settle));
             }
         }
     }
@@ -288,13 +333,17 @@ impl Game {
 
     /// One tick. `ask` is the button for the computer's ability.
     pub fn tick(&mut self, inputs: &[Input; 2], ask: bool) -> Result<(), Error> {
-        self.ticks = self.ticks.wrapping_add(1);
+        // Nothing blinks while the game stands still.
+        if !matches!(&self.stage, Stage::Play(p) if p.pause.is_some()) {
+            self.ticks = self.ticks.wrapping_add(1);
+        }
+        let confirm = std::mem::take(&mut self.confirm);
         if let Some((_, left)) = &mut self.note {
             *left -= 1;
             self.note.take_if(|(_, left)| *left == 0);
         }
         let any = inputs.iter().any(|i| i.fire || i.special || i.switch);
-        let pressed = !std::mem::replace(&mut self.held, any) && any && self.ticks > 10;
+        let pressed = !std::mem::replace(&mut self.held, any) && any && self.ticks > 10 || confirm;
         // Either person may answer a menu.
         let both = {
             let [a, b] = *inputs;
@@ -318,28 +367,30 @@ impl Game {
             }
             Stage::Menu(page, list) => {
                 let page = *page;
-                match list.step(&both) {
+                match list.step(&both).or(list.confirm().filter(|_| confirm)) {
                     Some(Choice::Pick(n)) => self.picked(page, n)?,
                     Some(Choice::Back) => self.press(Key::Escape),
                     None => {}
                 }
             }
             Stage::Hire(hire) => {
-                hire.step(inputs);
+                let mut inputs = *inputs;
+                inputs[hire.driver()].fire |= confirm;
+                hire.step(&inputs);
                 if let Some(characters) = hire.chosen() {
                     self.begin(characters)?;
                 } else if hire.back() {
                     self.page(Page::Main);
                 }
             }
-            Stage::Play(_) => self.play(inputs, ask, &both)?,
+            Stage::Play(_) => self.play(inputs, ask, &both, confirm)?,
         }
         Ok(())
     }
 
     fn picked(&mut self, page: Page, n: usize) -> Result<(), Error> {
         match (page, n) {
-            (Page::Main, 0) => match self.saves.iter().position(Option::is_none) {
+            (Page::Main, 0) => match self.saves.iter().position(|s| *s == Place::Empty) {
                 Some(free) => {
                     self.slot = free;
                     self.go(Stage::Hire(Hire::new([Control::Human, self.control()])));
@@ -354,9 +405,9 @@ impl Game {
                 self.go(Stage::Hire(Hire::new([Control::Human, self.control()])));
             }
             (Page::Load, n) => {
-                if let Some(save) = self.saves[n] {
+                if let Place::Saved(save) = self.saves[n] {
                     self.slot = n;
-                    self.enter(save)?;
+                    self.enter(save, true)?;
                 }
             }
             (Page::Options, 0) => self.press(Key::FullScreen),
@@ -381,22 +432,31 @@ impl Game {
 
     /// Onto a level, which is saved first.
     fn arrive(&mut self, save: Save) -> Result<(), Error> {
+        // If the level cannot be read, what was saved before stays.
+        self.enter(save, false)?;
         match self.slots.write(self.slot, &save) {
-            Ok(()) => self.saves[self.slot] = Some(save),
+            Ok(()) => {
+                self.saves[self.slot] = Place::Saved(save);
+                if let Stage::Play(play) = &mut self.stage {
+                    play.saved = true;
+                }
+            }
             Err(e) => {
                 eprintln!("could not save: {e}");
                 self.say("THE GAME COULD NOT BE SAVED");
             }
         }
-        self.enter(save)
+        Ok(())
     }
 
-    fn enter(&mut self, save: Save) -> Result<(), Error> {
+    fn enter(&mut self, save: Save, saved: bool) -> Result<(), Error> {
         let scene = Scene::load(&self.data, save.level as u8, save.characters)?;
         let mut world = scene.world(save.entrance.into(), save.party);
         world.set_control(1, self.control());
+        println!("level {}", save.level);
         let (orders, order) = Default::default();
-        self.go(Stage::Play(Box::new(Play { scene, world, between: None, ready: READY_TICKS, over: 0, pause: None, orders, order })));
+        let play = Play { scene, world, between: None, ready: READY_TICKS, over: 0, pause: None, orders, order, muted: [false; 3], saved };
+        self.go(Stage::Play(Box::new(play)));
         Ok(())
     }
 
@@ -414,23 +474,26 @@ impl Game {
             }
         }
         let characters = play.scene.characters;
-        if let Err(e) = self.arrive(Save { level, entrance: 0, characters, party }) {
+        if let Err(e) = self.enter(Save { level, entrance: 0, characters, party }, false) {
             eprintln!("{e}");
         }
     }
 
-    fn play(&mut self, inputs: &[Input; 2], ask: bool, both: &Input) -> Result<(), Error> {
+    fn play(&mut self, inputs: &[Input; 2], mut ask: bool, both: &Input, confirm: bool) -> Result<(), Error> {
         let alone = !self.seats.two_people();
         let Stage::Play(play) = &mut self.stage else {
             return Ok(());
         };
         let mut inputs = *inputs;
-        if alone {
+        if play.pause.is_none() {
+            play.mute(&mut inputs, &mut ask);
+        }
+        if alone && play.pause.is_none() {
             play.orders.read(ask, &mut inputs[0], &mut play.order);
         }
         if let Some(list) = &mut play.pause {
             play.order = Input::default();
-            match list.step(both) {
+            match list.step(both).or(list.confirm().filter(|_| confirm)) {
                 Some(Choice::Pick(n)) => {
                     let line = list.lines[n].text.as_str();
                     let again = line == RESTART || line == AGAIN;
@@ -438,14 +501,13 @@ impl Game {
                         self.page(Page::Main);
                         return Ok(());
                     }
-                    play.pause = None;
+                    play.resume();
                     if again {
                         play.world.start_again();
                         (play.ready, play.over) = (READY_TICKS, 0);
                     }
                 }
-                // There is nothing to go back to once it is over.
-                Some(Choice::Back) if !play.world.game_over() => play.pause = None,
+                Some(Choice::Back) if !play.world.game_over() => play.resume(),
                 _ => {}
             }
             return Ok(());
@@ -494,14 +556,15 @@ impl Game {
             Stage::Title => {
                 screens::painting(&self.title, (0, 20), out);
                 if self.ticks / 25 % 2 == 1 {
-                    self.small.centred("PRESS FIRE", 232, PALE, out);
+                    self.small.centred("PRESS FIRE OR START", 232, PALE, out);
                 }
             }
             Stage::Menu(page, list) => {
                 out.fill(0);
                 screens::painting(&self.menu.back, (0, 28), out);
-                screens::dim(out);
                 let top = if *page == Page::Controls {
+                    screens::dim(out);
+                    self.small.draw("CONTROLLER / KEYBOARD", (136, 14), 0x90_D0_F0, out);
                     for (n, (what, how)) in CONTROLS.iter().enumerate() {
                         self.small.draw(what, (24, 36 + 14 * n as i32), 0xFF_FFFF, out);
                         self.small.draw(how, (136, 36 + 14 * n as i32), PALE, out);
@@ -558,7 +621,7 @@ impl Game {
             (0, _) => "PLAYER 1: CHOOSE YOUR CHARACTER",
             (1, 1) => "PLAYER 2: CHOOSE YOUR CHARACTER",
             (1, _) => "NOW CHOOSE THE COMPUTER'S CHARACTER",
-            _ => "FIRE TO BEGIN, B TO CHOOSE AGAIN",
+            _ => "FIRE TO BEGIN, B OR ESC TO GO BACK",
         };
         self.small.centred(ask, 203, 0xFF_FFFF, out);
         let report = self.reports.get(hire.cursor()).filter(|_| !full).map(|r| r.join(" ")).unwrap_or_default();
@@ -568,14 +631,15 @@ impl Game {
     }
 }
 
-fn slot_line(n: usize, save: &Option<Save>) -> Line {
-    match save {
-        Some(s) => {
+fn slot_line(n: usize, place: &Place) -> Line {
+    match place {
+        Place::Saved(s) => {
             let [a, b] = s.characters.map(|c| NAMES[c]);
             let [x, y] = s.party.members.map(|m| m.lives);
-            Line::new(format!("{} LEVEL {}", n + 1, s.level)).with(format!("{a}, {x} LIVES / {b}, {y} LIVES"))
+            Line::new(format!("{} LEVEL {}", n + 1, s.level)).with(format!("{a} {x} / {b} {y} LIVES"))
         }
-        None => Line::new(format!("{} EMPTY", n + 1)).open(false),
+        Place::Empty => Line::new(format!("{} EMPTY", n + 1)).open(false),
+        Place::Strange => Line::new(format!("{} UNREADABLE", n + 1)).with("THIS SAVE CANNOT BE READ").open(false),
     }
 }
 
@@ -611,6 +675,20 @@ impl Game {
         if let Stage::Play(p) = &mut self.stage {
             p.world.end(true);
         }
+    }
+
+    /// The first player on the level.
+    pub fn first(&self) -> &ce_sim::Player {
+        let Stage::Play(p) = &self.stage else { panic!("not playing") };
+        &p.world.players()[0]
+    }
+
+    /// Whose turn it is in the shop, and the first one's money.
+    pub fn shopping(&self) -> Option<(usize, u32)> {
+        let Stage::Play(p) = &self.stage else { return None };
+        let it = &p.between.as_ref()?.0;
+        let ce_sim::interlude::Phase::Shop(i) = it.phase() else { return None };
+        Some((i, it.member(0).money))
     }
 
     pub fn lost(&self) -> bool {

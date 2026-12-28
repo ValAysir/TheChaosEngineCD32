@@ -273,7 +273,7 @@ Skill can be bought once the rest, each as a part of what the present skill allo
 
 ## Story, title, hiring and ending
 
-- `ENGINPIC.PIC` (224x232), `A-BARON2`, `A-BARON`, `A-MANOR`, `A-MUTANT`, `GROUP` (`.PIC`, 320x200):
+- `ENGINPIC.PIC` (112x464), `A-BARON2`, `A-BARON`, `A-MANOR`, `A-MUTANT`, `GROUP` (`.PIC`, 320x200):
   eight whole planes, in this order with palettes 49, 53, 51, 59, 61, 71.
 - `.ANI`: `FORM ILBM` after `FORM ILBM`, each with `ANHD` (method 5) and `DLTA`: eight u32 to
   the planes, then for each byte column a count of steps: 1-127 skip lines, 0 n b repeat,

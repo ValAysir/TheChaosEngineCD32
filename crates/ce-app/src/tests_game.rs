@@ -295,3 +295,120 @@ fn a_fourth_game_asks_which_to_replace() {
         p.game.press(Key::Escape);
     }
 }
+
+impl Player {
+    fn hold(&mut self, input: Input, ticks: u32) {
+        for _ in 0..ticks {
+            self.game.tick(&[input, NOTHING], false).unwrap();
+        }
+    }
+
+    /// On level A, just begun, with something to spend.
+    fn playing(tag: &str) -> Player {
+        let mut p = Player::new(tag);
+        p.game.press(Key::Escape);
+        p.press(FIRE);
+        p.press(FIRE);
+        p.hire();
+        p.game.press(Key::Skip(1));
+        p.wait(80);
+        p
+    }
+}
+
+#[test]
+#[ignore]
+fn what_closes_a_menu_does_nothing_else() {
+    let mut p = Player::playing("closes");
+    p.game.press(Key::Pause);
+    p.wait(20);
+    p.hold(BACK, 8);
+    assert_eq!((p.at().as_str(), p.game.first().special), ("level B", 6));
+    p.wait(1);
+    p.hold(BACK, 2);
+    assert_eq!(p.game.first().special, 5, "but the next press counts");
+    p.game.press(Key::Finish);
+    p.wait(60);
+    p.press(FIRE);
+    p.wait(40);
+    for input in [FIRE, BACK] {
+        p.game.press(Key::Pause);
+        p.wait(20);
+        p.hold(input, 8);
+        assert_eq!((p.at().as_str(), p.game.shopping()), ("after B", Some((0, 500))));
+        p.wait(5);
+    }
+}
+
+#[test]
+#[ignore]
+fn a_direction_held_from_before_moves_nothing() {
+    let mut p = Player::playing("stick");
+    p.hold(DOWN, 10);
+    p.game.press(Key::Pause);
+    p.hold(DOWN, 60);
+    p.press(FIRE);
+    p.wait(3);
+    assert_eq!(p.at(), "level B");
+    p.game.lose();
+    p.hold(DOWN, 200);
+    p.hold(Input { fire: true, ..DOWN }, 1);
+    assert_eq!((p.at().as_str(), p.game.lost()), ("level B", false), "that was: try again");
+}
+
+#[test]
+#[ignore]
+fn the_end_of_a_game_always_offers_its_choices() {
+    let mut p = Player::playing("dead");
+    p.game.lose();
+    p.wait(120);
+    for key in [Key::Pause, Key::Escape, Key::Menu] {
+        p.game.press(key);
+        assert_eq!(p.at(), "paused B", "{key:?}");
+    }
+}
+
+#[test]
+#[ignore]
+fn a_save_that_cannot_be_read_is_not_written_over() {
+    let mut p = Player::new("strange");
+    std::fs::create_dir_all(&p.dir).unwrap();
+    let path = p.dir.join("save1.txt");
+    std::fs::write(&path, "chaos-engine-save 9\n").unwrap();
+    p.game = Player::open(&p.dir);
+    p.game.press(Key::Escape);
+    p.press(FIRE);
+    p.shot("f_strange");
+    p.press(FIRE);
+    p.hire();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "chaos-engine-save 9\n");
+    assert!(p.dir.join("save2.txt").exists());
+}
+
+#[test]
+#[ignore]
+fn start_and_enter_answer_the_front_screens() {
+    for device in [Device::Pad(1), Device::Keyboard] {
+        let mut p = Player::new(if device == Device::Keyboard { "enter" } else { "start" });
+        let first = (device != Device::Keyboard).then_some(1);
+        for place in ["title", "menu Main", "hire", "hire", "hire", "level A"] {
+            p.game.press(Key::Start(device, first));
+            p.wait(20);
+            assert_eq!(p.at(), place);
+        }
+        assert!(!p.game.seats.two_people());
+        // In a menu over the game it chooses, and nobody joins by that.
+        p.game.press(Key::Pause);
+        p.wait(20);
+        p.game.press(Key::Start(Device::Pad(2), Some(1)));
+        p.wait(3);
+        assert_eq!((p.at().as_str(), p.game.seats.two_people()), ("level A", false));
+    }
+}
+
+#[test]
+#[ignore]
+fn skipping_for_a_test_leaves_the_save_alone() {
+    let p = Player::playing("skip");
+    assert!(std::fs::read_to_string(p.dir.join("save1.txt")).unwrap().contains("level A"));
+}

@@ -100,6 +100,15 @@ fn member(words: &[&str]) -> Option<Member> {
     sound.then_some(m)
 }
 
+/// One of the places for a game.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    Empty,
+    Saved(Save),
+    /// Something is there that this program cannot read.
+    Strange,
+}
+
 /// The folder that everything is kept in; without one nothing is kept.
 #[derive(Debug, Default)]
 pub struct Slots(pub Option<PathBuf>);
@@ -109,8 +118,18 @@ impl Slots {
         self.0.as_ref().map(|dir| dir.join(name))
     }
 
-    pub fn read(&self) -> [Option<Save>; SLOTS] {
-        std::array::from_fn(|n| Save::read(&fs::read_to_string(self.path(&format!("save{}.txt", n + 1))?).ok()?))
+    pub fn read(&self) -> [Place; SLOTS] {
+        std::array::from_fn(|n| {
+            let Some(path) = self.path(&format!("save{}.txt", n + 1)) else {
+                return Place::Empty;
+            };
+            match fs::read_to_string(path) {
+                Ok(text) => Save::read(&text).map_or(Place::Strange, Place::Saved),
+                // Without the folder there is nothing in it either.
+                Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => Place::Empty,
+                Err(_) => Place::Strange,
+            }
+        })
     }
 
     pub fn write(&self, slot: usize, save: &Save) -> io::Result<()> {
@@ -178,9 +197,11 @@ mod tests {
     #[test]
     fn comes_back_exactly() {
         let (_t, slots) = Temp::new("exact");
-        assert_eq!(slots.read(), [None; 3]);
+        assert_eq!(slots.read(), [Place::Empty; 3]);
         slots.write(1, &save()).unwrap();
-        assert_eq!(slots.read(), [None, Some(save()), None]);
+        assert_eq!(slots.read(), [Place::Empty, Place::Saved(save()), Place::Empty]);
+        fs::write(slots.path("save3.txt").unwrap(), [0xFF, 0]).unwrap();
+        assert_eq!(slots.read()[2], Place::Strange);
     }
 
     #[test]
@@ -211,7 +232,7 @@ mod tests {
         // Something that cannot be written over stands where the new one would go.
         fs::create_dir_all(t.0.join("save1.new").join("x")).unwrap();
         assert!(slots.write(0, &Save { level: 'H', ..save() }).is_err());
-        assert_eq!(slots.read()[0], Some(save()));
+        assert_eq!(slots.read()[0], Place::Saved(save()));
         assert!(Slots(None).write(0, &save()).is_err());
     }
 

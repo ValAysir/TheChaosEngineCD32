@@ -313,6 +313,11 @@ fn story_plays_to_its_end() {
     let story = GameData::open(&data_dir()).unwrap().story().unwrap();
     let first: Vec<&str> = story.iter().map(|s| s.text[0].as_str()).collect();
     assert_eq!(first, ["SOMETIME IN THE LAST CENTURY,", "ALTHOUGH PRIMITIVE, THE MACHINE", "AND TURNED AGAINST ITS CREATOR", "ITS POWER TO CORRUPT TIME", "HUMANS AND ANIMALS WERE", "ENTER SIX HARD NAILED"]);
+    // One tall picture, not two side by side: its halves differ.
+    let Picture::Still(engine) = &story[0].picture else { panic!() };
+    let rows: Vec<&[u8]> = engine.pixels.chunks(engine.width).collect();
+    let twins = rows.iter().filter(|r| r[..r.len() / 2] == r[r.len() / 2..]).count();
+    assert!(rows.len() == 464 && twins * 4 < rows.len());
     let mut frames = Vec::new();
     for scene in story {
         assert_eq!(scene.colours.len(), 256);

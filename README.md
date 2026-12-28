@@ -32,7 +32,7 @@ Saves and options are small text files in your own application data folder
 | Skip to another level | | `[` `]` |
 | End this level, as if you had left it | | F2 |
 | Full screen | | F11 |
-| Menus: choose, go back | A, B | Z, then A or Esc |
+| Menus: choose, go back | A or Start, B | Z or Enter, Esc |
 
 A new game takes the first free of three places; with none free it asks which one to
 replace. Every level is saved as it starts, and "Continue" goes on from there. Alone you

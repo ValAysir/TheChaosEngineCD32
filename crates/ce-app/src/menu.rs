@@ -42,6 +42,9 @@ pub struct List {
     ticks: u32,
     last: Input,
     holding: u32,
+    /// Whether the stick has been let go since this came up.
+    free: bool,
+    settle: u32,
 }
 
 impl List {
@@ -49,7 +52,7 @@ impl List {
         let cursor = lines.iter().position(|l| l.open).unwrap_or(0);
         // What is held as it comes up does not count.
         let last = Input { fire: true, special: true, ..Input::default() };
-        List { lines, cursor, ticks: 0, last, holding: 0 }
+        List { lines, cursor, ticks: 0, last, holding: 0, free: false, settle: SETTLE }
     }
 
     pub fn at(mut self, cursor: usize) -> List {
@@ -57,12 +60,23 @@ impl List {
         self
     }
 
+    /// For one that comes up while people are busy with something else.
+    pub fn after(self, settle: u32) -> List {
+        List { settle, ..self }
+    }
+
+    /// Chooses the line pointed at, if that is possible.
+    pub fn confirm(&self) -> Option<Choice> {
+        self.lines.get(self.cursor).filter(|l| l.open).map(|_| Choice::Pick(self.cursor))
+    }
+
     pub fn step(&mut self, input: &Input) -> Option<Choice> {
         self.ticks += 1;
         let last = std::mem::replace(&mut self.last, *input);
         let way = |i: &Input| i.walk.or(i.aim).map_or(0, |d| d.step().1);
         self.holding = if way(input) == way(&last) { self.holding + 1 } else { 0 };
-        if way(input) != 0 && (self.holding == 0 || self.holding >= REPEAT.0 && (self.holding - REPEAT.0) % REPEAT.1 == 0) {
+        self.free |= way(input) == 0;
+        if self.free && way(input) != 0 && (self.holding == 0 || self.holding >= REPEAT.0 && (self.holding - REPEAT.0) % REPEAT.1 == 0) {
             let count = self.lines.len() as i32;
             let next = |at: usize| (at as i32 + way(input)).rem_euclid(count.max(1)) as usize;
             let mut at = next(self.cursor);
@@ -71,14 +85,11 @@ impl List {
             }
             self.cursor = at;
         }
-        if self.ticks <= SETTLE {
+        if self.ticks <= self.settle {
             return None;
         }
-        if input.fire && !last.fire && self.lines.get(self.cursor).is_some_and(|l| l.open) {
-            Some(Choice::Pick(self.cursor))
-        } else {
-            (input.special && !last.special).then_some(Choice::Back)
-        }
+        let pick = self.confirm().filter(|_| input.fire && !last.fire);
+        pick.or((input.special && !last.special).then_some(Choice::Back))
     }
 }
 

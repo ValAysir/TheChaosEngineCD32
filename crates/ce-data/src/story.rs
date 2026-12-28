@@ -12,7 +12,7 @@ pub(crate) const CREDITS: std::ops::Range<usize> = 68_297..68_815;
 /// The moving scenes: files, and the palettes they go with.
 pub(crate) const FILMS: [(&str, u8); 4] = [("A-BARON2", 53), ("A-BARON", 51), ("A-MANOR", 59), ("A-MUTANT", 61)];
 /// The still ones before and after those.
-pub(crate) const ENGINE: (&str, usize, u8) = ("ENGINPIC.PIC", 224, 49);
+pub(crate) const ENGINE: (&str, usize, u8) = ("ENGINPIC.PIC", 112, 49);
 pub(crate) const GROUP: (&str, usize, u8) = ("GROUP.PIC", 320, 71);
 pub(crate) const HIRE_PALETTE: u8 = 19;
 pub(crate) const TITLE_PALETTE: u8 = 17;

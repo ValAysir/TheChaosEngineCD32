@@ -86,13 +86,17 @@ impl Hire {
                 self.settle();
             }
         } else if ready && now.special && !last.special {
-            // One step back at a time.
-            match self.picks.pop() {
-                Some(pick) => self.cursor = pick,
-                None => self.back = true,
-            }
-            self.settle();
+            self.undo();
         }
+    }
+
+    /// One step back at a time.
+    pub fn undo(&mut self) {
+        match self.picks.pop() {
+            Some(pick) => self.cursor = pick,
+            None => self.back = true,
+        }
+        self.settle();
     }
 
     fn free(&self) -> impl Iterator<Item = usize> + '_ {
