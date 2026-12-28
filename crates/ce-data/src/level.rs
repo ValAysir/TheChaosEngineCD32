@@ -12,6 +12,43 @@ pub struct Level {
     pub height: u16,
     pub id: u16,
     pub cells: Vec<u16>,
+    /// The raw bytes of each section; section 0 is the map.
+    sections: Vec<Vec<u8>>,
+}
+
+/// One map square. See `docs/formats.md`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Cell {
+    pub tile: u16,
+    /// 0 to 3.
+    pub height: u8,
+    /// The game's three movement bits.
+    pub kind: u8,
+    pub trigger: bool,
+}
+
+impl Cell {
+    pub fn new(word: u16) -> Cell {
+        Cell {
+            tile: word & TILE_MASK,
+            height: (word >> 9) as u8 & 3,
+            kind: (word >> 11) as u8 & 7,
+            trigger: word & 0x4000 != 0,
+        }
+    }
+}
+
+/// Sections 2 to 5: a record count, a record size, then the records.
+pub fn records(section: &[u8]) -> Result<Vec<&[u8]>, DataError> {
+    let word = |at: usize| section.get(at..at + 2).map(|b| usize::from(u16::from_be_bytes([b[0], b[1]])));
+    let (Some(count), Some(size)) = (word(0), word(2)) else {
+        return Err(DataError::BadLevel);
+    };
+    let body = section.get(4..4 + count * size).ok_or(DataError::BadLevel)?;
+    if size == 0 {
+        return if count == 0 { Ok(Vec::new()) } else { Err(DataError::BadLevel) };
+    }
+    Ok(body.chunks_exact(size).collect())
 }
 
 impl Level {
@@ -30,17 +67,42 @@ impl Level {
         if cells.len() != count {
             return Err(DataError::BadLevel);
         }
-        Ok(Level { width, height, id, cells })
+        Ok(Level { width, height, id, cells, sections: split(data) })
     }
 
     /// Tile number at a cell, or `None` outside the map.
     pub fn tile_at(&self, x: u16, y: u16) -> Option<u16> {
+        self.cell(x, y).map(|c| c.tile)
+    }
+
+    pub fn cell(&self, x: u16, y: u16) -> Option<Cell> {
         if x >= self.width || y >= self.height {
             return None;
         }
         let index = usize::from(y) * usize::from(self.width) + usize::from(x);
-        self.cells.get(index).map(|cell| cell & TILE_MASK)
+        self.cells.get(index).map(|&word| Cell::new(word))
     }
+
+    /// Bytes of section `n`, empty if the file has none.
+    pub fn section(&self, n: usize) -> &[u8] {
+        self.sections.get(n).map_or(&[], Vec::as_slice)
+    }
+}
+
+/// Each section runs from its offset to the next larger one.
+fn split(data: &[u8]) -> Vec<Vec<u8>> {
+    let offsets: Vec<usize> = data
+        .chunks_exact(4)
+        .take(SECTIONS)
+        .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as usize)
+        .collect();
+    offsets
+        .iter()
+        .map(|&start| {
+            let end = offsets.iter().copied().filter(|&o| o > start).min().unwrap_or(data.len());
+            data.get(start..end.min(data.len())).unwrap_or_default().to_vec()
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -65,6 +127,24 @@ mod tests {
         assert_eq!(l.tile_at(0, 0), Some(0xA1));
         assert_eq!(l.tile_at(1, 0), Some(0x103));
         assert_eq!(l.tile_at(2, 0), None);
+    }
+
+    #[test]
+    fn cell_attributes() {
+        // Height 1 is bit 9, solid is kind 1 (bit 11), trigger bit 14.
+        let l = Level::parse(&file(2, 1, &[0x0A05, 0x5405])).unwrap();
+        assert_eq!(l.cell(0, 0), Some(Cell { tile: 5, height: 1, kind: 1, trigger: false }));
+        assert_eq!(l.cell(1, 0), Some(Cell { tile: 5, height: 2, kind: 2, trigger: true }));
+        assert_eq!(l.cell(2, 0), None);
+    }
+
+    #[test]
+    fn section_records() {
+        let body = [0, 2, 0, 4, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+        assert_eq!(records(&body).unwrap(), [[1, 2, 3, 4], [5, 6, 7, 8]]);
+        assert!(records(&body[..11]).is_err());
+        assert!(records(&[0]).is_err());
+        assert!(records(&[0, 1, 0, 0]).is_err());
     }
 
     #[test]

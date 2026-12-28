@@ -80,3 +80,21 @@ fn level_a_colours_are_unchanged() {
     // Character 0 is the Navvie.
     assert_eq!(crc_of(&data.sprite_palette('A', 0).unwrap()), 0xB620);
 }
+
+#[test]
+#[ignore]
+fn reads_real_level_sections() {
+    let a = Level::parse(&read("A1CHAOS.CAS")).unwrap();
+    let count = |n| ce_data::level::records(a.section(n)).unwrap().len();
+    assert_eq!([count(2), count(3), count(4), count(5)], [30, 105, 15, 18]);
+    let mut by_kind = [0usize; 8];
+    for y in 0..a.height {
+        for x in 0..a.width {
+            by_kind[usize::from(a.cell(x, y).unwrap().kind)] += 1;
+        }
+    }
+    assert!(by_kind[1] > 500 && by_kind[0] > 500, "{by_kind:?}");
+    // Level A is flat; the second world has ladders.
+    let e = Level::parse(&read("E1CHAOS.CAS")).unwrap();
+    assert!((0..e.height).any(|y| (0..e.width).any(|x| e.cell(x, y).unwrap().kind == 2)));
+}

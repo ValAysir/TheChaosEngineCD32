@@ -19,4 +19,20 @@ Big-endian throughout. Offsets are into the unpacked program unless stated.
 The character banks were read from the table of character files near byte 98182.
 Not yet compared side by side with the game running in an emulator.
 
-Unknown: upper seven bits of a level cell; level sections 1-6.
+## Level cells
+
+`cell >> 9`: bits 0-1 height (0..3), bits 2-4 movement kind, bit 5 trigger.
+
+From the movement test at byte 130804 of the unpacked program (it masks the
+high byte with 0x38):
+
+| Kind | Effect on movement |
+|---|---|
+| 0, 6 | floor: open only to an actor of the same height |
+| 1, 3 | blocked |
+| 2 | stairs: open, and the actor takes the cell's height |
+| 5 | blocked to monsters; the player has a special case (not decoded) |
+| 4, 7 | open |
+
+Sections 2-5 each start with u16 record count and u16 record size.
+Unknown: what sections 1-6 mean.
