@@ -91,7 +91,10 @@ impl Scene {
             return Err("the node file is too short".into());
         }
         let mut sheets = BTreeMap::new();
-        let kinds: BTreeSet<u16> = contents.objects.iter().map(|o| o.kind).chain([MORTAR]).collect();
+        let kinds: BTreeSet<u16> = {
+            let sent = contents.things.iter().filter_map(|t| t.den).map(|d| d.sends.kind);
+            contents.objects.iter().map(|o| o.kind).chain(sent).chain([MORTAR]).collect()
+        };
         for kind in kinds {
             if let Some(sheet) = data.sheet(letter as char, kind)? {
                 sheets.insert(kind, sheet);
@@ -99,7 +102,7 @@ impl Scene {
         }
         let (large, huge) = data.bursts()?;
         let palette = data.things_palette(letter as char)?;
-        let pool = Pool { small: data.small()?, large, huge, shells: data.shells()?, palette, sheets };
+        let pool = Pool { small: data.small()?, large, huge, shells: data.shells()?, lightning: data.lightning()?, palette, sheets };
         let tiles = data.tiles(letter as char)?;
         let tile_pal = data.tile_palette(letter as char)?;
         Ok(Scene {
@@ -136,7 +139,12 @@ impl Scene {
         let pool = &self.pool;
         let mut drawn: Vec<Drawn> = Vec::new();
         for monster in world.monsters() {
-            if let Some(sheet) = pool.sheets.get(&monster.kind) {
+            drawn.extend(pool.arm(monster));
+            if let Some(look) = monster.copy_of().and_then(|i| self.looks.get(i)) {
+                let palette = if monster.hurt > 0 { &WHITE } else { &look.palette };
+                let pictures = monster.pictures().into_iter();
+                drawn.extend(pictures.filter_map(|(n, at)| Some(Drawn::sprite(look.sprites.get(n)?, at, palette))));
+            } else if let Some(sheet) = pool.sheets.get(&monster.kind) {
                 let palette = if monster.hurt > 0 { &WHITE } else { &sheet.palette };
                 let pictures = monster.pictures().into_iter();
                 drawn.extend(pictures.filter_map(|(n, at)| Some(Drawn::image(sheet.images.get(n)?, at, palette))));
@@ -360,7 +368,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 ready -= 1;
                 continue;
             }
-            if world.game_over() {
+            if world.game_over() || world.won() {
+                // Explosions still come to an end.
+                world.step(&[]);
                 over += 1;
                 let fire = inputs.iter().any(|i| i.fire);
                 let_go |= !fire;
@@ -409,6 +419,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             panel::sign(&scene.signs[1], &scene.signs_pal, &mut frame);
         } else if world.game_over() {
             panel::sign(&panel::game_over(), &WHITE, &mut frame);
+        } else if world.won() {
+            panel::sign(&panel::the_end(), &WHITE, &mut frame);
         } else if ready > 0 {
             panel::sign(&scene.signs[0], &scene.signs_pal, &mut frame);
         }

@@ -287,3 +287,59 @@ fn monsters_find_people_on_real_levels() {
     println!("{lost} lost of {tried}");
     assert!(tried > 500 && lost * 200 < tried, "{lost} of {tried}");
 }
+
+/// Somebody stands by every den in turn, awake at once, and fights what comes out.
+#[test]
+#[ignore]
+fn dens_on_real_levels() {
+    let dir = std::env::var_os("CHAOS_DATA").expect("set CHAOS_DATA");
+    let data = ce_data::GameData::open(std::path::Path::new(&dir)).unwrap();
+    let mut slowest = std::time::Duration::ZERO;
+    for letter in 'A'..='P' {
+        let (level, contents) = (data.level(letter).unwrap(), data.contents(letter).unwrap());
+        let (mut fights, mut quiet, mut deaths, mut hurt, mut most) = (0, Vec::new(), 0, 0, 0);
+        for thing in contents.things.iter().filter(|t| t.den.is_some()) {
+            let mut w = World::open(&level, letter, contents.clone(), 0);
+            w.add_player(Control::Partner);
+            let member = |character| Member { stamina: data.stamina(character).unwrap(), lives: 3, special: 0, score: 0, power: (letter as u8 - b'A').min(9) };
+            w.set_party(Party { members: [member(4), member(0)], treasure: 0 });
+            w.set_weapon(0, data.weapon(4).unwrap());
+            w.set_weapon(1, data.weapon(0).unwrap());
+            w.monsters.clear();
+            let mut place = Actor::new(&w.map, (i32::from(thing.x) * 16 + 8, i32::from(thing.y) * 16 + 64));
+            w.map.settle(&mut place);
+            for p in &mut w.players {
+                p.body = place.clone();
+            }
+            w.raise(thing.wakes_on);
+            for p in &mut w.players {
+                p.body = place.clone();
+            }
+            w.changed();
+            fights += 1;
+            let before = (w.next_id, w.nodes.len());
+            let kind = thing.den.unwrap().sends.kind;
+            let (mut came, mut lives) = (false, w.players[0].lives);
+            for _ in 0..500 {
+                let mut inputs = [partner::think(&w, 0), partner::think(&w, 1)];
+                inputs[0].walk = None;
+                let start = std::time::Instant::now();
+                w.step(&inputs);
+                slowest = slowest.max(start.elapsed());
+                came |= w.next_id > before.0 || w.nodes.len() > before.1;
+                deaths += i32::from(w.players[0].lives < lives);
+                lives = w.players[0].lives;
+                most = most.max(w.monsters.len());
+                for m in w.monsters.iter().filter(|m| m.moves()) {
+                    assert!(w.map.fits(&m.body).is_some(), "{letter}: {m:?} is stuck in something");
+                }
+            }
+            hurt += i32::from(w.players[0].most - w.players[0].health);
+            if !came {
+                quiet.push((thing.x, thing.y, kind));
+            }
+        }
+        println!("{letter}: {fights} dens, {deaths} falls, {hurt} stamina lost, {most} at most, quiet {quiet:?}");
+    }
+    println!("slowest tick {slowest:?}");
+}

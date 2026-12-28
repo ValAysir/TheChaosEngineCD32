@@ -4,7 +4,7 @@ use crate::compose::Drawn;
 use ce_data::gfx::Image;
 use ce_data::monsters::Sheet;
 use ce_data::Palette;
-use ce_sim::{Bullet, Coin, Pictures, Player, Sight, SightKind};
+use ce_sim::{Bullet, Coin, Monster, Pictures, Player, Sight, SightKind};
 use std::collections::BTreeMap;
 
 /// The pictures they are taken from.
@@ -15,6 +15,8 @@ pub struct Pool {
     pub large: Vec<Image>,
     pub huge: Vec<Image>,
     pub shells: Vec<Image>,
+    /// Straight pieces in four directions, then sparks.
+    pub lightning: Vec<Image>,
     pub palette: Palette,
     pub sheets: BTreeMap<u16, Sheet>,
 }
@@ -89,6 +91,15 @@ impl Pool {
         Some(drawn)
     }
 
+    /// The last boss's arm.
+    pub fn arm(&self, monster: &Monster) -> Vec<Drawn<'_>> {
+        let Some((dir, places)) = monster.arm() else {
+            return Vec::new();
+        };
+        let drawn = places.iter().filter_map(|&at| Pool::middle(&self.lightning, dir.index() % 4, at, &self.palette));
+        drawn.map(|d| Drawn { foot: d.foot + 16, ..d }).collect()
+    }
+
     /// Fire about to come out of the floor.
     pub fn smoulder(&self, at: (i32, i32), ticks: u16) -> Option<Drawn<'_>> {
         Pool::middle(&self.large, 69 + usize::from(ticks / 4 % 2), at, &self.palette)
@@ -136,6 +147,7 @@ mod tests {
             large: (0..103).map(|_| image(16)).collect(),
             huge: (0..18).map(|_| image(32)).collect(),
             shells: (0..24).map(|_| image(16)).collect(),
+            lightning: Vec::new(),
             palette: Palette::grey(),
             sheets: BTreeMap::new(),
         };

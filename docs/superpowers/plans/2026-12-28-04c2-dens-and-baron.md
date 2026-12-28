@@ -66,5 +66,10 @@ Kinds seen only from dens: 12, 15, 18, 19, 22, 26, 32, 34, 35, 36, 37, 42. Machi
 - [ ] Fights near each group of dens; losses per level in the ledger, used to set the most at once and the grace.
 - [ ] Every new kind looked at on its own level. Timing on the busiest level.
 
+## Changed while building
+- The Baron's health counts eight times over: at its plain value the best weapons kill him in under a second.
+- Dens whose monsters matter for getting on ignore the limit of 24.
+- The sparks on O across doorways kill, as in the original (even at a third).
+
 ## Not in this stage
 Special abilities, shop, bonus screens, pictures, saves (4d). Sound (4e).

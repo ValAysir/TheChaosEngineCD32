@@ -193,8 +193,8 @@ up to 0xFF (1 up, 2 down, 4 left, 8 right). u32 at 0x48: a byte for each of 43 k
 (u32 at 12): steps that a coin lies there.
 
 Pictures of shots by type: `EXPL1616.BIN` 13 and 19: 92, 15: 72, 22: 65, 21: 61,
-24: 32, 25: 77, 28: 36, 34: 44; `SP8X8.BIN` 11: 17, 12: 40 (eight directions),
-29: 5 with 6 and 7 behind; 14 and 30: `EMPLGUN.BIN`, three for each direction;
+24 and 36: 32, 25: 77, 28: 36, 33: 44; `SP8X8.BIN` 11: 17, 12: 40 (eight directions),
+29: 5 with 6 and 7 behind, 1 and 27: 1, 31: 143, 34: 147, 35: 151; 14, 30 and 39: `EMPLGUN.BIN`, three for each direction;
 16: `THUMPER.BIN` from 4. 13, 19 and 25 go in all eight directions; 16 and 28 are thrown.
 Coins: `SP8X8.BIN` 120 (silver) and 128 (gold), eight each. Bursts: `EXPL1616.BIN` 0-9
 and stars 12-19, flashes 20-27; `EXPL3232.BIN` (32x32, two pixels per byte) 0-9, rings 10-17.
@@ -207,7 +207,9 @@ kind, health (low byte), speed, shot type, steps between shots, damage, shot spe
 range (a byte each), how eagerly it re-aims, round, first image. Word 16: event raised
 when what came out dies. Word 58: how many in all (255: no end) and steps between them.
 A den works only within three cells of the screen, and not while somebody stands on it.
-Kind 7 comes out as a node. Kind 42 is a copy of the players' own characters.
+Step 24 (in broken scripts) starts the first node that is not active yet: this is how
+the four machines on P count. Word 56, if positive, is steps before the first one.
+Kind 7 comes out as a node. Kind 8 sprays sparks along a doorway until its event. Kind 42 is a copy of the players' own characters.
 
 ### The Baron (kind 41, level P)
 

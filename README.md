@@ -3,14 +3,11 @@
 A new program for playing the Amiga CD32 version of The Chaos Engine.
 You supply your own game files; none are included here.
 
-So far (first half of stage 4c, of 6): one or two players, with a computer partner, open the
-way with triggers, keys and switches, activate nodes and leave for the next
-level. Pickups, lives, score and the original status panel work. Every
-monster placed on a level is there, each character has their own weapon, and
-there are effects for hits, kills, nodes and pickups. Levels A to N can be
-finished. O and P need the monsters that come out of dens, which are not in yet;
-K and N are nearly empty without them. There is no shop, sound
-or menu yet.
+So far (stage 4c of 6): one or two players, with a computer partner, can play all
+sixteen levels from the start to the Baron. Monsters are placed or come out of
+dens and ambushes, each character has their own weapon, and pickups, lives, score
+and the original status panel work. There is no shop, sound or menu yet, special
+abilities do nothing, and winning shows only "THE END".
 
 ## Run
 
@@ -48,6 +45,10 @@ coming back costs a life. Playing alone, you go straight back to the last token,
 or the start; if you have no lives, you take one of the computer's. When nobody has a life left, press fire for a new game. Starting
 the level again costs nothing. Special power is counted by the six marks on the
 panel, but there is no use for it yet. Special abilities stay on the floor for now.
+
+Dens and ambushes send monsters out near the screen, though never while you stand on
+them; many can be shot to pieces. What comes out does no harm for half a second. The
+Baron waits at the end of level P, behind four machines that have to be shot.
 
 Monsters leave coins, which go after about three seconds. Weapon power-ups make your
 own weapon stronger and are kept, even after a fall. Your shots do not hurt your

@@ -81,23 +81,34 @@ pub fn sign(image: &Image, palette: &Palette, out: &mut [u32]) {
     blit(&Drawn::image(image, (0, 0), palette), (at.0 as i32, at.1 as i32), out);
 }
 
-/// "GAME OVER", 5x7 letters, two pixels to a dot. The original files have no such sign.
+const A: [u8; 7] = [14, 17, 17, 31, 17, 17, 17];
+const D: [u8; 7] = [30, 17, 17, 17, 17, 17, 30];
+const E: [u8; 7] = [31, 16, 16, 30, 16, 16, 31];
+const G: [u8; 7] = [14, 17, 16, 23, 17, 17, 14];
+const H: [u8; 7] = [17, 17, 17, 31, 17, 17, 17];
+const M: [u8; 7] = [17, 27, 21, 21, 17, 17, 17];
+const N: [u8; 7] = [17, 25, 21, 19, 17, 17, 17];
+const O: [u8; 7] = [14, 17, 17, 17, 17, 17, 14];
+const R: [u8; 7] = [30, 17, 17, 30, 20, 18, 17];
+const T: [u8; 7] = [31, 4, 4, 4, 4, 4, 4];
+const V: [u8; 7] = [17, 17, 17, 17, 17, 10, 4];
+const GAP: [u8; 7] = [0; 7];
+
+/// The original files have no such signs.
 pub fn game_over() -> Image {
-    const LETTERS: [[u8; 7]; 9] = [
-        [14, 17, 16, 23, 17, 17, 14],
-        [14, 17, 17, 31, 17, 17, 17],
-        [17, 27, 21, 21, 17, 17, 17],
-        [31, 16, 16, 30, 16, 16, 31],
-        [0; 7],
-        [14, 17, 17, 17, 17, 17, 14],
-        [17, 17, 17, 17, 17, 10, 4],
-        [31, 16, 16, 30, 16, 16, 31],
-        [30, 17, 17, 30, 20, 18, 17],
-    ];
-    let width = LETTERS.len() * 12;
+    spelled(&[G, A, M, E, GAP, O, V, E, R])
+}
+
+pub fn the_end() -> Image {
+    spelled(&[T, H, E, GAP, E, N, D])
+}
+
+/// 5x7 letters, two pixels to a dot.
+fn spelled(letters: &[[u8; 7]]) -> Image {
+    let width = letters.len() * 12;
     let dot = |x: usize, y: usize| {
         let (letter, column) = (x / 12, x % 12 / 2);
-        column < 5 && LETTERS[letter][y / 2] >> (4 - column) & 1 == 1
+        column < 5 && letters[letter][y / 2] >> (4 - column) & 1 == 1
     };
     let pixels = (0..14).flat_map(|y| (0..width).map(move |x| u8::from(dot(x, y)))).collect();
     Image { width, pixels }
