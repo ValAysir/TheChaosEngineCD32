@@ -3,15 +3,19 @@
 A new program for playing the Amiga CD32 version of The Chaos Engine.
 You supply your own game files; none are included here.
 
-So far (stage 4d of 6): one or two players, with a computer partner, can play the whole
+So far (stage 4 of 6): one or two players, with a computer partner, can play the whole
 game: story, menu, hiring characters, all sixteen levels with the shop between them, and
-the ending. The game saves by itself. There is no sound yet.
+the ending, with music and effects. The game saves by itself.
 
 ## Run
 
     cargo run --release -p ce-app -- --data "F:\Projects\Chaos Engine\ChaosEngine CD32"
 
 Or set `CHAOS_DATA` to that folder and leave `--data` off.
+
+The story's voice and much of the music are on the disc itself. For those, put an image of it,
+`.chd` or `.cue` with its `.bin` files, into the data folder or the one around it. Without
+one the game plays the songs that are in its files, and the story is told in writing only.
 
 Saves and options are small text files in your own application data folder
 (`ChaosEnginePort\ChaosEngine`), or in the folder that `CHAOS_SAVES` names.
@@ -32,6 +36,7 @@ Saves and options are small text files in your own application data folder
 | Skip to another level | | `[` `]` |
 | End this level, as if you had left it | | F2 |
 | Full screen | | F11 |
+| Sound off and on | | M |
 | Menus: choose, go back | A or Start, B | Z or Enter, Esc |
 
 A new game takes the first free of three places; with none free it asks which one to
@@ -79,6 +84,9 @@ A second character is always with you: the computer plays it until someone
 joins. It leaves extra lives and special power for you, and food unless it is
 hurt. Two people share one screen and cannot walk further apart than it.
 
+Music and effects each have their own volume on the options page; left and right change it.
+As on the CD32, the characters' guns make no sound; what they hit does.
+
 ## Building
 
 Needs Rust 1.85 or newer, CMake and a C compiler (SDL3 is built from source).
@@ -94,4 +102,4 @@ Needs Rust 1.85 or newer, CMake and a C compiler (SDL3 is built from source).
 ## Tests
 
     cargo test
-    cargo test --release -- --include-ignored    # also needs CHAOS_DATA; plays every level
+    cargo test --release -- --include-ignored    # also needs CHAOS_DATA, and CHAOS_DISC (the image) for the music; plays every level

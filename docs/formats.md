@@ -88,6 +88,7 @@ The computer's character does not set off triggers (byte 129864).
 ## `SNGARC.BIN`
 
 29 u32 offsets, then RNC-packed entries.
+- 0-3: songs of worlds 1-4, 4: of the shop and menus; see "Songs and effects".
 - 7-22: objects placed on levels A-P. u16 byte length, then 20-byte records:
   x, y (pixels, top-left, 0), health (4), event that removes it (8), index into the level's
   object kinds (11), event raised when destroyed (17).
@@ -270,6 +271,44 @@ shield 150, +0x1A repel 100, +0x1C freeze 110, +0x1E party power 150, +0x20 mine
 
 Skill can be bought once the rest, each as a part of what the present skill allows, comes to
 85 percent on average (u16 at u32 0x30, + 4); wisdom counts only for the computer.
+
+## Songs and effects
+
+`RJP1SMOD` (Richard Joseph's player; the code is at byte 175548 of the program), then seven
+chunks, each a u32 length and its data:
+
+0. Instruments, 32 bytes: u32 sample, u32 vibrato and u32 tremolo curve (0: none), u16 envelope
+   offset, volume, start, length, loop start, loop length (words), then start and end of both curves.
+1. Envelopes, 6 bytes: first volume, highest, ticks between, volume to stay at, ticks to that,
+   ticks to fade.
+2. Songs, 4 bytes: a sequence for each channel, 0 for none.
+3. and 4. u32 offsets of sequences and patterns.
+5. Sequences: pattern numbers. 0 0 ends, 0 n goes back n, 0 n (from 0x80) m goes to sequence m.
+6. Patterns: below 0x80 twice the number of a note (periods at 0x2B814); 0x80 end, 0x81 end of
+   the note, 0x82 n ticks a row, 0x83 n rows a note, 0x84 n instrument, 0x85 n volume, 0x86 n and
+   an s32: slide for n ticks by so many 65536ths of a period, 0x87 rest.
+
+50 ticks a second. Sample offsets count from byte 4 of the instrument files: for worlds
+`LEV9.INS` and then `LEVn.INS`; for entry 4 `SHOP.INS`; for `SHOP1.SNG`, the ending, `SHOP.INS`
+with `SHOP1.INS` from 0x1721E. Songs of the ending: 20 speech and credits, 19 as he goes.
+
+- **Music by area:** level section 6 has a byte for each 4x4 cells, low nibble the zone at the
+  middle of the view (0: no change). Program 0x1DC10, 32 bytes a world: song of zones 1-15 from
+  byte 0, disc track from byte 16 (0: none); both play together. From byte 128 the zone each
+  level begins with. A song waits for the bar: ticks by world at 0x5BDE.
+- **Effects** are single patterns of the world's songs. `LEVSDAT.BIN`, u32 at 0x20, 4 bytes each
+  from number 1: flags, pattern, volume, priority. Flags: low nibble the worlds that have it (0:
+  all), 0x20 any one of a list, 0x40 a list in order. Pattern 255 or volume 0: silent. Priority
+  0x80: silences the rest. Lists: u32 at 0x24, u16 offsets, then words: pattern and volume, with
+  a count first (any) or 65535 last (in order).
+- **What has which:** pickups by the fifth pointer of their table, u16 each; abilities from
+  0x20D04, u16 each; monsters' shots by type from 0x14546. Others: see `ce-app/src/sound.rs`.
+
+## The disc
+
+Track 1 is data, 2 the story, 3 shop and hiring, 4 title and menus, 5-14 levels. The story's
+pictures go by the list at 0x9990, in ticks. In a CHD a frame is 2352 bytes and 96 of subcode;
+tracks fill up to four frames; samples have the high byte first.
 
 ## Story, title, hiring and ending
 

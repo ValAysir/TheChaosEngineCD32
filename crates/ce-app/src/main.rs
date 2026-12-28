@@ -95,7 +95,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let disc = Disc::find(&folder);
     match &disc {
         Some(disc) => println!("music from {}", disc.path().display()),
-        None => println!("no image of the disc (.chd or .cue) in or beside the data folder: no music from it"),
+        None => println!("no usable image of the disc (.chd or .cue) in or beside the data folder: no music from it"),
     }
     let (sound, orders) = Sound::new(disc);
     let mut game = Game::new(data, Slots(saves_dir()), sound)?;
