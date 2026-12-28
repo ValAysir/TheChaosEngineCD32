@@ -375,7 +375,8 @@ impl World {
 
     pub(crate) fn pick_up(&mut self, i: usize, effect: Effect) {
         if let Effect::Special(ability) = effect {
-            self.invoke(ability, i, false);
+            // A molotov is thrown all the same; bombs and dynamite go off at once.
+            self.invoke(ability, i, ability == Ability::Molotov);
         }
     }
 }

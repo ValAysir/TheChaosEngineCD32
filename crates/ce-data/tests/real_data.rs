@@ -285,7 +285,12 @@ fn shop_pictures_are_there() {
         assert!(image.pixels.len() == size && used.len() > 10, "{size}");
     }
     assert_eq!((art.letters.len(), art.digits.len(), art.for_sale.len()), (30, 10, 14));
-    assert!(art.colours.iter().collect::<std::collections::BTreeSet<_>>().len() > 24);
+    // Orange wood in all of them, and people who do not all look alike.
+    for colours in [&art.shop_colours, &art.bonus_colours, &art.dead_colours] {
+        assert_eq!((colours.len(), colours[2] >> 16 > 0xD0, colours[2] & 0xFF < 0x20), (256, true, true));
+    }
+    let bank = |i: &gfx::Image| i.pixels.iter().max().unwrap() / 16;
+    assert_eq!(art.portraits.iter().map(bank).collect::<Vec<_>>(), [5, 6, 3, 4, 2, 7]);
 }
 
 #[test]

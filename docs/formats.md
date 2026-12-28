@@ -242,7 +242,9 @@ the pieces for all of these, planes by line (four, or five where it says so):
   half and empty; 12420 letters 16x8 (5), A to Z, dash, gap, 1, 2; 15700 levers and frames
   32x32 (5); 19540 fourteen abilities 16x18 (5) on green, 22060 the same on wood; 26500
   digits 16x8, each followed by a half-turned one; 29060 portraits 48x48; 37124 faces 32x32.
-- Everything uses the 32 colours at 142834. People are in the order given below.
+- Palettes by number, 256 colours: shop 43, bonus 47, `AM_DEAD` 45. Five planes use colours
+  0-31; four planes a bank of sixteen: portraits and faces 2 to 7 in the order given below,
+  weapons and the shop's bars 10, digits 11, the bonus screen's bars 12.
 
 `STATIC.BIN` is not used by the shop: it holds shots and explosions. Palettes in the program are u16 count, then three bytes a colour:
 32 colours from 141560 to 143226, 256 from 143324.

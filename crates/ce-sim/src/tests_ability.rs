@@ -508,3 +508,19 @@ fn the_map_does_not_hide_the_end() {
     w.win();
     assert!(!w.map_open());
 }
+
+#[test]
+fn a_molotov_from_the_floor_is_thrown_the_way_you_face() {
+    let mut c = contents((40, 40));
+    c.kinds[9].effect = Effect::Special(Ability::Molotov);
+    c.pickups = vec![Pickup { x: 10, y: 6, cell: 6 << 11 | (0x17C + 9) }];
+    let mut w = ready_with(Ability::Map, c);
+    put(&mut w, 0, 10, 6);
+    let (x, _) = w.players[0].body.centre();
+    w.step(&[]);
+    assert!(w.gadgets[0].kind == GadgetKind::Molotov && w.gadgets[0].flies());
+    run(&mut w, 40);
+    let flames: Vec<_> = w.gadgets.iter().filter(|g| g.kind == GadgetKind::Flame).collect();
+    assert!(flames.len() >= 6 && flames.iter().all(|g| g.x > x + 30));
+    assert_eq!(w.players[0].special, 1);
+}

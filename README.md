@@ -51,7 +51,7 @@ the level again costs nothing.
 
 The window on the panel shows your special ability; each use takes one of the six
 marks of special power beside it. One that could do nothing is not used up. Abilities that
-lie on the floor go off as soon as you touch them. The map shows nodes in yellow, exits in
+lie on the floor go off as soon as you touch them; a molotov is thrown the way you face. The map shows nodes in yellow, exits in
 green and people in white; any button closes it. The computer uses its own ability only
 when it is in trouble.
 

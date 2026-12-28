@@ -1,7 +1,7 @@
 //! Growing characters: what they can reach, what it costs, and the pictures of the shop.
 
 use crate::gfx::{decode_deep, decode_images, decode_whole_planes, Image};
-use crate::{long, DataError};
+use crate::{long, palette, DataError, Palette};
 
 /// Levels of skill, from none to the highest.
 pub const SKILLS: usize = 11;
@@ -11,8 +11,13 @@ const PRICES: usize = 326;
 const CARRIED: usize = 466;
 /// The original's price list by number: these, and abilities from here on.
 const FIRST_ABILITY: usize = 20;
-/// The shop's 32 colours in the program.
-const COLOURS: usize = 142_834;
+/// Palettes of the three screens, as the program numbers them.
+const PALETTES: [u8; 3] = [43, 47, 45];
+/// Banks of sixteen colours for pieces of four planes; faces have one each, from the first.
+const FACE_BANK: u8 = 2;
+const SHOP_BANK: u8 = 10;
+const DIGIT_BANK: u8 = 11;
+const BONUS_BANK: u8 = 12;
 const PICTURE: usize = 320 * 200 / 8 * 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -104,7 +109,7 @@ pub struct Prices {
     pub abilities: [u16; 14],
 }
 
-/// Everything that the screens between levels are made of.
+/// Everything that the screens between levels are made of. Pixels are numbers of 256 colours.
 #[derive(Clone)]
 pub struct Art {
     /// 320x200.
@@ -112,7 +117,10 @@ pub struct Art {
     pub bonus: Image,
     /// For buying back a partner.
     pub dead: Image,
-    pub colours: [u32; 32],
+    /// Of these three.
+    pub shop_colours: Vec<u32>,
+    pub bonus_colours: Vec<u32>,
+    pub dead_colours: Vec<u32>,
     /// 48x48, 32x32 and 80x24, by character.
     pub portraits: Vec<Image>,
     pub faces: Vec<Image>,
@@ -126,6 +134,8 @@ pub struct Art {
     pub digits: Vec<Image>,
     /// 48x8, in six parts: reached, within reach, and out of reach.
     pub bars: Vec<Image>,
+    /// The same for the bonus screen.
+    pub bonus_bars: Vec<Image>,
     /// 16x19: off, chosen, pressed.
     pub arrows: Vec<Image>,
     /// 32x32: the lamp of the left lever, that lever pulled, the same for the right one, and
@@ -133,6 +143,14 @@ pub struct Art {
     pub levers: Vec<Image>,
     /// 16x16, for whose turn it is.
     pub lamps: Vec<Image>,
+    /// 16x8.
+    pub small_lamps: Vec<Image>,
+}
+
+/// Moves a picture of sixteen colours to one bank of many; colour 0 stays see-through.
+fn banked(mut image: Image, bank: u8) -> Image {
+    image.pixels.iter_mut().filter(|p| **p != 0).for_each(|p| *p += bank * 16);
+    image
 }
 
 fn part(data: &[u8], at: usize, len: usize) -> Result<&[u8], DataError> {
@@ -175,22 +193,32 @@ pub(crate) fn art([shop, bonus, dead]: [&[u8]; 3], pieces: &[u8], program: &[u8]
         decode_deep(data, width, height, planes)
     };
     let screen = |data: &[u8]| decode_whole_planes(data.get(..PICTURE).ok_or(DataError::BadShop)?, 320, 5);
-    let rgb = program.get(COLOURS + 2..COLOURS + 2 + 96).ok_or(DataError::BadShop)?;
+    let colours = |n: usize| -> Result<Vec<u32>, DataError> {
+        let banks: Result<Vec<Palette>, _> = (0..16).map(|bank| palette::from_program(program, PALETTES[n], bank)).collect();
+        Ok(banks?.iter().flat_map(|p| p.0).collect())
+    };
+    let bars = cut(11_844, 3, (48, 8, 4))?;
+    let faces = |images: Vec<Image>| (FACE_BANK..).zip(images).map(|(bank, i)| banked(i, bank)).collect();
+    let all = |images: Vec<Image>, bank: u8| images.into_iter().map(|i| banked(i, bank)).collect();
     // Between two digits is one half turned to the next.
     let digits = decode_images(pieces.get(26_500..26_500 + 1280).ok_or(DataError::BadShop)?, 16, 8)?;
     Ok(Art {
         shop: screen(shop)?,
         bonus: screen(bonus)?,
         dead: screen(dead)?,
-        colours: std::array::from_fn(|i| u32::from_be_bytes([0, rgb[i * 3], rgb[i * 3 + 1], rgb[i * 3 + 2]])),
-        portraits: cut(29_060, 6, (48, 48, 4))?,
-        faces: cut(37_124, 6, (32, 32, 4))?,
-        weapons: cut(6_084, 6, (80, 24, 4))?,
+        shop_colours: colours(0)?,
+        bonus_colours: colours(1)?,
+        dead_colours: colours(2)?,
+        portraits: faces(cut(29_060, 6, (48, 48, 4))?),
+        faces: faces(cut(37_124, 6, (32, 32, 4))?),
+        weapons: all(cut(6_084, 6, (80, 24, 4))?, SHOP_BANK),
         carried: cut(19_540, 14, (16, 18, 5))?,
         for_sale: cut(22_060, 14, (16, 18, 5))?,
         letters: cut(12_420, 30, (16, 8, 5))?,
-        digits: digits.into_iter().step_by(2).collect(),
-        bars: cut(11_844, 3, (48, 8, 4))?,
+        digits: all(digits.into_iter().step_by(2).collect(), DIGIT_BANK),
+        bonus_bars: all(bars.clone(), BONUS_BANK),
+        bars: all(bars, SHOP_BANK),
+        small_lamps: cut(3_680, 3, (16, 8, 5))?,
         arrows: cut(3_920, 3, (16, 19, 5))?,
         levers: cut(15_700, 6, (32, 32, 5))?,
         lamps: cut(2_240, 4, (16, 16, 5))?,
@@ -222,8 +250,15 @@ mod tests {
     #[test]
     fn short_pictures_are_an_error() {
         let whole = [0; PICTURE];
-        assert!(art([&whole, &whole, &whole], &[0; 100], &[0; COLOURS + 98]).is_err());
-        assert!(art([&whole, &whole[..10], &whole], &[0; 45_000], &[0; COLOURS + 98]).is_err());
-        assert!(art([&whole, &whole, &whole], &[0; 45_000], &[0; COLOURS + 98]).is_ok());
+        // Every palette is the same one at the end of the program.
+        let mut program = vec![0; 0x222D8 + 200];
+        let at = (program.len() as u32).to_be_bytes();
+        program.iter_mut().skip(0x222D8).zip(at.into_iter().cycle()).for_each(|(b, a)| *b = a);
+        program.extend([1, 0]);
+        program.extend([7; 768]);
+        assert_eq!(banked(Image { width: 2, pixels: vec![0, 3] }, 10).pixels, [0, 163]);
+        assert!(art([&whole, &whole, &whole], &[0; 100], &program).is_err());
+        assert!(art([&whole, &whole[..10], &whole], &[0; 45_000], &program).is_err());
+        assert!(art([&whole, &whole, &whole], &[0; 45_000], &program).is_ok());
     }
 }

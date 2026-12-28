@@ -18,7 +18,12 @@ const COUNTING: u32 = 40;
 /// Draws one of these screens; `characters` are the numbers of the two that are played.
 pub fn draw(art: &Art, it: &Interlude, characters: [usize; 2], out: &mut [u32]) {
     out.fill(0);
-    let mut page = Page { art, out };
+    let colours = match it.phase() {
+        Phase::Bonus | Phase::Done => &art.bonus_colours,
+        Phase::Revive(_) => &art.dead_colours,
+        Phase::Shop(_) => &art.shop_colours,
+    };
+    let mut page = Page { art, colours, out };
     match it.phase() {
         Phase::Bonus | Phase::Done => page.bonus(it, characters),
         Phase::Revive(i) => page.revive(it, i, characters),
@@ -28,13 +33,14 @@ pub fn draw(art: &Art, it: &Interlude, characters: [usize; 2], out: &mut [u32]) 
 
 struct Page<'a> {
     art: &'a Art,
+    colours: &'a [u32],
     out: &'a mut [u32],
 }
 
 impl Page<'_> {
     /// Colour 0 is see-through.
     fn put(&mut self, image: &Image, x: i32, y: i32) {
-        stamp(image, &self.art.colours, (x, TOP + y), self.out);
+        stamp(image, self.colours, (x, TOP + y), self.out);
     }
 
     /// `count` digits with zeros in front; too large a number shows as all nines.
@@ -64,16 +70,15 @@ impl Page<'_> {
     }
 
     /// How much of something there is, how much there could be now, and room for the rest.
-    fn bar(&mut self, (has, could, most): (u32, u32, u32), x: i32, y: i32) {
-        let art = self.art;
+    fn bar(&mut self, bars: &[Image], (has, could, most): (u32, u32, u32), x: i32, y: i32) {
         let length = |n: u32| (n.min(most) * 48).checked_div(most).unwrap_or(0) as usize;
         for column in 0..48 {
             let bar = if column < length(has) { 0 } else if column < length(could) { 1 } else { 2 };
             // The empty one is shorter than the others, but the same all along.
             let from = if bar == 2 { 4 + column % 24 } else { column };
             for line in 0..8 {
-                let colour = art.bars[bar].pixels[line * art.bars[bar].width + from];
-                set(self.out, x + column as i32, TOP + y + line as i32, art.colours[usize::from(colour)]);
+                let colour = bars[bar].pixels[line * bars[bar].width + from];
+                set(self.out, x + column as i32, TOP + y + line as i32, self.colours[usize::from(colour)]);
             }
         }
     }
@@ -88,21 +93,21 @@ impl Page<'_> {
             let all = u32::from(tally[0][n]) + u32::from(tally[1][n]);
             self.number(to_do[n].into(), 4, 14 + x, y);
             self.number(shown(all), 4, 112 + x, y);
-            self.bar((shown(all), 0, to_do[n].into()), 55 + x, y);
+            self.bar(&art.bonus_bars, (shown(all), 0, to_do[n].into()), 55 + x, y);
             for (i, x) in [196, 276].into_iter().enumerate() {
                 self.number(shown(tally[i][n].into()), 4, x, 56 + 16 * n as i32);
             }
         }
         let sum = |all: &[u16; 6]| all.iter().map(|&n| u32::from(n)).sum::<u32>();
         let (did, whole) = (sum(&tally[0]) + sum(&tally[1]), sum(&to_do));
-        self.bar((shown(did), 0, whole), 68, 181);
+        self.bar(&art.bonus_bars, (shown(did), 0, whole), 68, 181);
         self.number(shown((did * 100).checked_div(whole).unwrap_or(0)), 3, 138, 180);
         // Whose share is how large.
         let shares = it.shares();
         let part = (u64::from(shares[0]) * 100).checked_div(u64::from(it.treasure())).unwrap_or(50) as u32;
         self.number(shown(part), 3, 196, 152);
         self.number(shown(100 - part), 3, 282, 152);
-        self.bar((part, 100, 100), 229, 163);
+        self.bar(&art.bonus_bars, (part, 100, 100), 229, 163);
         for (i, x) in [196, 276].into_iter().enumerate() {
             self.number(shown(shares[i]), 4, x, 178);
             self.put(&art.faces[characters[i]], 200 + 72 * i as i32, 9);
@@ -116,14 +121,14 @@ impl Page<'_> {
         let (now, top) = (kit.limits(m.skill), kit.limits(u8::MAX));
         self.put(&art.portraits[character], 17, 32);
         self.number(m.skill.into(), 2, 8, 12);
-        self.bar((m.skill.into(), 0, 10), 97, 23);
-        self.bar((m.stamina.into(), now.stamina.into(), top.stamina.into()), 105, 43);
-        self.bar((m.speed.into(), now.speed.into(), 10), 105, 63);
-        self.bar((m.wisdom.into(), now.wisdom.into(), 10), 97, 83);
+        self.bar(&art.bars, (m.skill.into(), 0, 10), 97, 23);
+        self.bar(&art.bars, (m.stamina.into(), now.stamina.into(), top.stamina.into()), 105, 43);
+        self.bar(&art.bars, (m.speed.into(), now.speed.into(), 10), 105, 63);
+        self.bar(&art.bars, (m.wisdom.into(), now.wisdom.into(), 10), 97, 83);
         self.number(m.money, 6, 18, 125);
         self.put(&art.weapons[character], 80, 112);
-        self.bar((m.power.into(), now.power.into(), top.power.into()), 96, 140);
-        self.bar((m.special.into(), 0, 6), 96, 181);
+        self.bar(&art.bars, (m.power.into(), now.power.into(), top.power.into()), 96, 140);
+        self.bar(&art.bars, (m.special.into(), 0, 6), 96, 181);
         let own = kit.abilities.iter().enumerate().filter(|&(n, _)| m.owns(n));
         for (slot, (_, ability)) in own.enumerate().take(4) {
             let (x, y) = ([14, 37][slot % 2], [150, 174][slot / 2]);
@@ -157,7 +162,7 @@ impl Page<'_> {
             Item::SpecialPower => self.put(arrow, 172, 174),
             Item::All => self.put(&art.levers[usize::from(sold)], 168, 136),
             Item::Exit => self.put(&art.levers[2], 288, 128),
-            Item::WeaponPower => self.put(&art.lamps[2], 200, 144),
+            Item::WeaponPower => self.put(&art.small_lamps[0], 205, 149),
             Item::Ability(n) => {
                 self.put(&art.levers[4], 206 + 23 * i32::from(n), 165);
                 let Some(ability) = abilities.get(usize::from(n)) else {
@@ -203,7 +208,7 @@ impl Page<'_> {
         // Lamps by "yes" and "no".
         let x = if it.yes() { 165 } else { 301 };
         for (dx, dy) in (0..36).map(|n| (n % 6, n / 6)).filter(|&(x, y)| !(matches!(x, 0 | 5) && matches!(y, 0 | 5))) {
-            set(self.out, x + 5 + dx, TOP + 172 + dy, 0xFF_E0_A0);
+            set(self.out, x + 5 + dx, TOP + 172 + dy, 0x00_C8_00);
         }
     }
 }
