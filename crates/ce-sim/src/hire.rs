@@ -81,7 +81,8 @@ impl Hire {
                 self.chosen = true;
             } else if !self.picks.contains(&self.cursor) {
                 self.picks.push(self.cursor);
-                self.cursor = self.free().next().unwrap_or(0);
+                let next = self.free().next();
+                self.cursor = next.unwrap_or(0);
                 self.settle();
             }
         } else if ready && now.special && !last.special {
