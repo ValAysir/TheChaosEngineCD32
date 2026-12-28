@@ -230,3 +230,24 @@ Thug 7, Preacher 8, Gentleman 10. Tables in the program, one entry for each leve
 - 8: a beam of five. Damage 0x14B1E, picture less 31 at 0x14B2A, distance apart 0x14B36.
 - 10: a ball with two behind it, two of them from level 4. Damage 0x14CF2; pictures
   0x14D00, 0x14D04, 0x14D08.
+
+## Screens between levels
+
+`AM_BACK`, `AM_DEAD`, `AM_EQUIP`, `AM_OUTR0`, `AM_TITLE` (`.BIN`): 320x200, five whole
+planes one after the other. `STATIC.BIN` holds the shop's pieces, four planes by line:
+arrows and buttons from 0, figures, item pictures, portraits 48x48 from 29060 and
+32x32 from 37124. Palettes in the program are u16 count, then three bytes a colour:
+32 colours from 141560 to 143226, 256 from 143324.
+
+Attributes: u32 at 0x1C of `LEVSDAT.BIN`. For each of six characters (Brigand,
+Mercenary, Gentleman, Navvie, Thug, Preacher) eleven levels of skill, five bytes each:
+most weapon power, how many special abilities, most stamina, speed, wisdom.
+Prices, u32 each, at 326 from there: number 3 life 500, 4 skill 300, 5 five stamina 75,
+6 speed 250, 7 wisdom 80, 9 weapon power 250, 11 special power 150; special abilities
+from number 20 by their number. At 466, four bytes for each character from the second
+on: the ability they start with and up to three they can buy.
+
+Special abilities: 1 bomb, 2 shot burst, 3 map, 4 destroy nodes, 5 repel monsters,
+6 first aid, 7 freeze monsters, 8 shield, 9 party power, 10 air burst, 11 distract
+monsters, 12 molotov, 13 ground mine, 14 dynamite. Up to six special powers; using an
+ability takes one.
