@@ -32,7 +32,7 @@ pub use map::Map;
 pub use monster::Monster;
 pub use node::Node;
 pub use party::{Kit, Member, Party};
-pub use player::{Control, Player};
+pub use player::{Control, Deed, Player};
 
 use ce_data::contents::{Contents, Exit, NODE};
 use ce_data::level::Level;
@@ -374,6 +374,7 @@ impl World {
             let (event, points, at) = (node.event, node.points, (node.x + 8, node.y + 28));
             self.show(SightKind::Node, at);
             self.score(by, points);
+            self.count(by, Deed::Node);
             self.raise(event);
             self.changed();
         }
@@ -396,6 +397,30 @@ impl World {
         }
     }
 
+    fn count(&mut self, player: Option<usize>, deed: Deed) {
+        if let Some(p) = player.and_then(|i| self.players.get_mut(i)) {
+            p.tally[deed as usize] = p.tally[deed as usize].saturating_add(1);
+        }
+    }
+
+    /// How much there was to do, by `Deed`: at least what was done.
+    fn to_do(&self) -> [u16; 6] {
+        let mut all = [0u16; 6];
+        let contents = &self.scenery.contents;
+        for pickup in &contents.pickups {
+            let kind = usize::from(pickup.cell & 0x1FF).checked_sub(ce_data::FIRST_PICKUP).and_then(|n| contents.kinds.get(n));
+            if let Some(kind) = kind.filter(|k| k.effect != Effect::None) {
+                all[deed(kind.effect) as usize] += 1;
+            }
+        }
+        all[Deed::Node as usize] = self.nodes.len() as u16;
+        all[Deed::Kill as usize] = self.next_id.min(u16::MAX.into()) as u16;
+        for (n, most) in all.iter_mut().enumerate() {
+            *most = self.players.iter().map(|p| p.tally[n]).fold(0, u16::saturating_add).max(*most);
+        }
+        all
+    }
+
     fn hit_target(&mut self, target: Target) {
         let before = self.map.clone();
         if let Some(event) = self.scenery.hit(&mut self.map, target) {
@@ -416,6 +441,7 @@ impl World {
                 self.show(if small { SightKind::Burst } else { SightKind::Blast }, (x, y));
             }
             self.score(dead.hit_by, dead.points);
+            self.count(dead.hit_by, Deed::Kill);
             let leaves = self.scenery.contents.leaves_coin.get(usize::from(dead.kind));
             if dead.hit_by.is_some() && leaves == Some(&true) {
                 let value = if small { tuning::COIN.0 } else { tuning::COIN.1 };
@@ -469,6 +495,7 @@ impl World {
                 if let Some(kind) = found {
                     self.scenery.take(&mut self.map, x, y);
                     self.score(Some(i), kind.score);
+                    self.count(Some(i), deed(kind.effect));
                     let money = matches!(kind.effect, Effect::Treasure(_));
                     self.show(if money { SightKind::Glint } else { SightKind::Twinkle }, (x * 16 + 8, y * 16 + 8));
                     self.use_pickup(i, kind.effect);
@@ -1075,6 +1102,15 @@ impl World {
         own.chain(players).chain(bullets).chain(monsters).chain(level).fold(0xcbf2_9ce4_8422_2325, |h, v| {
             (h ^ v as u64).wrapping_mul(0x0100_0000_01b3)
         })
+    }
+}
+
+fn deed(effect: Effect) -> Deed {
+    match effect {
+        Effect::Treasure(_) => Deed::Treasure,
+        Effect::Key => Deed::Key,
+        Effect::Token => Deed::Token,
+        _ => Deed::Pickup,
     }
 }
 

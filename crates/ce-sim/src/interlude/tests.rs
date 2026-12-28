@@ -212,6 +212,37 @@ fn reviving_can_be_refused_by_two_or_impossible() {
 }
 
 #[test]
+fn yes_or_no_can_be_pointed_at() {
+    let mut it = lost([400, 300], HUMAN);
+    assert!(it.yes());
+    press(&mut it, 1, Input { walk: Some(Dir8::E), ..NOTHING });
+    assert!(!it.yes());
+    press(&mut it, 0, FIRE);
+    assert_eq!((it.member(1).lives, it.phase()), (0, Phase::Shop(0)));
+    let mut it = lost([400, 300], ALONE);
+    press(&mut it, 0, Input { walk: Some(Dir8::E), ..NOTHING });
+    assert!(it.yes());
+}
+
+#[test]
+fn deeds_are_counted_for_whoever_did_them() {
+    use crate::tests_level::{contents, put, OPEN};
+    let mut c = contents((40, 40));
+    let at = |x, tile: u16| ce_data::contents::Pickup { x, y: 8, cell: 6 << 11 | (0x17C + tile) };
+    c.pickups = vec![at(4, 15), at(8, 8), at(12, 15)];
+    let mut w = World::open(&crate::test_maps::level(&OPEN), 'B', c, 0);
+    w.add_player(Control::Human);
+    put(&mut w, 0, 4, 8);
+    put(&mut w, 1, 8, 8);
+    w.step(&[]);
+    w.step(&[]);
+    let it = Interlude::after(&w, 'B', PRICES);
+    let (tally, to_do) = it.tally();
+    assert_eq!((tally[0], tally[1], to_do), ([1, 0, 0, 0, 0, 0], [0, 0, 1, 0, 0, 0], [2, 0, 1, 0, 0, 0]));
+    assert_eq!((it.made(), it.treasure()), ([w.players()[0].score, 75], 5));
+}
+
+#[test]
 fn each_shops_in_turn() {
     let mut it = shopping([1000, 1000], HUMAN);
     press(&mut it, 1, FIRE);

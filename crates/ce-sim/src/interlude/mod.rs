@@ -35,11 +35,16 @@ pub struct Interlude {
     treasure: u32,
     shares: [u32; 2],
     made: [u32; 2],
+    /// By `Deed`: what each did, and what there was.
+    tally: [[u16; 6]; 2],
+    to_do: [u16; 6],
     has_shop: bool,
     phase: Phase,
     /// In this phase.
     ticks: u16,
     cursor: Item,
+    /// The answer so far about buying a life.
+    yes: bool,
     /// What the shop says about the last thing tried, and for how long.
     said: Option<(Item, Result<(), Refusal>)>,
     said_ticks: u16,
@@ -85,7 +90,10 @@ impl Interlude {
         let control = |i: usize| world.players.get(i).map_or(Control::Partner, |p| p.control);
         let party = world.leave_with();
         let made = std::array::from_fn(|i| party.members[i].score.saturating_sub(world.brought.members[i].score));
-        Interlude::new(party, made, [kit(0), kit(1)], [control(0), control(1)], shop_after(letter), prices)
+        let mut it = Interlude::new(party, made, [kit(0), kit(1)], [control(0), control(1)], shop_after(letter), prices);
+        it.tally = std::array::from_fn(|i| world.players.get(i).map_or([0; 6], |p| p.tally));
+        it.to_do = world.to_do();
+        it
     }
 
     fn new(mut party: Party, made: [u32; 2], kits: [Kit; 2], controls: [Control; 2], has_shop: bool, prices: Prices) -> Interlude {
@@ -104,10 +112,13 @@ impl Interlude {
             treasure,
             shares,
             made,
+            tally: [[0; 6]; 2],
+            to_do: [0; 6],
             has_shop,
             phase: Phase::Bonus,
             ticks: 0,
             cursor: Item::Skill,
+            yes: true,
             said: None,
             said_ticks: 0,
             last: [held; 2],
@@ -139,6 +150,16 @@ impl Interlude {
 
     pub fn made(&self) -> [u32; 2] {
         self.made
+    }
+
+    /// What each did, by `Deed`, and how much of that there was on the level.
+    pub fn tally(&self) -> ([[u16; 6]; 2], [u16; 6]) {
+        (self.tally, self.to_do)
+    }
+
+    /// Whether a life is about to be bought.
+    pub fn yes(&self) -> bool {
+        self.yes
     }
 
     pub fn ticks(&self) -> u16 {
@@ -191,9 +212,13 @@ impl Interlude {
         match self.phase {
             Phase::Bonus if self.ticks >= BONUS_TICKS && anyone(&fire) => self.to_revival(),
             Phase::Revive(i) => {
+                let turned = |dir: Dir8| dir.step().0;
+                let moved = [0, 1].iter().filter(|i| person(i)).filter_map(|&i| keys[i].walk.map(turned)).find(|&dx| dx != 0);
                 let (yes, no) = (anyone(&fire), anyone(&special));
-                if yes || no && self.may_refuse(i) {
-                    if yes {
+                let refuse = self.may_refuse(i);
+                self.yes = self.can_revive(i) && (!refuse || moved.map_or(self.yes, |dx| dx < 0));
+                if yes || no && refuse {
+                    if yes && self.yes {
                         self.revive(i);
                     }
                     self.to_shop(0);
@@ -226,7 +251,10 @@ impl Interlude {
     fn to_revival(&mut self) {
         let lost = self.party.members.iter().position(|m| m.lives == 0);
         match lost.filter(|&i| self.party.members[1 - i].lives > 0) {
-            Some(i) => self.go(Phase::Revive(i)),
+            Some(i) => {
+                self.go(Phase::Revive(i));
+                self.yes = self.can_revive(i);
+            }
             None => self.to_shop(0),
         }
     }

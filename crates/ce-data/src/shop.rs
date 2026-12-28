@@ -110,6 +110,8 @@ pub struct Art {
     /// 320x200.
     pub shop: Image,
     pub bonus: Image,
+    /// For buying back a partner.
+    pub dead: Image,
     pub colours: [u32; 32],
     /// 48x48, 32x32 and 80x24, by character.
     pub portraits: Vec<Image>,
@@ -126,6 +128,11 @@ pub struct Art {
     pub bars: Vec<Image>,
     /// 16x19: off, chosen, pressed.
     pub arrows: Vec<Image>,
+    /// 32x32: the lamp of the left lever, that lever pulled, the same for the right one, and
+    /// two frames around what is chosen.
+    pub levers: Vec<Image>,
+    /// 16x16, for whose turn it is.
+    pub lamps: Vec<Image>,
 }
 
 fn part(data: &[u8], at: usize, len: usize) -> Result<&[u8], DataError> {
@@ -162,7 +169,7 @@ pub(crate) fn prices(settings: &[u8]) -> Result<Prices, DataError> {
     })
 }
 
-pub(crate) fn art(shop: &[u8], bonus: &[u8], pieces: &[u8], program: &[u8]) -> Result<Art, DataError> {
+pub(crate) fn art([shop, bonus, dead]: [&[u8]; 3], pieces: &[u8], program: &[u8]) -> Result<Art, DataError> {
     let cut = |at: usize, count: usize, (width, height, planes): (usize, usize, usize)| {
         let data = pieces.get(at..at + count * width / 8 * height * planes).ok_or(DataError::BadShop)?;
         decode_deep(data, width, height, planes)
@@ -174,6 +181,7 @@ pub(crate) fn art(shop: &[u8], bonus: &[u8], pieces: &[u8], program: &[u8]) -> R
     Ok(Art {
         shop: screen(shop)?,
         bonus: screen(bonus)?,
+        dead: screen(dead)?,
         colours: std::array::from_fn(|i| u32::from_be_bytes([0, rgb[i * 3], rgb[i * 3 + 1], rgb[i * 3 + 2]])),
         portraits: cut(29_060, 6, (48, 48, 4))?,
         faces: cut(37_124, 6, (32, 32, 4))?,
@@ -184,6 +192,8 @@ pub(crate) fn art(shop: &[u8], bonus: &[u8], pieces: &[u8], program: &[u8]) -> R
         digits: digits.into_iter().step_by(2).collect(),
         bars: cut(11_844, 3, (48, 8, 4))?,
         arrows: cut(3_920, 3, (16, 19, 5))?,
+        levers: cut(15_700, 6, (32, 32, 5))?,
+        lamps: cut(2_240, 4, (16, 16, 5))?,
     })
 }
 
@@ -211,8 +221,9 @@ mod tests {
 
     #[test]
     fn short_pictures_are_an_error() {
-        assert!(art(&[0; PICTURE], &[0; PICTURE], &[0; 100], &[0; COLOURS + 98]).is_err());
-        assert!(art(&[0; 10], &[0; PICTURE], &[0; 45_000], &[0; COLOURS + 98]).is_err());
-        assert!(art(&[0; PICTURE], &[0; PICTURE], &[0; 45_000], &[0; COLOURS + 98]).is_ok());
+        let whole = [0; PICTURE];
+        assert!(art([&whole, &whole, &whole], &[0; 100], &[0; COLOURS + 98]).is_err());
+        assert!(art([&whole, &whole[..10], &whole], &[0; 45_000], &[0; COLOURS + 98]).is_err());
+        assert!(art([&whole, &whole, &whole], &[0; 45_000], &[0; COLOURS + 98]).is_ok());
     }
 }

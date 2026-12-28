@@ -69,7 +69,7 @@ fn required_files() -> impl Iterator<Item = String> {
         .chain((1..=6).map(|n| format!("LEV{n}BAK.BIN")))
         .chain(CHARACTERS.iter().chain(&MONSTERS).map(|c| format!("{c}.BIN")))
         .chain([PROGRAM, ARCHIVE, LEVEL_TABLE, "NODES.BIN", "SP8X8.BIN", "PANEL.BIN", "GETREADY.BIN"].map(str::to_owned))
-        .chain(["EXPL1616.BIN", "EXPL3232.BIN", "EMPLGUN.BIN", "BARONGUN.BIN", "AM_EQUIP.BIN"].map(str::to_owned))
+        .chain(["EXPL1616.BIN", "EXPL3232.BIN", "EMPLGUN.BIN", "BARONGUN.BIN", "AM_EQUIP.BIN", "AM_DEAD.BIN"].map(str::to_owned))
 }
 
 pub struct GameData {
@@ -227,8 +227,8 @@ impl GameData {
 
     /// Pictures of the screens between levels.
     pub fn shop_art(&self) -> Result<Art, DataError> {
-        let (shop, bonus) = (self.file("AM_EQUIP.BIN")?, self.archived(ARCHIVE_BONUS)?);
-        let mut art = shop::art(&shop, &bonus, &self.archived(ARCHIVE_SHOP)?, self.program()?)?;
+        let (shop, bonus, dead) = (self.file("AM_EQUIP.BIN")?, self.archived(ARCHIVE_BONUS)?, self.file("AM_DEAD.BIN")?);
+        let mut art = shop::art([&shop, &bonus, &dead], &self.archived(ARCHIVE_SHOP)?, self.program()?)?;
         art.portraits = RECORDS.map(|r| art.portraits[r].clone()).to_vec();
         art.faces = RECORDS.map(|r| art.faces[r].clone()).to_vec();
         art.weapons = RECORDS.map(|r| art.weapons[r].clone()).to_vec();

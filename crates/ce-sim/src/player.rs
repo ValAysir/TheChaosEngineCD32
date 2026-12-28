@@ -1,6 +1,18 @@
 use crate::tuning::{self, FLASH, RELOAD};
 use crate::{Actor, Dir8, Map, Member};
 
+/// What the bonus screen counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Deed {
+    Treasure,
+    Node,
+    Key,
+    Token,
+    Kill,
+    /// Any other pickup.
+    Pickup,
+}
+
 /// Who provides a player's `Input`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Control {
@@ -32,6 +44,8 @@ pub struct Player {
     pub(crate) stride: u8,
     /// Ticks for which the computer has wanted to shoot.
     pub(crate) alert: u8,
+    /// What they did on this level, by `Deed`.
+    pub(crate) tally: [u16; 6],
     /// Controls that were held on the last tick: ability, switch.
     pub(crate) held: [bool; 2],
     /// Ticks for which it still shows that they were hurt.
@@ -67,6 +81,7 @@ impl Player {
             money: member.money,
             stride: 0,
             alert: 0,
+            tally: [0; 6],
             held: [true; 2],
             hurt: 0,
             immune: 0,
@@ -96,7 +111,7 @@ impl Player {
 
     /// Back in the game at this place, with everything but health as it was.
     pub(crate) fn back_at(&self, body: Actor) -> Player {
-        Player { immune: tuning::RETURN_GRACE, ..Player::new(body, self.control, self.member()) }
+        Player { immune: tuning::RETURN_GRACE, tally: self.tally, ..Player::new(body, self.control, self.member()) }
     }
 
     pub fn standing(&self) -> bool {
@@ -121,7 +136,7 @@ impl Player {
             i64::from(self.held[0]) + 2 * i64::from(self.held[1]),
             self.hurt.into(),
             i64::from(self.control == Control::Partner),
-        ])
+        ]).chain(self.tally.map(i64::from))
     }
 }
 
