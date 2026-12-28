@@ -178,14 +178,36 @@ planes by line; 4 is 32x32 and 8 is 32x48, two pixels per byte.
 Walking sheets: 32 images are four for each of eight directions, clockwise from
 up; 40 are five each; 25 are three each and one more; GUARD has 28.
 
-Placed object records, the rest (see `SNGARC.BIN`): 5 how it aims its walk, 6 speed
-class, 7 first image, 9 patrol route (0: none), 12 shot type (0: does not shoot),
-13 ticks between shots, 14 and 15 shot spread and speed, 16 damage it does.
-The settings give points for a kill per kind (last u32 of a level's entry).
+Placed object records, the rest (see `SNGARC.BIN`). One of the original's steps is
+two of our ticks.
+5 pixels it walks each step; 6 how eagerly it re-aims; 7 first image; 8 event that
+takes it away; 9 round it walks (0: none), or for what stands still one more than the
+direction it faces (0: turns to people); 12 shot type (0: does not shoot); 13 steps
+between shots; 14 pixels a shot moves each step; 15 its range in cells; 16 damage.
+Points for a kill: u32 at 14 of a level's entry in `LEVSDAT.BIN` points to a word for
+each of the level's object kinds. Kind 39 has pictures but is hidden fire.
+
+`LEVSDAT.BIN`: u32 at 0x10 points to rounds: u16 offsets, then a byte for each step
+up to 0xFF (1 up, 2 down, 4 left, 8 right). u32 at 0x48: a byte for each of 43 kinds,
+1 if it leaves a coin (5 for a small one, 10 for a large one). Word 9 of the settings
+(u32 at 12): steps that a coin lies there.
+
+Pictures of shots by type: `EXPL1616.BIN` 13 and 19: 92, 15: 72, 22: 65, 21: 61,
+24: 32, 25: 77, 28: 36, 34: 44; `SP8X8.BIN` 11: 17, 12: 40 (eight directions),
+29: 5 with 6 and 7 behind; 14 and 30: `EMPLGUN.BIN`, three for each direction;
+16: `THUMPER.BIN` from 4. 13, 19 and 25 go in all eight directions; 16 and 28 are thrown.
+Coins: `SP8X8.BIN` 120 (silver) and 128 (gold), eight each. Bursts: `EXPL1616.BIN` 0-9
+and stars 12-19, flashes 20-27; `EXPL3232.BIN` (32x32, two pixels per byte) 0-9, rings 10-17.
 
 ## Characters' weapons
 
-Shot types by character: Brigand 5, Mercenary 2, Navvie 3, Thug 7, Preacher 8,
-Gentleman 10. Most power: 16, 13, 14, 17, 16, 12 in file table order. The routine
-for each type (table at 83348) turns power into the number of shots, their
-spread and their damage.
+Word 0 of a character's record is the shot type: Brigand 5, Mercenary 2, Navvie 3,
+Thug 7, Preacher 8, Gentleman 10. Tables in the program, one entry for each level of power:
+- 3 and 5: straight, one more barrel every four levels up to four. Damage (words) at
+  0x1470A and 0x147C4, going through (bytes) 0x1472C and 0x147E4, pictures (words)
+  0x1473E and 0x147F4.
+- 2 and 7: scattered. Damage 0x1469A and 0x149C6, shots less one 0x146A7 and 0x149D6,
+  bits of scatter less three 0x146B4 and 0x149E6 (bytes).
+- 8: a beam of five. Damage 0x14B1E, picture less 31 at 0x14B2A, distance apart 0x14B36.
+- 10: a ball with two behind it, two of them from level 4. Damage 0x14CF2; pictures
+  0x14D00, 0x14D04, 0x14D08.

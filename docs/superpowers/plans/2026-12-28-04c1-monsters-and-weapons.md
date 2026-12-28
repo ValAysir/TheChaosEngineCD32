@@ -34,7 +34,6 @@
   - *Traps* hurt at set moments: Thumper, Steam jet, Blob.
   - *Lobbers* throw over walls.
 - **Damage is a third of the original's.** There, two or three touches can kill. A third gives about ten touches early on and three or four near the end. It is one number to change.
-- Weapons keep their shape at each level of power, but where a table cannot be read I set the numbers by feel.
 - Every character starts at power 1. Power is kept between levels and when you fall.
 - Shots do not hurt the other character.
 - The computer partner picks up weapon power only when you have more than it.
@@ -87,6 +86,17 @@
 - [ ] **Step 1:** Contact sheet and one screen per level looked at by eye.
 - [ ] **Step 2:** The bot plays every level with monsters fighting back; its losses per level go in the ledger and are used to set the damage and speeds.
 - [ ] **Step 3:** Timing check for Review Focus 2 on level C, in a release build.
+
+### Task 6: Effects (asked for on approval)
+
+- Shots meeting walls, hits on monsters, people and nodes, kills large and small, nodes starting, pickups, money, changing scenery, coming back. The rules hold them (they must survive the rewinding of online play); `ce-app/src/effects.rs` draws them.
+
+## Changed while building
+- Every weapon table could be read, so nothing is set by feel.
+- Weapons fire at one rate, as before.
+- Thumper is a mortar, so it belongs with the turrets. The Mace walks a set round.
+- Hidden fire (kind 39) comes out of the floor; a flicker gives it away first.
+- K has nothing placed on it, and N very little: their monsters come from dens (4c2).
 
 ## Not in this stage
 Dens, O's gates, the boss (4c2). Special abilities, shop, bonus screens, saves (4d). Sound (4e).

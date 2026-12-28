@@ -1,0 +1,151 @@
+//! Which pictures show effects, shots and coins.
+
+use crate::compose::Drawn;
+use ce_data::gfx::Image;
+use ce_data::monsters::Sheet;
+use ce_data::Palette;
+use ce_sim::{Bullet, Coin, Pictures, Player, Sight, SightKind};
+use std::collections::BTreeMap;
+
+/// The pictures they are taken from.
+pub struct Pool {
+    /// 8x8.
+    pub small: Vec<Image>,
+    /// 16x16 and 32x32 bursts.
+    pub large: Vec<Image>,
+    pub huge: Vec<Image>,
+    pub shells: Vec<Image>,
+    pub palette: Palette,
+    pub sheets: BTreeMap<u16, Sheet>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Size {
+    Small,
+    Large,
+    Huge,
+}
+
+/// First of eight turning pictures of a silver coin, then of a gold one.
+const COINS: [usize; 2] = [120, 128];
+/// Flashes at the muzzle, clockwise from up.
+const FLASHES: usize = 20;
+/// Where flashes are, from the middle of whoever fires.
+const REACH: i32 = 18;
+
+fn frames(kind: SightKind) -> (Size, &'static [usize]) {
+    match kind {
+        SightKind::Spark => (Size::Small, &[32, 28, 30, 28]),
+        SightKind::Hit => (Size::Large, &[13, 14, 15, 14]),
+        SightKind::Clang => (Size::Small, &[143, 144, 145, 146]),
+        SightKind::Burst => (Size::Large, &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]),
+        SightKind::Blast => (Size::Huge, &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]),
+        SightKind::Node | SightKind::Return => (Size::Huge, &[10, 11, 12, 13, 14, 15, 16, 17]),
+        SightKind::Twinkle => (Size::Large, &[12, 13, 14, 15, 16, 17, 18, 19]),
+        SightKind::Glint => (Size::Large, &[65, 66, 67, 68]),
+        SightKind::Puff => (Size::Large, &[4, 5, 6, 7, 8, 9]),
+    }
+}
+
+impl Pool {
+    fn of(&self, size: Size) -> &[Image] {
+        match size {
+            Size::Small => &self.small,
+            Size::Large => &self.large,
+            Size::Huge => &self.huge,
+        }
+    }
+
+    /// A picture with its middle at a place on the map; nothing if there is no such picture.
+    fn middle<'a>(images: &'a [Image], index: usize, (x, y): (i32, i32), palette: &'a Palette) -> Option<Drawn<'a>> {
+        let image = images.get(index)?;
+        let (width, height) = (image.width as i32, (image.pixels.len() / image.width) as i32);
+        Some(Drawn::image(image, (x - width / 2, y - height / 2), palette))
+    }
+
+    pub fn sight(&self, sight: &Sight) -> Option<Drawn<'_>> {
+        let (size, all) = frames(sight.kind);
+        let index = all[usize::from(sight.age) * all.len() / usize::from(sight.kind.life()).max(1)];
+        let mut drawn = Pool::middle(self.of(size), index, (sight.x, sight.y), &self.palette)?;
+        // Over whatever it happens to.
+        drawn.foot += 32;
+        Some(drawn)
+    }
+
+    pub fn coin(&self, coin: &Coin) -> Option<Drawn<'_>> {
+        // It blinks before it goes.
+        if coin.ticks < 40 && coin.ticks / 4 % 2 == 0 {
+            return None;
+        }
+        let first = COINS[usize::from(coin.value > 5)];
+        Pool::middle(&self.small, first + usize::from(coin.ticks / 4 % 8), (coin.x, coin.y), &self.palette)
+    }
+
+    pub fn flash(&self, player: &Player) -> Option<Drawn<'_>> {
+        let ((x, y), (dx, dy)) = (player.body.centre(), player.body.facing.step());
+        let at = (x + dx * REACH, y + dy * REACH - 4);
+        let mut drawn = Pool::middle(&self.large, FLASHES + player.body.facing.index(), at, &self.palette)?;
+        drawn.foot += 8 * dy;
+        Some(drawn)
+    }
+
+    /// Fire about to come out of the floor.
+    pub fn smoulder(&self, at: (i32, i32), wait: u16) -> Option<Drawn<'_>> {
+        Pool::middle(&self.large, 69 + usize::from(wait / 4 % 2), at, &self.palette)
+    }
+
+    /// A shot and what trails behind it.
+    pub fn shot(&self, bullet: &Bullet) -> Vec<Drawn<'_>> {
+        let look = bullet.look;
+        let (images, palette) = match look.from {
+            Pictures::Small => (&self.small[..], &self.palette),
+            Pictures::Large => (&self.large[..], &self.palette),
+            Pictures::Shell => (&self.shells[..], &self.palette),
+            Pictures::Monster(kind) => match self.sheets.get(&kind) {
+                Some(sheet) => (&sheet.images[..], &sheet.palette),
+                None => return Vec::new(),
+            },
+        };
+        let first = usize::from(look.first);
+        let index = match (look.turns, look.from) {
+            (true, Pictures::Shell) => 3 * bullet.dir.index() + usize::from(bullet.age / 3).min(2),
+            (true, _) => first + bullet.dir.index(),
+            _ => first + usize::from(bullet.age / 4 % look.frames.max(1)),
+        };
+        let (dx, dy) = bullet.dir.step();
+        let gap = i32::from(look.gap);
+        let tail = look.tail.iter().flatten().zip(1..).filter(|&(_, n)| n * gap <= 6 * i32::from(bullet.age) + 6);
+        let tail = tail.map(|(&image, n)| (usize::from(image), (bullet.x - dx * gap * n, bullet.y - dy * gap * n)));
+        std::iter::once((index, (bullet.x, bullet.y - bullet.rise())))
+            .chain(tail)
+            .filter_map(|(index, at)| Pool::middle(images, index, at, palette))
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_effect_has_pictures_for_its_whole_life() {
+        let image = |size: usize| Image { width: size, pixels: vec![1; size * size] };
+        let pool = Pool {
+            small: (0..164).map(|_| image(8)).collect(),
+            large: (0..103).map(|_| image(16)).collect(),
+            huge: (0..18).map(|_| image(32)).collect(),
+            shells: (0..24).map(|_| image(16)).collect(),
+            palette: Palette::grey(),
+            sheets: BTreeMap::new(),
+        };
+        use SightKind::*;
+        for kind in [Spark, Hit, Clang, Burst, Blast, Node, Twinkle, Glint, Puff, Return] {
+            for age in 0..kind.life() {
+                assert!(pool.sight(&Sight { x: 0, y: 0, kind, age }).is_some(), "{kind:?} {age}");
+            }
+        }
+        for value in [5, 10] {
+            assert!(pool.coin(&Coin { x: 0, y: 0, value, ticks: 100 }).is_some());
+        }
+    }
+}

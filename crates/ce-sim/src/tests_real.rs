@@ -32,12 +32,13 @@ fn strikes(w: &World, from: &Actor, dir: Dir8) -> Option<Shot> {
     let close = (0..=tuning::MUZZLE).map(|d| (cx + dx * d, cy + dy * d));
     let flight = (1..i32::from(tuning::BULLET_LIFE)).map(|n| tuning::MUZZLE + n * tuning::BULLET_SPEED);
     for (x, y) in close.chain(flight.map(|d| (cx + dx * d, cy + dy * d))) {
-        if w.map.stops_shot(x, y, from.height) {
+        let wall = w.map.stops_shot(x, y, from.height);
+        if let Some(i) = w.monsters.iter().position(|m| m.event != 0 && !(wall && m.moves()) && m.is_hit(x, y)) {
+            return Some(Shot::Monster(i));
+        }
+        if wall {
             let target = w.scenery.target(&w.map, x, y, from.height);
             return target.map(|_| Shot::Scenery(x.div_euclid(16), y.div_euclid(16)));
-        }
-        if let Some(i) = w.monsters.iter().position(|m| m.event != 0 && m.is_hit(x, y)) {
-            return Some(Shot::Monster(i));
         }
         if let Some(i) = w.nodes.iter().position(|n| n.is_hit(x, y)) {
             return Some(Shot::Node(i));
@@ -135,10 +136,7 @@ fn plays_through(mut w: World, mut seed: u32, careful: bool) -> bool {
                         w.hit_target(target);
                     }
                 }
-                Shot::Monster(i) => {
-                    w.monsters[i].health = 0;
-                    w.bury();
-                }
+                Shot::Monster(i) => w.monsters[i].health = 0,
             }
         } else if let Some(at) = c.treads.get(n - c.shots.len()) {
             w.players[0].body = at.clone();
@@ -151,6 +149,7 @@ fn plays_through(mut w: World, mut seed: u32, careful: bool) -> bool {
                 w.leave(0, dir);
             }
         }
+        w.bury();
     }
     false
 }
@@ -172,4 +171,54 @@ fn real_levels_can_be_played_through() {
     }
     // Their gates wait for monsters that dens send out, and for the last boss (stage 4c).
     assert_eq!(never, ['O', 'P']);
+}
+
+/// What the monsters do to someone who walks and shoots like the computer's character,
+/// and how long a tick takes at its worst.
+#[test]
+#[ignore]
+fn monsters_on_real_levels() {
+    let dir = std::env::var_os("CHAOS_DATA").expect("set CHAOS_DATA");
+    let data = ce_data::GameData::open(std::path::Path::new(&dir)).unwrap();
+    let mut slowest = std::time::Duration::ZERO;
+    for letter in 'A'..='P' {
+        let (level, contents) = (data.level(letter).unwrap(), data.contents(letter).unwrap());
+        let mut lines = Vec::new();
+        for (n, object) in contents.objects.iter().enumerate().filter(|(_, o)| o.kind != NODE && o.health > 0) {
+            // Someone stands near each monster in turn and fights it.
+            let mut w = World::open(&level, letter, contents.clone(), 0);
+            w.add_player(Control::Partner);
+            w.set_party(Party::new([25, 25], 3));
+            w.set_weapon(0, data.weapon(4).unwrap());
+            w.set_weapon(1, data.weapon(0).unwrap());
+            let Some(at) = w.monsters.iter().find(|m| (m.body.x - i32::from(object.x)).abs() < 24 && (m.body.y - i32::from(object.y)).abs() < 40) else {
+                continue;
+            };
+            let mut place = at.body.clone();
+            for dir in [Dir8::S, Dir8::SE, Dir8::W, Dir8::N] {
+                place.walk(&w.map, dir, 40);
+            }
+            w.map.settle(&mut place);
+            for p in &mut w.players {
+                p.body = place.clone();
+            }
+            let before = w.monsters.len();
+            let mut deaths = 0;
+            for _ in 0..500 {
+                let mut inputs = [partner::think(&w, 0), partner::think(&w, 1)];
+                inputs[0].walk = None;
+                let start = std::time::Instant::now();
+                let lives = w.players[0].lives;
+                w.step(&inputs);
+                slowest = slowest.max(start.elapsed());
+                deaths += u8::from(w.players[0].lives < lives);
+                for m in w.monsters.iter().filter(|m| m.moves()) {
+                    assert!(w.map.fits(&m.body).is_some(), "{letter} {n}: {m:?} is stuck in something");
+                }
+            }
+            lines.push((object.kind, before - w.monsters.len(), deaths, w.players[0].health));
+        }
+        println!("{letter}: {lines:?}");
+    }
+    println!("slowest tick {slowest:?}");
 }

@@ -3,10 +3,13 @@
 A new program for playing the Amiga CD32 version of The Chaos Engine.
 You supply your own game files; none are included here.
 
-So far (stage 4b of 6): one or two players, with a computer partner, open the
+So far (first half of stage 4c, of 6): one or two players, with a computer partner, open the
 way with triggers, keys and switches, activate nodes and leave for the next
-level. Pickups, lives, score and the original status panel work. Levels A to N
-can be finished. O and P need monsters that come later. There is no shop, sound
+level. Pickups, lives, score and the original status panel work. Every
+monster placed on a level is there, each character has their own weapon, and
+there are effects for hits, kills, nodes and pickups. Levels A to N can be
+finished. O and P need the monsters that come out of dens, which are not in yet;
+K and N are nearly empty without them. There is no shop, sound
 or menu yet.
 
 ## Run
@@ -44,13 +47,15 @@ until your partner touches a Death Zone token, falls too, or finishes the level;
 coming back costs a life. Playing alone, you go straight back to the last token,
 or the start; if you have no lives, you take one of the computer's. When nobody has a life left, press fire for a new game. Starting
 the level again costs nothing. Special power is counted by the six marks on the
-panel, but there is no use for it yet. Weapon power-ups and special abilities
-stay on the floor for now.
+panel, but there is no use for it yet. Special abilities stay on the floor for now.
+
+Monsters leave coins, which go after about three seconds. Weapon power-ups make your
+own weapon stronger and are kept, even after a fall. Your shots do not hurt your
+partner. While you flicker you cannot be hurt.
 
 A second character is always with you: the computer plays it until someone
 joins. It leaves extra lives and special power for you, and food unless it is
-hurt. Two people share one screen and cannot walk further apart than it. Every
-monster is a lizard man for now.
+hurt. Two people share one screen and cannot walk further apart than it.
 
 ## Building
 

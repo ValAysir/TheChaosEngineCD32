@@ -572,9 +572,9 @@ impl Monster {
         vec![(image, (x, y))]
     }
 
-    /// Where fire is about to come out of the floor.
-    pub fn smoulders(&self) -> Option<(i32, i32)> {
-        (self.kind == FIRE && self.awake && self.wait < 24).then(|| self.body.centre())
+    /// Where fire is about to come out of the floor, and in how many ticks.
+    pub fn smoulders(&self) -> Option<((i32, i32), u16)> {
+        (self.kind == FIRE && self.awake && self.wait < 24).then(|| (self.body.centre(), self.wait))
     }
 
     pub(crate) fn words(&self) -> impl Iterator<Item = i64> {

@@ -1,4 +1,5 @@
 mod compose;
+mod effects;
 mod input;
 mod panel;
 mod scale;
@@ -10,15 +11,18 @@ use ce_data::level::Level;
 use ce_data::panel::Panel;
 use ce_data::{GameData, Palette, CHARACTERS};
 use compose::{Drawn, HEIGHT, WIDTH};
+use effects::Pool;
 use ce_sim::{partner, Control, Input, Party, World};
 use seats::{next_character, Device, Seats};
 use input::{dir8, Pads};
 use panel::Status;
+use ce_data::weapons::Volley;
 use sdl3::event::Event;
 use sdl3::gamepad::{Axis, Button};
 use sdl3::keyboard::{Keycode, Scancode};
 use sdl3::pixels::{Color, PixelFormat};
 use sdl3::render::{FRect, ScaleMode};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
@@ -31,8 +35,8 @@ const READY_TICKS: u32 = 50;
 /// Node images: shut, then the first of four as it opens up.
 const NODE_SHUT: usize = 0;
 const NODE_OPEN: usize = 3;
-/// First of the eight shots among the small images, clockwise from up.
-const SHOTS: usize = 40;
+/// The mortar's shots come from its own pictures.
+const MORTAR: u16 = 13;
 const WHITE: Palette = Palette([0xFF_FFFF; 16]);
 const USAGE: &str = "usage: ce-app --data <CD32 data folder>   (or set CHAOS_DATA)";
 
@@ -42,6 +46,7 @@ struct Look {
     palette: Palette,
     face: Image,
     stamina: u8,
+    weapon: Vec<Volley>,
 }
 
 /// Everything shown for the current level and characters.
@@ -51,12 +56,9 @@ struct Scene {
     level: Level,
     tiles: Vec<Tile>,
     looks: [Look; 2],
-    monster: Vec<Sprite>,
-    monster_pal: Palette,
     contents: Contents,
     nodes: Vec<Image>,
-    small: Vec<Image>,
-    things_pal: Palette,
+    pool: Pool,
     tile_pal: Palette,
     panel: Panel,
     panel_pals: [Palette; 2],
@@ -78,20 +80,26 @@ impl Scene {
                 palette: data.sprite_palette(letter as char, character)?,
                 face: data.face(character)?,
                 stamina: data.stamina(character)?,
+                weapon: data.weapon(character)?,
             })
         };
         let looks = [look(characters[0])?, look(characters[1])?];
         let level = data.level(letter as char)?;
-        let (monster, monster_pal) = data.monster(letter as char)?;
-        if monster.is_empty() {
-            return Err("the monster file holds no sprites".into());
-        }
         let contents = data.contents(letter as char)?;
-        let (nodes, small) = (data.nodes()?, data.small()?);
-        if nodes.len() <= NODE_OPEN + 3 || small.len() < SHOTS + 8 {
-            return Err("the node or bullet file is too short".into());
+        let nodes = data.nodes()?;
+        if nodes.len() <= NODE_OPEN + 3 {
+            return Err("the node file is too short".into());
         }
-        let things_pal = data.things_palette(letter as char)?;
+        let mut sheets = BTreeMap::new();
+        let kinds: BTreeSet<u16> = contents.objects.iter().map(|o| o.kind).chain([MORTAR]).collect();
+        for kind in kinds {
+            if let Some(sheet) = data.sheet(letter as char, kind)? {
+                sheets.insert(kind, sheet);
+            }
+        }
+        let (large, huge) = data.bursts()?;
+        let palette = data.things_palette(letter as char)?;
+        let pool = Pool { small: data.small()?, large, huge, shells: data.shells()?, palette, sheets };
         let tiles = data.tiles(letter as char)?;
         let tile_pal = data.tile_palette(letter as char)?;
         Ok(Scene {
@@ -100,12 +108,9 @@ impl Scene {
             level,
             tiles,
             looks,
-            monster,
-            monster_pal,
             contents,
             nodes,
-            small,
-            things_pal,
+            pool,
             tile_pal,
             panel: data.panel()?,
             panel_pals: data.panel_palettes(letter as char)?,
@@ -120,7 +125,45 @@ impl Scene {
         // The second character is always there; the computer has it until someone joins.
         world.add_player(Control::Partner);
         world.set_party(party);
+        for (i, look) in self.looks.iter().enumerate() {
+            world.set_weapon(i, look.weapon.clone());
+        }
         world
+    }
+
+    /// Everything on the level that is not scenery.
+    fn things(&self, world: &World) -> Vec<Drawn<'_>> {
+        let pool = &self.pool;
+        let mut drawn: Vec<Drawn> = Vec::new();
+        for monster in world.monsters() {
+            if let Some(sheet) = pool.sheets.get(&monster.kind) {
+                let palette = if monster.hurt > 0 { &WHITE } else { &sheet.palette };
+                let pictures = monster.pictures().into_iter();
+                drawn.extend(pictures.filter_map(|(n, at)| Some(Drawn::image(sheet.images.get(n)?, at, palette))));
+            }
+            drawn.extend(monster.smoulders().and_then(|(at, wait)| pool.smoulder(at, wait)));
+        }
+        for node in world.nodes() {
+            let index = if node.active() { NODE_OPEN + node.raised() } else { NODE_SHUT };
+            drawn.push(Drawn::image(&self.nodes[index], (node.x, node.y), &pool.palette));
+        }
+        drawn.extend(world.coins().iter().filter_map(|c| pool.coin(c)));
+        for (player, look) in world.players().iter().zip(&self.looks) {
+            // Anyone who cannot be hurt just now flickers.
+            if !player.standing() || player.hurt == 0 && player.immune / 3 % 2 == 1 {
+                continue;
+            }
+            let body = &player.body;
+            // The flash frames are standing poses, so only use them when standing.
+            let index = body.frame(player.flash() && body.walking_ticks == 0);
+            let sprite = look.sprites.get(index).unwrap_or(&look.sprites[0]);
+            let palette = if player.hurt > 0 { &WHITE } else { &look.palette };
+            drawn.push(Drawn::sprite(sprite, (body.x, body.y), palette));
+            drawn.extend(pool.flash(player).filter(|_| player.flash()));
+        }
+        drawn.extend(world.bullets().iter().flat_map(|b| pool.shot(b)));
+        drawn.extend(world.sights().iter().filter_map(|s| pool.sight(s)));
+        drawn
     }
 
     /// For a new game.
@@ -270,6 +313,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     for (i, look) in next.looks.iter().enumerate() {
                         world.set_most(i, look.stamina);
+                        world.set_weapon(i, look.weapon.clone());
                     }
                     scene = next;
                 }
@@ -343,32 +387,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             println!("level {}", exit.level);
         }
 
-        let mut drawn: Vec<Drawn> = world
-            .monsters()
-            .iter()
-            .map(|m| {
-                let sprite = scene.monster.get(m.frame()).unwrap_or(&scene.monster[0]);
-                Drawn::sprite(sprite, (m.body.x, m.body.y), &scene.monster_pal)
-            })
-            .collect();
-        for node in world.nodes() {
-            let index = if node.active() { NODE_OPEN + node.raised() } else { NODE_SHUT };
-            drawn.push(Drawn::image(&scene.nodes[index], (node.x, node.y), &scene.things_pal));
-        }
-        for bullet in world.bullets() {
-            let image = &scene.small[SHOTS + bullet.dir.index()];
-            drawn.push(Drawn::image(image, (bullet.x - 4, bullet.y - 4), &scene.things_pal));
-        }
-        for (player, look) in world.players().iter().zip(&scene.looks) {
-            if !player.standing() {
-                continue;
-            }
-            let body = &player.body;
-            // The flash frames are standing poses, so only use them when standing.
-            let index = body.frame(player.flash() && body.walking_ticks == 0);
-            let sprite = look.sprites.get(index).unwrap_or(&look.sprites[0]);
-            drawn.push(Drawn::sprite(sprite, (body.x, body.y), &look.palette));
-        }
+        let mut drawn = scene.things(&world);
         let view = world.view();
         let cells = |x, y| (world.map().cell(x, y), world.floor(x, y));
         compose::frame(cells, &scene.tiles, &scene.tile_pal, view, &mut drawn, &mut frame);
