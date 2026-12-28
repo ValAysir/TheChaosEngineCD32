@@ -34,8 +34,13 @@ impl<T> Pads<T> {
         self.0.remove(&id);
     }
 
-    pub fn values(&self) -> impl Iterator<Item = &T> {
-        self.0.values()
+    /// Oldest connection first.
+    pub fn iter(&self) -> impl Iterator<Item = (u32, &T)> {
+        self.0.iter().map(|(&id, pad)| (id, pad))
+    }
+
+    pub fn first(&self) -> Option<u32> {
+        self.0.keys().next().copied()
     }
 }
 
@@ -59,8 +64,8 @@ mod tests {
         let mut pads = Pads::default();
         pads.insert(1, "first");
         pads.remove(1);
-        assert_eq!(pads.values().count(), 0);
+        assert_eq!(pads.iter().count(), 0);
         pads.insert(2, "replugged");
-        assert_eq!(pads.values().collect::<Vec<_>>(), [&"replugged"]);
+        assert_eq!(pads.iter().collect::<Vec<_>>(), [(2, &"replugged")]);
     }
 }

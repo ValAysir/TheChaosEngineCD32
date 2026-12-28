@@ -465,3 +465,14 @@ fn partner_does_not_hold_a_human_back() {
     }
     assert_eq!(w.players()[0].body.x, x + 600);
 }
+
+#[test]
+fn a_far_off_partner_is_brought_back_when_someone_takes_over() {
+    let mut w = World::new(field(), at_cell(10, 20));
+    w.add_player(Control::Partner);
+    for _ in 0..300 {
+        w.step(&[go(Dir8::E)]);
+    }
+    w.set_control(1, Control::Human);
+    assert!((w.players()[1].body.x - w.players()[0].body.x).abs() <= 24);
+}

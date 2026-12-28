@@ -3,6 +3,7 @@
 use ce_data::gfx::{Sprite, Tile};
 use ce_data::level::Level;
 use ce_data::Palette;
+use ce_sim::tuning::PLAYER_HEALTH;
 
 /// The original's visible area is not yet verified.
 pub const WIDTH: usize = 320;
@@ -60,6 +61,22 @@ pub fn dot(view: (i32, i32), at: (i32, i32), out: &mut [u32]) {
     }
 }
 
+const BAR: u32 = 0x40_E040;
+const BAR_EMPTY: u32 = 0x60_2020;
+
+/// A health bar in the top left (`player` 0) or top right corner.
+pub fn health_bar(player: usize, health: u8, out: &mut [u32]) {
+    const PER_POINT: usize = 3;
+    let full = usize::from(PLAYER_HEALTH) * PER_POINT;
+    let left = if player == 0 { 4 } else { WIDTH - 4 - full };
+    for y in 4..8 {
+        for x in 0..full {
+            let filled = x < usize::from(health) * PER_POINT;
+            out[y * WIDTH + left + x] = if filled { BAR } else { BAR_EMPTY };
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -106,6 +123,17 @@ mod tests {
         dot((0, 0), (-40, 500), &mut out);
         assert_eq!(out[0], 0xFF_FFFF);
         assert_eq!(out.iter().filter(|&&p| p != 0).count(), 4);
+    }
+
+    #[test]
+    fn health_bars_are_drawn() {
+        let mut out = vec![0; WIDTH * HEIGHT];
+        health_bar(0, 20, &mut out);
+        health_bar(1, 10, &mut out);
+        let row = &out[5 * WIDTH..6 * WIDTH];
+        assert_eq!(row.iter().filter(|&&p| p == BAR).count(), 60 + 30);
+        assert_eq!(row.iter().filter(|&&p| p == BAR_EMPTY).count(), 30);
+        assert_eq!((row[4], row[WIDTH - 5]), (BAR, BAR_EMPTY));
     }
 
     #[test]

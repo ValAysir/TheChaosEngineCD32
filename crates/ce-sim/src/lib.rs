@@ -74,8 +74,12 @@ impl World {
     }
 
     pub fn set_control(&mut self, index: usize, control: Control) {
-        if let Some(player) = self.players.get_mut(index) {
-            player.control = control;
+        let Some(player) = self.players.get_mut(index) else {
+            return;
+        };
+        player.control = control;
+        if control == Control::Human {
+            self.gather(index);
         }
     }
 
@@ -120,6 +124,18 @@ impl World {
             }
         }
         self.hurt_and_revive();
+    }
+
+    /// Brings a newcomer within a screen of the others.
+    fn gather(&mut self, i: usize) {
+        let here = (self.players[i].body.x, self.players[i].body.y);
+        let Some(other) = self.anchor(Some(i)).filter(|p| p.control == Control::Human) else {
+            return;
+        };
+        let there = (other.body.x, other.body.y);
+        if !view::keeps_together(there, here, there) {
+            self.players[i].body = player::beside(&self.map, &other.body);
+        }
     }
 
     /// The first person still playing, else anyone still playing; to appear beside.

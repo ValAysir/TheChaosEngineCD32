@@ -21,17 +21,21 @@ Or set `CHAOS_DATA` to that folder and leave `--data` off.
 | Turn without moving | right stick | |
 | Fire the way you face (moving or standing) | R2 / right trigger, or A | Z |
 | Hold facing, to strafe | left shoulder or left trigger | X |
-| Previous / next level | Back / Start | `[` `]` |
-| Change character | top face button (Y on Xbox) | C |
+| Join or leave as player 2 | Start on a second controller | Enter (when player 1 has a controller) |
+| Change character | top face button (Y on Xbox) | C; V for player 2 |
+| Change level | Back (next) | `[` `]` |
 | Full screen | | F11 |
 | Quit | | Esc |
 
 Bullets are drawn as plain dots for now: the original bullet graphics
 (`SP8X8.BIN`) are not decoded yet.
 
-On level A you can fight the lizard men. Health is shown in the window title;
-at zero the level starts again. The start position is chosen by hand, only one
-kind of monster is used, and other levels borrow it.
+On level A you can fight the lizard men. A second character is always with you:
+the computer plays it until someone joins. Two people share one screen and
+cannot walk further apart than it. Health bars are in the top corners. A
+character at zero health returns after three seconds; the level restarts only
+if both are down. The start position is chosen by hand, only one kind of
+monster is used, and other levels borrow it.
 
 ## Building
 
