@@ -5,8 +5,10 @@ pub mod gfx;
 pub mod level;
 pub mod palette;
 pub mod rnc;
+pub mod spawn;
 
 pub use error::DataError;
+use spawn::Spawn;
 use gfx::{Sprite, Tile};
 use level::Level;
 pub use palette::Palette;
@@ -22,6 +24,8 @@ const PROGRAM_PACKED_AT: usize = 628;
 const LAST_LEVEL_PALETTE: u8 = 41;
 /// Palette bank of each character, in `CHARACTERS` order.
 const CHARACTER_BANKS: [u8; 6] = [6, 8, 5, 4, 1, 7];
+/// The one monster drawn so far, and its colour bank (from the program's file table).
+const MONSTER: (&str, u8) = ("LIZMAN", 15);
 /// File stems of the six characters.
 pub const CHARACTERS: [&str; 6] = ["NAVVIE", "THUG", "MERCENRY", "GENTLMAN", "BRIGAND", "PREACHER"];
 
@@ -30,7 +34,7 @@ fn required_files() -> impl Iterator<Item = String> {
         .map(|l| format!("{l}1CHAOS.CAS"))
         .chain((1..=6).map(|n| format!("LEV{n}BAK.BIN")))
         .chain(CHARACTERS.iter().map(|c| format!("{c}.BIN")))
-        .chain(std::iter::once(PROGRAM.to_owned()))
+        .chain([format!("{}.BIN", MONSTER.0), PROGRAM.to_owned()])
 }
 
 pub struct GameData {
@@ -116,6 +120,20 @@ impl GameData {
             n => n,
         };
         palette::from_program(self.program()?, index, bank).map_err(|e| Self::named(PROGRAM, e))
+    }
+
+    pub fn spawns(&self, letter: char) -> Result<Vec<Spawn>, DataError> {
+        spawn::parse(&self.level(letter)?).map_err(|e| Self::named(&format!("{letter}1CHAOS.CAS"), e))
+    }
+
+    /// Where the player begins, in cells. Chosen by hand: where the game keeps it is not yet known.
+    pub fn start(&self, letter: char) -> Option<(u16, u16)> {
+        (letter == 'A').then_some((11, 73))
+    }
+
+    /// Walking frames (four for each of eight directions) and colours of a monster.
+    pub fn monster(&self, letter: char) -> Result<(Vec<Sprite>, Palette), DataError> {
+        Ok((self.sprites(MONSTER.0)?, self.palette(letter, MONSTER.1)?))
     }
 
     fn program(&self) -> Result<&[u8], DataError> {

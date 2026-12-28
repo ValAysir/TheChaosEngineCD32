@@ -35,4 +35,18 @@ high byte with 0x38):
 | 4, 7 | open |
 
 Sections 2-5 each start with u16 record count and u16 record size.
-Unknown: what sections 1-6 mean.
+## Level section 2: placements
+
+62-byte records. Word 0 = x cell, word 1 = y cell, word 6 = kind (meaning not
+decoded). Checked by drawing them on levels A: they sit on spawn holes, rock
+dens and open ground.
+
+## Program file table
+
+Before each file name near byte 98200 of the unpacked program: u16 width in
+words?, u16 sprite count, u16 id, u8 colour bank, u8 colour bank. The counts
+and banks match the files checked (characters 49 frames; `LIZMAN` 32, bank 15).
+`LIZMAN.BIN` holds four walk frames for each direction, in the order N, NE, E,
+SE, S, SW, W, NW.
+
+Unknown: the player start position; sections 1 and 3-6.

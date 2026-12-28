@@ -98,3 +98,19 @@ fn reads_real_level_sections() {
     let e = Level::parse(&read("E1CHAOS.CAS")).unwrap();
     assert!((0..e.height).any(|y| (0..e.width).any(|x| e.cell(x, y).unwrap().kind == 2)));
 }
+
+#[test]
+#[ignore]
+fn places_the_start_and_monsters_of_level_a() {
+    let data = GameData::open(&data_dir()).unwrap();
+    let level = data.level('A').unwrap();
+    let spawns = data.spawns('A').unwrap();
+    assert_eq!(spawns.len(), 30);
+    assert!(spawns.iter().all(|s| level.cell(s.x, s.y).is_some()));
+    assert!(spawns.iter().filter(|s| level.cell(s.x, s.y).unwrap().kind == 0).count() >= 15);
+    let (x, y) = data.start('A').unwrap();
+    for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+        assert_eq!(level.cell(x + dx, y + dy).unwrap().kind, 0);
+    }
+    assert_eq!(data.monster('A').unwrap().0.len(), 32);
+}
