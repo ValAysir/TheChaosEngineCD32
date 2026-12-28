@@ -102,18 +102,6 @@ fn reads_real_level_sections() {
 
 #[test]
 #[ignore]
-fn places_the_start_and_monsters_of_level_a() {
-    let data = GameData::open(&data_dir()).unwrap();
-    let level = data.level('A').unwrap();
-    let spawns = data.spawns('A').unwrap();
-    assert_eq!(spawns.len(), 30);
-    assert!(spawns.iter().all(|s| level.cell(s.x, s.y).is_some()));
-    assert!(spawns.iter().filter(|s| level.cell(s.x, s.y).unwrap().kind == 0).count() >= 15);
-    assert_eq!(data.monster('A').unwrap().0.len(), 32);
-}
-
-#[test]
-#[ignore]
 fn reads_what_level_a_holds() {
     let data = GameData::open(&data_dir()).unwrap();
     let a = data.contents('A').unwrap();
@@ -125,6 +113,7 @@ fn reads_what_level_a_holds() {
     let gates: Vec<_> = a.changes.iter().filter(|c| matches!(c.when, When::Nodes { .. })).collect();
     assert_eq!(gates.len(), 1);
     assert_eq!(gates[0].when, When::Nodes { needed: 3, exit: 0 });
+    assert_eq!(data.monster('A').unwrap().0.len(), 32);
     assert_eq!((data.nodes().unwrap().len(), data.small().unwrap().len()), (12, 164));
 }
 

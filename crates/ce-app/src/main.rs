@@ -3,13 +3,12 @@ mod input;
 mod scale;
 mod seats;
 
-use ce_data::gfx::{Sprite, Tile};
+use ce_data::contents::Contents;
+use ce_data::gfx::{Image, Sprite, Tile};
 use ce_data::level::Level;
-use ce_data::spawn::Spawn;
 use ce_data::{GameData, Palette, CHARACTERS};
 use compose::{Drawn, HEIGHT, WIDTH};
-use ce_sim::tuning::BOX;
-use ce_sim::{partner, Control, Input, Map, World};
+use ce_sim::{partner, Control, Input, World};
 use seats::{next_character, Device, Seats};
 use input::{dir8, Pads};
 use sdl3::event::Event;
@@ -24,6 +23,11 @@ use std::time::{Duration, Instant};
 /// PAL update rate.
 const TICK: Duration = Duration::from_millis(20);
 const TRIGGER: i16 = 8000;
+/// Node images: shut, then the first of four as it opens up.
+const NODE_SHUT: usize = 0;
+const NODE_OPEN: usize = 3;
+/// First of the eight shots among the small images, clockwise from up.
+const SHOTS: usize = 40;
 const USAGE: &str = "usage: ce-app --data <CD32 data folder>   (or set CHAOS_DATA)";
 
 /// One character's graphics on the current level.
@@ -41,8 +45,10 @@ struct Scene {
     looks: [Look; 2],
     monster: Vec<Sprite>,
     monster_pal: Palette,
-    spawns: Vec<Spawn>,
-    start: Option<(u16, u16)>,
+    contents: Contents,
+    nodes: Vec<Image>,
+    small: Vec<Image>,
+    things_pal: Palette,
     tile_pal: Palette,
 }
 
@@ -62,31 +68,35 @@ impl Scene {
         if monster.is_empty() {
             return Err("the monster file holds no sprites".into());
         }
-        let spawns = data.spawns(letter as char)?;
-        let start = data.contents(letter as char)?.starts.first().map(|&(x, y)| (x / 16, y / 16));
+        let contents = data.contents(letter as char)?;
+        let (nodes, small) = (data.nodes()?, data.small()?);
+        if nodes.len() <= NODE_OPEN + 3 || small.len() < SHOTS + 8 {
+            return Err("the node or bullet file is too short".into());
+        }
+        let things_pal = data.things_palette(letter as char)?;
         let tiles = data.tiles(letter as char)?;
         let tile_pal = data.tile_palette(letter as char)?;
-        Ok(Scene { letter, characters, level, tiles, looks, monster, monster_pal, spawns, start, tile_pal })
+        Ok(Scene {
+            letter,
+            characters,
+            level,
+            tiles,
+            looks,
+            monster,
+            monster_pal,
+            contents,
+            nodes,
+            small,
+            things_pal,
+            tile_pal,
+        })
     }
 
-    /// A new world: both characters at the start, monsters where the level puts them.
-    fn world(&self) -> World {
-        let map = Map::from_level(&self.level);
-        let (x, y) = self
-            .start
-            .map(|(x, y)| (x.into(), y.into()))
-            .or_else(|| map.open_start())
-            .unwrap_or_default();
-        let open = |x: u16, y: u16| self.level.cell(x, y).is_some_and(|c| c.kind == 0);
-        let place = |x: i32, y: i32| (x * 16 - BOX.0, y * 16 - BOX.1);
-        let mut world = World::new(map, place(x, y));
+    /// A new world, with both characters coming in by this entrance.
+    fn world(&self, entrance: usize) -> World {
+        let mut world = World::open(&self.level, self.letter as char, self.contents.clone(), entrance);
         // The second character is always there; the computer has it until someone joins.
         world.add_player(Control::Partner);
-        // Spots under rocks are closed to walkers, so nothing is put there yet.
-        for spawn in self.spawns.iter().filter(|s| open(s.x, s.y)) {
-            let (x, y) = place(spawn.x.into(), spawn.y.into());
-            world.add_monster(x, y);
-        }
         world
     }
 }
@@ -122,7 +132,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Read the data before opening a window, so a bad folder fails with just a message.
     let data = GameData::open(&data_dir()?)?;
     let mut scene = Scene::load(&data, b'A', [0, 1])?;
-    let mut world = scene.world();
+    let mut world = scene.world(0);
     let mut seats = Seats::default();
 
     let sdl = sdl3::init()?;
@@ -210,7 +220,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             match Scene::load(&data, letter, characters) {
                 Ok(next) => {
                     if next.letter != scene.letter {
-                        world = next.world();
+                        world = next.world(0);
                         world.set_control(1, control(&seats));
                         println!("level {}", next.letter as char);
                     }
@@ -257,16 +267,30 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             world.step(&inputs);
             owed -= TICK;
         }
+        if let Some(exit) = world.finished() {
+            // Stops here if the next level cannot be read.
+            scene = Scene::load(&data, exit.level as u8, scene.characters)?;
+            world = scene.world(exit.entrance.into());
+            world.set_control(1, control(&seats));
+            println!("level {}", exit.level);
+        }
 
         let mut drawn: Vec<Drawn> = world
             .monsters()
             .iter()
-            .map(|m| Drawn {
-                sprite: scene.monster.get(m.frame()).unwrap_or(&scene.monster[0]),
-                pos: (m.body.x, m.body.y),
-                palette: &scene.monster_pal,
+            .map(|m| {
+                let sprite = scene.monster.get(m.frame()).unwrap_or(&scene.monster[0]);
+                Drawn::sprite(sprite, (m.body.x, m.body.y), &scene.monster_pal)
             })
             .collect();
+        for node in world.nodes() {
+            let index = if node.active() { NODE_OPEN + node.raised() } else { NODE_SHUT };
+            drawn.push(Drawn::image(&scene.nodes[index], (node.x, node.y), &scene.things_pal));
+        }
+        for bullet in world.bullets() {
+            let image = &scene.small[SHOTS + bullet.dir.index()];
+            drawn.push(Drawn::image(image, (bullet.x - 4, bullet.y - 4), &scene.things_pal));
+        }
         for (player, look) in world.players().iter().zip(&scene.looks) {
             if !player.standing() {
                 continue;
@@ -275,13 +299,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             // The flash frames are standing poses, so only use them when standing.
             let index = body.frame(player.flash() && body.walking_ticks == 0);
             let sprite = look.sprites.get(index).unwrap_or(&look.sprites[0]);
-            drawn.push(Drawn { sprite, pos: (body.x, body.y), palette: &look.palette });
+            drawn.push(Drawn::sprite(sprite, (body.x, body.y), &look.palette));
         }
         let view = world.view();
-        compose::frame(&scene.level, &scene.tiles, &scene.tile_pal, view, &mut drawn, &mut frame);
-        for bullet in world.bullets() {
-            compose::dot(view, (bullet.x, bullet.y), &mut frame);
-        }
+        let cells = |x, y| (world.map().cell(x, y), world.floor(x, y));
+        compose::frame(cells, &scene.tiles, &scene.tile_pal, view, &mut drawn, &mut frame);
+        compose::nodes_left(world.nodes_left(), &scene.small, &scene.things_pal, &mut frame);
         for (i, player) in world.players().iter().enumerate() {
             compose::health_bar(i, if player.standing() { player.health } else { 0 }, &mut frame);
         }

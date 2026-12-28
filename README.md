@@ -3,10 +3,11 @@
 A new program for playing the Amiga CD32 version of The Chaos Engine.
 You supply your own game files; none are included here.
 
-So far (stage 3 of 6): one or two players can walk any level with walls and
-heights, aim and shoot, and fight monsters, with a computer partner filling the
-second seat when only one person plays. There are no items, exits, sound or
-menus yet.
+So far (stage 4a of 6): one or two players, with a computer partner, start where
+the original starts, open the way with triggers, keys and switches, activate
+nodes, and leave by the exit for the next level. Levels A to N can be finished.
+O and P need monsters that come later. There is no treasure counting, status
+panel, shop, sound or menus yet.
 
 ## Run
 
@@ -28,15 +29,17 @@ Or set `CHAOS_DATA` to that folder and leave `--data` off.
 | Full screen | | F11 |
 | Quit | | Esc |
 
-Bullets are drawn as plain dots for now: the original bullet graphics
-(`SP8X8.BIN`) are not decoded yet.
+Shoot a node until it opens up. The number at the top is how many are still
+needed before the next exit opens; walk into the open doorway to leave. Some
+doorways lead to another part of the same level. Keys and hidden trigger spots
+change the scenery, and some blocks are switches to shoot. Coins and other
+pickups are shown but cannot be collected yet.
 
-On level A you can fight the lizard men. A second character is always with you:
-the computer plays it until someone joins. Two people share one screen and
-cannot walk further apart than it. Health bars are in the top corners. A
-character at zero health returns after three seconds; the level restarts only
-if both are down. The start position is chosen by hand, only one kind of
-monster is used, and other levels borrow it.
+A second character is always with you: the computer plays it until someone
+joins. Two people share one screen and cannot walk further apart than it. Health
+bars are in the top corners. A character at zero health returns after three
+seconds; the level starts again only if both are down. Every monster is a lizard
+man for now.
 
 ## Building
 

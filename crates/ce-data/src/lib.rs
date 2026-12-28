@@ -6,12 +6,10 @@ pub mod gfx;
 pub mod level;
 pub mod palette;
 pub mod rnc;
-pub mod spawn;
 
 pub use error::DataError;
 use contents::Contents;
 use gfx::{Image, Sprite, Tile};
-use spawn::Spawn;
 use level::Level;
 pub use palette::Palette;
 use std::cell::OnceCell;
@@ -175,10 +173,6 @@ impl GameData {
             n => n,
         };
         palette::from_program(self.program()?, index, bank).map_err(|e| Self::named(PROGRAM, e))
-    }
-
-    pub fn spawns(&self, letter: char) -> Result<Vec<Spawn>, DataError> {
-        spawn::parse(&self.level(letter)?).map_err(|e| Self::named(&format!("{letter}1CHAOS.CAS"), e))
     }
 
     /// Walking frames (four for each of eight directions) and colours of a monster.

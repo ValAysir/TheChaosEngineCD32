@@ -253,6 +253,11 @@ impl Scenery {
         .unwrap_or(0)
     }
 
+    /// The map without its pickups.
+    pub fn floor(&self, x: i32, y: i32) -> Option<u16> {
+        self.bare.cell(x, y)
+    }
+
     #[cfg(test)]
     pub fn fired_count(&self) -> usize {
         self.fired.len()

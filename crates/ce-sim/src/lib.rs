@@ -99,6 +99,11 @@ impl World {
         }
     }
 
+    /// What lies under a pickup.
+    pub fn floor(&self, x: i32, y: i32) -> Option<u16> {
+        self.scenery.floor(x, y)
+    }
+
     pub fn nodes(&self) -> &[Node] {
         &self.nodes
     }
