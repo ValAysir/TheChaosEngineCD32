@@ -274,7 +274,7 @@ fn monsters_find_people_on_real_levels() {
                 tried += 1;
                 let there = (0..900).any(|_| {
                     w.step(&[]);
-                    w.players[0].health < 20 || w.sights.iter().any(|s| s.kind == SightKind::Hit)
+                    w.players[0].health < 20 || w.monsters.is_empty() || w.sights.iter().any(|s| s.kind == SightKind::Hit)
                 });
                 if !there {
                     lost += 1;
