@@ -1,0 +1,8 @@
+[package]
+name = "ce-app"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+ce-data = { path = "../ce-data" }
+sdl3 = { version = "0.24", features = ["build-from-source-static"] }
