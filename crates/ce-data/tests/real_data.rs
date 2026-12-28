@@ -140,3 +140,33 @@ fn every_level_holds_together() {
         println!("{letter}: nodes {nodes:?} starts {} exits {}", c.starts.len(), c.exits.len());
     }
 }
+
+#[test]
+#[ignore]
+fn knows_what_pickups_do() {
+    use ce_data::pickups::Effect;
+    let data = GameData::open(&data_dir()).unwrap();
+    let effect = |letter, tile: usize| data.pickup_kinds(letter).unwrap()[tile].effect;
+    assert_eq!((effect('A', 13), effect('A', 15), effect('A', 19)), (Effect::Food(5), Effect::Treasure(5), Effect::Life));
+    assert_eq!((effect('E', 19), effect('E', 10)), (Effect::Treasure(100), Effect::Life));
+    for letter in 'A'..='P' {
+        let kinds = data.pickup_kinds(letter).unwrap();
+        for p in data.contents(letter).unwrap().pickups {
+            let kind = kinds[usize::from(p.cell & 0x1FF) - ce_data::FIRST_PICKUP];
+            assert_ne!(kind.effect, Effect::None, "{letter}: {p:?}");
+        }
+    }
+}
+
+#[test]
+#[ignore]
+fn reads_characters_and_panel() {
+    let data = GameData::open(&data_dir()).unwrap();
+    let stamina: Vec<u8> = (0..6).map(|c| data.stamina(c).unwrap()).collect();
+    // Navvie, Thug, Mercenary, Gentleman, Brigand, Preacher.
+    assert_eq!(stamina, [30, 30, 25, 20, 25, 20]);
+    assert_eq!(data.first_lives().unwrap(), 3);
+    assert_eq!(data.panel().unwrap().digits.len(), 10);
+    assert_eq!(data.face(5).unwrap().pixels.len(), 32 * 24);
+    assert_eq!(data.signs().unwrap().map(|s| (s.width, s.pixels.len())), [(192, 192 * 32), (144, 144 * 32)]);
+}

@@ -9,6 +9,12 @@ pub enum DataError {
     BadLevel,
     #[error("the game program has no palette {index}, bank {bank}")]
     BadPalette { index: u8, bank: u8 },
+    #[error("the pickup table is not where it should be")]
+    BadPickups,
+    #[error("the panel file is too short")]
+    BadPanel,
+    #[error("the settings file has no such entry")]
+    BadSettings,
     #[error("there is no character number {0}")]
     NoSuchCharacter(usize),
     #[error("there is no level {0:?}")]

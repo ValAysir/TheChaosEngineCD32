@@ -5,6 +5,8 @@ mod error;
 pub mod gfx;
 pub mod level;
 pub mod palette;
+pub mod panel;
+pub mod pickups;
 pub mod rnc;
 
 pub use error::DataError;
@@ -12,6 +14,8 @@ use contents::Contents;
 use gfx::{Image, Sprite, Tile};
 use level::Level;
 pub use palette::Palette;
+use panel::Panel;
+use pickups::PickupKind;
 use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -28,6 +32,8 @@ const CHARACTER_BANKS: [u8; 6] = [6, 8, 5, 4, 1, 7];
 const MONSTER: (&str, u8) = ("LIZMAN", 15);
 /// Colour bank of nodes and bullets (from the program's file table).
 const THINGS_BANK: u8 = 10;
+const PANEL_BANK: u8 = 1;
+const SIGNS_BANK: u8 = 9;
 /// Number of the first pickup tile, straight after the scenery.
 pub const FIRST_PICKUP: usize = 0x17C;
 /// Entries of the archive: placed objects from level A, pickup tiles from world 1.
@@ -38,13 +44,18 @@ const LEVEL_TABLE: &str = "LEVSDAT.BIN";
 /// File stems of the six characters.
 pub const CHARACTERS: [&str; 6] = ["NAVVIE", "THUG", "MERCENRY", "GENTLMAN", "BRIGAND", "PREACHER"];
 
+/// Their records in the settings file, by `CHARACTERS` order: there Brigand comes first.
+const RECORDS: [usize; 6] = [3, 4, 1, 2, 0, 5];
+/// The sprite after all the poses is the face for the panel.
+const FACE: usize = 48;
+
 fn required_files() -> impl Iterator<Item = String> {
     LEVELS
         .map(|l| format!("{l}1CHAOS.CAS"))
         .chain((1..=6).map(|n| format!("LEV{n}BAK.BIN")))
         .chain(CHARACTERS.iter().map(|c| format!("{c}.BIN")))
         .chain([format!("{}.BIN", MONSTER.0), PROGRAM.to_owned()])
-        .chain([ARCHIVE, LEVEL_TABLE, "NODES.BIN", "SP8X8.BIN"].map(str::to_owned))
+        .chain([ARCHIVE, LEVEL_TABLE, "NODES.BIN", "SP8X8.BIN", "PANEL.BIN", "GETREADY.BIN"].map(str::to_owned))
 }
 
 pub struct GameData {
@@ -151,6 +162,56 @@ impl GameData {
         gfx::decode_images(&self.file(name)?, width, height).map_err(|e| Self::named(name, e))
     }
 
+    /// What the pickup tiles do, in tile order from `FIRST_PICKUP`.
+    pub fn pickup_kinds(&self, letter: char) -> Result<Vec<PickupKind>, DataError> {
+        check_letter(letter)?;
+        pickups::parse(self.program()?, (letter as usize - 'A' as usize) / 4).map_err(|e| Self::named(PROGRAM, e))
+    }
+
+    /// A character's stamina at the start of the game.
+    pub fn stamina(&self, character: usize) -> Result<u8, DataError> {
+        let record = *RECORDS.get(character).ok_or(DataError::NoSuchCharacter(character))?;
+        let settings = self.file(LEVEL_TABLE)?;
+        let at = long(&settings, long(&settings, 8)? + record * 4)?;
+        settings.get(at + 7).copied().ok_or(DataError::BadSettings)
+    }
+
+    /// Lives that each character starts the game with.
+    pub fn first_lives(&self) -> Result<u8, DataError> {
+        let settings = self.file(LEVEL_TABLE)?;
+        settings.get(long(&settings, 12)? + 17).copied().ok_or(DataError::BadSettings)
+    }
+
+    pub fn panel(&self) -> Result<Panel, DataError> {
+        panel::parse(&self.file("PANEL.BIN")?).map_err(|e| Self::named("PANEL.BIN", e))
+    }
+
+    pub fn panel_palette(&self, letter: char) -> Result<Palette, DataError> {
+        self.palette(letter, PANEL_BANK)
+    }
+
+    /// 32x24, for the panel.
+    pub fn face(&self, character: usize) -> Result<Image, DataError> {
+        let name = CHARACTERS.get(character).ok_or(DataError::NoSuchCharacter(character))?;
+        let sprites = self.sprites(name)?;
+        let face = sprites.get(FACE).ok_or(DataError::NoSuchCharacter(character))?;
+        Ok(Image { width: 32, pixels: face.0[..32 * panel::HEIGHT].to_vec() })
+    }
+
+    /// "GET READY" and "PAUSED", 32 lines high.
+    pub fn signs(&self) -> Result<[Image; 2], DataError> {
+        let name = "GETREADY.BIN";
+        let pieces = gfx::decode_pieces(&self.file(name)?, 48, 32).map_err(|e| Self::named(name, e))?;
+        if pieces.len() < 7 {
+            return Err(Self::named(name, DataError::PartialRecord { what: "signs", len: pieces.len(), record: 7 }));
+        }
+        Ok([gfx::side_by_side(&pieces[..4]), gfx::side_by_side(&pieces[4..7])])
+    }
+
+    pub fn signs_palette(&self, letter: char) -> Result<Palette, DataError> {
+        self.palette(letter, SIGNS_BANK)
+    }
+
     /// Colours of nodes and bullets.
     pub fn things_palette(&self, letter: char) -> Result<Palette, DataError> {
         self.palette(letter, THINGS_BANK)
@@ -195,6 +256,11 @@ impl GameData {
         let name = format!("{name}.BIN");
         gfx::decode_sprites(&self.file(&name)?).map_err(|e| Self::named(&name, e))
     }
+}
+
+fn long(data: &[u8], at: usize) -> Result<usize, DataError> {
+    let b = data.get(at..at + 4).ok_or(DataError::BadSettings)?;
+    Ok(u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as usize)
 }
 
 fn check_letter(letter: char) -> Result<(), DataError> {

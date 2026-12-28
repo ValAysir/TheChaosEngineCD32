@@ -67,6 +67,23 @@ pub fn decode_sprites(data: &[u8]) -> Result<Vec<Sprite>, DataError> {
         .collect())
 }
 
+/// Images stored like sprites: two pixels per byte.
+pub fn decode_pieces(data: &[u8], width: usize, height: usize) -> Result<Vec<Image>, DataError> {
+    let pixels = |raw: &[u8]| raw.iter().flat_map(|b| [b >> 4, b & 15]).collect();
+    Ok(records(data, width * height / 2, "pieces")?.map(|raw| Image { width, pixels: pixels(raw) }).collect())
+}
+
+/// Joins images of one size from left to right.
+pub fn side_by_side(pieces: &[Image]) -> Image {
+    let width = pieces.iter().map(|p| p.width).sum();
+    let rows = pieces.iter().map(|p| p.pixels.len() / p.width).min().unwrap_or(0);
+    let pixels = (0..rows)
+        .flat_map(|y| pieces.iter().flat_map(move |p| &p.pixels[y * p.width..(y + 1) * p.width]))
+        .copied()
+        .collect();
+    Image { width, pixels }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -95,6 +112,14 @@ mod tests {
         d[35] = 0x01; // plane 3
         let i = decode_images(&d, 8, 8).unwrap();
         assert_eq!((i.len(), i[1].width, i[1].pixels.len(), i[1].pixels[7]), (2, 8, 64, 9));
+    }
+
+    #[test]
+    fn pieces_join_side_by_side() {
+        let p = decode_pieces(&[0x12, 0x34, 0x56, 0x78], 2, 2).unwrap();
+        let joined = side_by_side(&p);
+        assert_eq!((joined.width, joined.pixels), (4, vec![1, 2, 5, 6, 3, 4, 7, 8]));
+        assert!(decode_pieces(&[0; 3], 2, 2).is_err());
     }
 
     #[test]
