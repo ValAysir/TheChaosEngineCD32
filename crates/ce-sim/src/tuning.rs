@@ -16,7 +16,7 @@ pub const FLASH: u8 = 3;
 pub const MUZZLE: i32 = 12;
 /// Monsters: pixels per tick, hits to kill, and how close wakes one.
 pub const MONSTER_SPEED: i32 = 1;
-pub const MONSTER_HEALTH: u8 = 3;
+pub const MONSTER_HEALTH: u16 = 3;
 pub const WAKE_DISTANCE: i32 = 160;
 /// Stamina and lives when nothing else is said, and ticks of safety after a touch.
 pub const STAMINA: u8 = 20;
@@ -72,8 +72,10 @@ pub const DEN_NEAR: i32 = 48;
 pub const DEN_GAP: u16 = 10;
 pub const MOST_SENT: usize = 24;
 pub const GRACE: u8 = 25;
-/// The last boss: ticks his arm points one way, and how many times over his health counts.
+/// The last boss: ticks his arm points one way, and how many times the health in the files he has.
 pub const ARM_TICKS: u16 = 6;
-pub const BARON_ARMOUR: u8 = 8;
+pub const BARON_ARMOUR: u16 = 8;
+/// The height his shots fly at: his throne is lower than the floor around it.
+pub const BARON_REACH: u8 = 3;
 /// Effects shown at once.
 pub const MOST_SIGHTS: usize = 120;

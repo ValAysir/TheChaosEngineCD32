@@ -99,7 +99,7 @@ impl World {
                 if state.phase != Phase::Shut {
                     self.dens[i].phase = Phase::Shut;
                     self.dens[i].paint(&mut self.map, &contents, Some(Broken::Bare));
-                    self.changed();
+                    self.changed_at((x, y));
                 }
                 continue;
             }
@@ -123,7 +123,7 @@ impl World {
                     self.dens[i].phase = Phase::Opening;
                     self.dens[i].wait = DEN_GAP;
                     self.dens[i].paint(&mut self.map, &contents, den.open);
-                    self.changed();
+                    self.changed_at((x, y));
                     self.show(SightKind::Puff, (x + 24, y + 24));
                 }
                 Phase::Opening => {
@@ -139,7 +139,7 @@ impl World {
                     if self.dens[i].left == Some(0) {
                         self.retire(i, &contents, &den);
                     }
-                    self.changed();
+                    self.changed_at((x, y));
                 }
             }
         }

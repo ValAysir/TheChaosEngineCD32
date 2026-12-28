@@ -67,7 +67,7 @@ Kinds seen only from dens: 12, 15, 18, 19, 22, 26, 32, 34, 35, 36, 37, 42. Machi
 - [ ] Every new kind looked at on its own level. Timing on the busiest level.
 
 ## Changed while building
-- The Baron's health counts eight times over: at its plain value the best weapons kill him in under a second.
+- The Baron's health counts eight times over: at its plain value the best weapons kill him in under a second. His shots fly at the height of the floor around his throne, straight at people.
 - Dens whose monsters matter for getting on ignore the limit of 24.
 - The sparks on O across doorways kill, as in the original (even at a third).
 

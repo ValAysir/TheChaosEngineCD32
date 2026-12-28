@@ -252,6 +252,18 @@ impl World {
         }
     }
 
+    /// Frees anyone who is in the way of a block of scenery that has just changed.
+    fn changed_at(&mut self, (x, y): (i32, i32)) {
+        let players = self.players.iter_mut().map(|p| &mut p.body);
+        let monsters = self.monsters.iter_mut().filter(|m| m.moves()).map(|m| &mut m.body);
+        for body in players.chain(monsters) {
+            let (left, top) = (body.x + tuning::BOX.0, body.y + tuning::BOX.1);
+            if (x - tuning::BOX.2..x + 48).contains(&left) && (y - tuning::BOX.3..y + 48).contains(&top) {
+                self.map.settle(body);
+            }
+        }
+    }
+
     fn raise(&mut self, event: u16) {
         self.raise_by(event, None);
     }
@@ -728,7 +740,7 @@ impl World {
             m.health > 0 && !(wall && m.moves()) && !b.through.contains(&m.id) && m.is_hit(b.x, b.y)
         });
         if let Some(monster) = hit {
-            monster.health = monster.health.saturating_sub((b.damage / monster.armour()).max(1));
+            monster.health = monster.health.saturating_sub(b.damage.into());
             (monster.hit_by, monster.hurt, monster.awake) = (Some(by), tuning::HURT_SHOWS, true);
             b.through.push(monster.id);
             self.show(SightKind::Hit, (b.x, b.y));

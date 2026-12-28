@@ -343,3 +343,33 @@ fn dens_on_real_levels() {
     }
     println!("slowest tick {slowest:?}");
 }
+
+/// On his own level, to someone who keeps still at a distance.
+#[test]
+#[ignore]
+fn the_baron_is_dangerous_on_his_level() {
+    let dir = std::env::var_os("CHAOS_DATA").expect("set CHAOS_DATA");
+    let data = ce_data::GameData::open(std::path::Path::new(&dir)).unwrap();
+    let world = World::open(&data.level('P').unwrap(), 'P', data.contents('P').unwrap(), 0);
+    let (mut tried, mut safe) = (0, Vec::new());
+    for (dx, dy) in (-8..=8).flat_map(|x| (-6..=6).map(move |y| (x * 16, y * 14))) {
+        let mut w = world.clone();
+        w.raise(16);
+        w.players[0].body = Actor::new(&w.map, (34 * 16 + dx, 31 * 16 + dy));
+        if w.map.fits(&w.players[0].body).is_none() || w.players[0].body.height != 3 {
+            continue;
+        }
+        let place = w.players[0].body.clone();
+        tried += 1;
+        let hurt = (0..700).any(|_| {
+            w.step(&[]);
+            assert!(w.players[0].body.x == place.x || w.players[0].health < 20);
+            w.players[0].health < 20
+        });
+        if !hurt {
+            safe.push((dx, dy));
+        }
+    }
+    println!("{} safe of {tried}: {safe:?}", safe.len());
+    assert!(tried > 60 && safe.is_empty(), "{safe:?}");
+}

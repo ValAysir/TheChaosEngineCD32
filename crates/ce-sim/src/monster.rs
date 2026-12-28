@@ -3,7 +3,7 @@ use crate::bullet::{Look, Pictures, FINE};
 use crate::chance::pick;
 use crate::node::clear_of;
 use crate::trail::Trail;
-use crate::tuning::{self, BOX, MONSTER_HEALTH, STEP_TICKS, WAKE_DISTANCE};
+use crate::tuning::{self, BARON_ARMOUR, BOX, MONSTER_HEALTH, STEP_TICKS, WAKE_DISTANCE};
 use crate::{Actor, Bullet, Dir8, Map, Node};
 use ce_data::contents::Object;
 
@@ -88,7 +88,7 @@ pub(crate) struct Around<'a> {
 pub struct Monster {
     pub body: Actor,
     pub kind: u16,
-    pub health: u8,
+    pub health: u16,
     /// Set once somebody has come near.
     pub awake: bool,
     /// Ticks for which it still shows that it was hit.
@@ -168,7 +168,7 @@ impl Monster {
         let mut monster = Monster {
             kind: object.kind,
             // Pipes have none of their own.
-            health: object.health.max(1),
+            health: u16::from(object.health.max(1)) * if object.kind == BARON { BARON_ARMOUR } else { 1 },
             id,
             event: object.event.into(),
             gone_on: object.gone_on.into(),

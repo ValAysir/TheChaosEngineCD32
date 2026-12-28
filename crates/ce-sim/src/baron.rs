@@ -1,7 +1,7 @@
 //! The last boss: he stays in the middle, turning an arm of lightning, and shoots along it.
 
 use crate::monster::{heading, Monster};
-use crate::tuning::{ARM_TICKS, BARON_ARMOUR};
+use crate::tuning::{self, ARM_TICKS};
 use crate::{Actor, Bullet, Dir8};
 use crate::chance::pick;
 use ce_data::contents::Object;
@@ -11,10 +11,6 @@ pub(crate) const BARON: u16 = 41;
 const PIECES: [i32; 3] = [26, 40, 54];
 
 impl Monster {
-    pub(crate) fn armour(&self) -> u8 {
-        if self.kind == BARON { BARON_ARMOUR } else { 1 }
-    }
-
     /// Pieces of his lightning: the direction, clockwise from up, and the middle of each.
     pub fn arm(&self) -> Option<(Dir8, [(i32, i32); 3])> {
         if self.kind != BARON || self.young > 0 {
@@ -47,6 +43,15 @@ impl Monster {
             }
         }
         let shots: Vec<Object> = fired.into_iter().copied().collect();
-        shots.iter().flat_map(|shot| self.shoot_as(shot, toward.unwrap_or(Dir8::S), (dx, dy), seed)).collect()
+        let mut bullets: Vec<Bullet> =
+            shots.iter().flat_map(|shot| self.shoot_as(shot, toward.unwrap_or(Dir8::S), (dx, dy), seed)).collect();
+        let far = dx.abs().max(dy.abs()).max(1);
+        for bullet in &mut bullets {
+            // Straight at them, and over the edge of his sunken throne.
+            let speed = bullet.speed.0.abs().max(bullet.speed.1.abs());
+            bullet.speed = (dx * speed / far, dy * speed / far);
+            bullet.height = tuning::BARON_REACH;
+        }
+        bullets
     }
 }

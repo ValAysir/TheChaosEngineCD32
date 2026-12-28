@@ -304,18 +304,6 @@ fn his_death_wins_the_game() {
 }
 
 #[test]
-fn he_takes_a_lot_of_shooting() {
-    let mut w = throne();
-    w.raise(16);
-    none(&mut w, 30);
-    let shot = ce_data::weapons::Volley { damage: 9, ..weapon::PLAIN };
-    w.set_weapon(0, vec![shot]);
-    w.step(&[FIRE]);
-    none(&mut w, 30);
-    assert_eq!(w.monsters()[0].health, 127);
-}
-
-#[test]
 fn winning_beats_falling_at_the_same_moment() {
     let mut w = throne();
     w.raise(16);
@@ -340,4 +328,55 @@ fn a_broken_machine_starts_a_node_from_afar() {
     }
     assert_eq!(w.nodes().iter().map(Node::active).collect::<Vec<_>>(), [true, false]);
     assert!(w.scenery.has_happened(1) && !w.scenery.has_happened(2));
+}
+
+#[test]
+fn he_hits_people_on_the_higher_floor_around_him_wherever_they_stand() {
+    // His throne is lower than the floor around it.
+    let rows: Vec<String> = (0..18i32)
+        .map(|y| (0..30i32).map(|x| if (12..16).contains(&x) && (6..10).contains(&y) { '.' } else { '1' }).collect())
+        .collect();
+    let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
+    for (dx, dy) in [(100, 0), (100, -12), (-110, -16), (60, 90), (-20, 100), (100, 50)] {
+        let boss = Object { kind: 41, health: 128, damage: 26, ..Object::default() };
+        let mut w = world(&rows, (3, 3), |c| {
+            c.things = vec![den(12, 7, 0, boss)];
+            c.baron = vec![Object { shot: 39, reload: 40, damage: 12, shot_speed: 6, shot_range: 12, ..Object::default() }];
+        });
+        none(&mut w, 40);
+        let at = w.monsters()[0].body.clone();
+        w.players[0].body = Actor::new(&w.map, (at.x + dx, at.y + dy));
+        let mut hurt = false;
+        for _ in 0..400 {
+            w.step(&[]);
+            hurt |= w.players()[0].health < 20;
+        }
+        assert!(hurt, "{dx},{dy}");
+    }
+}
+
+#[test]
+fn stronger_weapons_tell_against_him() {
+    let left = |damage| {
+        let mut w = throne();
+        w.raise(16);
+        none(&mut w, 30);
+        w.set_weapon(0, vec![ce_data::weapons::Volley { damage, ..weapon::PLAIN }]);
+        w.step(&[FIRE]);
+        none(&mut w, 30);
+        w.monsters()[0].health
+    };
+    assert_eq!((left(5), left(15)), (1024 - 5, 1024 - 15));
+}
+
+#[test]
+fn a_den_far_off_moves_nobody() {
+    let mut w = world(&FIELD, (2, 2), |c| c.things = vec![den(10, 6, 0, lizard())]);
+    // Where stairs meet, people may stand across an edge that would not do elsewhere.
+    w.map.set(3, 2, 1 << 9);
+    w.players[0].body.x += 6;
+    let at = w.players[0].body.clone();
+    assert!(w.map.fits(&at).is_none());
+    none(&mut w, 40);
+    assert_eq!(w.players()[0].body.x, at.x);
 }
