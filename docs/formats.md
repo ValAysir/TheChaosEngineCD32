@@ -49,4 +49,51 @@ and banks match the files checked (characters 49 frames; `LIZMAN` 32, bank 15).
 `LIZMAN.BIN` holds four walk frames for each direction, in the order N, NE, E,
 SE, S, SW, W, NW.
 
-Unknown: the player start position; sections 1 and 3-6.
+
+## Level sections 1 and 3-5 (scenery that changes)
+
+Read from the program (trigger handler at byte 132196, events at 127474, loader
+at 128104-128944). Offsets in bytes.
+
+- **1: stamps.** u16 count, then 3x3 blocks of cells (18 bytes). A cell with bit
+  15 set (0xFFFE) leaves the map as it is.
+- **3: triggers.** x, y, event, condition. Stepping on the cell raises the event,
+  once per event. Condition 0: always. 1-8: only if the level has been entered by
+  entrance n-1. 9-16: only on visit number n-9 to entrance 1. More: always.
+- **4: changes.** 30 bytes: x, y (0), 9 words of scratch (8), word at 26, one byte
+  at 28 (puff of smoke), signed stamp number at 29.
+  Stamp >= 0: drawn over the map at load; the event brings the original back.
+  Stamp < 0: the event draws stamp -n.
+  Word 26, bit 15 clear and bit 13 set: event number is 0x10000 - (word | 0xC000).
+  Bit 15 set: an exit. Low byte: nodes needed. Bits 8-12: exit number. It opens
+  like an event when enough nodes are active.
+- **5: pickups.** x, y, cell underneath, pickup cell. The map's height bits and
+  trigger bit are kept. Pickup tiles are numbered from 0x17C.
+- **2**, further: word 7 what it makes, word 8 event raised when it is destroyed,
+  word 9 event that starts it. Not all decoded.
+
+An open exit is entered by walking onto a cell of kind 5 in its block.
+
+## `SNGARC.BIN`
+
+29 u32 offsets, then RNC-packed entries.
+- 7-22: objects placed on levels A-P. u16 byte length, then 20-byte records:
+  x, y (pixels, 0), strength (5), event that starts it (8), index into the level's
+  object kinds (11), event raised when destroyed (17).
+- 23-26: the 40 pickup tiles of worlds 1-4, same format as the scenery tiles.
+
+## `LEVSDAT.BIN` (packed)
+
+u32 0 points to a table of 16 u32 pointers, one per level, each to:
+object kinds, starts, exits (u32 each), world (u16).
+- Object kind: 10 words; the first is what it is (7 = node).
+- Start: x, y in pixels, one per entrance.
+- Exit: level letter (ASCII), entrance, flag. An exit to its own level is a
+  teleporter: the level carries on as it was.
+
+## More graphics
+
+`NODES.BIN`: 12 sprites of 16x48. `SP8X8.BIN`: 164 of 8x8, bullets included.
+`EXPL1616.BIN`: 103 of 16x16. All four bitplanes interleaved by line, like tiles.
+The pickup table (counter, amount, handler, sound, cash per tile) starts at byte
+132530 of the program, one row of seven pointers per world.
