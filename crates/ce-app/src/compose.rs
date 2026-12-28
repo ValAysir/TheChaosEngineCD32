@@ -2,7 +2,6 @@
 
 use ce_data::gfx::{Image, Sprite, Tile};
 use ce_data::{Palette, FIRST_PICKUP};
-use ce_sim::tuning::PLAYER_HEALTH;
 
 /// The original's visible area is not yet verified.
 pub const WIDTH: usize = 320;
@@ -62,51 +61,18 @@ pub fn frame(
     }
 }
 
-fn set(out: &mut [u32], x: i32, y: i32, colour: u32) {
+pub fn set(out: &mut [u32], x: i32, y: i32, colour: u32) {
     if (0..WIDTH as i32).contains(&x) && (0..HEIGHT as i32).contains(&y) {
         out[y as usize * WIDTH + x as usize] = colour;
     }
 }
 
 /// Draws at a screen position; colour 0 is see-through.
-fn blit(drawn: &Drawn, (left, top): (i32, i32), out: &mut [u32]) {
+pub fn blit(drawn: &Drawn, (left, top): (i32, i32), out: &mut [u32]) {
     for (i, &value) in drawn.pixels.iter().enumerate() {
         if value & 15 != 0 {
             let (x, y) = (left + (i % drawn.width) as i32, top + (i / drawn.width) as i32);
             set(out, x, y, drawn.palette.0[usize::from(value & 15)]);
-        }
-    }
-}
-
-/// First digit among the small images.
-const DIGITS: usize = 18;
-
-/// How many nodes are left, in the middle at the top; nothing at 0.
-pub fn nodes_left(count: u8, small: &[Image], palette: &Palette, out: &mut [u32]) {
-    let digits = count.to_string();
-    if count == 0 {
-        return;
-    }
-    let left = (WIDTH - digits.len() * 8) / 2;
-    for (i, digit) in digits.bytes().enumerate() {
-        if let Some(image) = small.get(DIGITS + usize::from(digit - b'0')) {
-            blit(&Drawn::image(image, (0, 0), palette), ((left + i * 8) as i32, 4), out);
-        }
-    }
-}
-
-const BAR: u32 = 0x40_E040;
-const BAR_EMPTY: u32 = 0x60_2020;
-
-/// A health bar in the top left (`player` 0) or top right corner.
-pub fn health_bar(player: usize, health: u8, out: &mut [u32]) {
-    const PER_POINT: usize = 3;
-    let full = usize::from(PLAYER_HEALTH) * PER_POINT;
-    let left = if player == 0 { 4 } else { WIDTH - 4 - full };
-    for y in 4..8 {
-        for x in 0..full {
-            let filled = x < usize::from(health) * PER_POINT;
-            out[y * WIDTH + left + x] = if filled { BAR } else { BAR_EMPTY };
         }
     }
 }
@@ -171,30 +137,6 @@ mod tests {
         let mut out = vec![0; WIDTH * HEIGHT];
         frame(plain(0), &[tile], &pal, (1, 1), &mut [], &mut out);
         assert_eq!((out[0], out[1], out[16], out[WIDTH * HEIGHT - 1]), (7, 1, 7, 1));
-    }
-
-    #[test]
-    fn node_count_is_drawn() {
-        let small: Vec<Image> = (0..40).map(|n| Image { width: 8, pixels: vec![(n % 16) as u8; 64] }).collect();
-        let pal = Palette(std::array::from_fn(|i| i as u32));
-        let mut out = vec![0; WIDTH * HEIGHT];
-        nodes_left(0, &small, &pal, &mut out);
-        assert!(out.iter().all(|&p| p == 0));
-        nodes_left(12, &small, &pal, &mut out);
-        let row = &out[4 * WIDTH..5 * WIDTH];
-        assert_eq!((row[152], row[160]), (19 % 16, 20 % 16));
-        assert_eq!(row.iter().filter(|&&p| p != 0).count(), 16);
-    }
-
-    #[test]
-    fn health_bars_are_drawn() {
-        let mut out = vec![0; WIDTH * HEIGHT];
-        health_bar(0, 20, &mut out);
-        health_bar(1, 10, &mut out);
-        let row = &out[5 * WIDTH..6 * WIDTH];
-        assert_eq!(row.iter().filter(|&&p| p == BAR).count(), 60 + 30);
-        assert_eq!(row.iter().filter(|&&p| p == BAR_EMPTY).count(), 30);
-        assert_eq!((row[4], row[WIDTH - 5]), (BAR, BAR_EMPTY));
     }
 
     #[test]

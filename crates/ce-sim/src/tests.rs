@@ -267,25 +267,6 @@ fn touch_hurts_once_per_immunity() {
 }
 
 #[test]
-fn death_resets_level() {
-    let mut w = World::new(map(&[LONG, LONG]), at_cell(2, 0));
-    let (x, y) = at_cell(4, 0);
-    w.add_monster(x, y);
-    let fresh = w.clone();
-    // 20 touches, 25 ticks apart, then the reset.
-    idle(&mut w, 600);
-    assert!(w.deaths() >= 1);
-    let mut w = fresh;
-    while w.deaths() == 0 {
-        idle(&mut w, 1);
-    }
-    assert_eq!(w.players()[0].health, 20);
-    assert_eq!(w.players()[0].body.x, at_cell(2, 0).0);
-    assert_eq!(w.monsters()[0].body.x, x);
-    assert!(w.bullets().is_empty());
-}
-
-#[test]
 fn same_inputs_same_checksum_including_clone() {
     let mut a = World::new(map(&["....", "..#.", "...."]), at_cell(0, 0));
     let mut b = a.clone();
@@ -314,10 +295,6 @@ fn a_joining_player_appears_beside_the_first() {
     assert!(gap != 0 && gap.abs() <= 24, "{gap}");
     assert_eq!(w.add_player(Control::Human), Some(2));
     assert_eq!(w.add_player(Control::Human), None);
-    w.remove_player(2);
-    w.remove_player(1);
-    w.remove_player(0); // the last one stays
-    assert_eq!(w.players().len(), 1);
 }
 
 #[test]
@@ -341,44 +318,6 @@ fn monsters_chase_the_nearest_player_still_in() {
     w.step(&[]);
     assert_eq!(w.monsters()[0].body.facing, Dir8::E);
     assert_eq!(w.monsters()[0].body.x, x + 1);
-}
-
-#[test]
-fn a_downed_player_returns_beside_the_other() {
-    let mut w = pair(&[LONG, LONG]);
-    for _ in 0..30 {
-        w.step(&[Input::default(), go(Dir8::E)]);
-    }
-    let m = w.players()[1].body.clone();
-    w.add_monster(m.x, m.y);
-    while w.players()[1].out == 0 {
-        w.step(&[]);
-    }
-    w.monsters.clear();
-    for _ in 0..149 {
-        w.step(&[Input::default(), go(Dir8::E)]);
-    }
-    assert!(w.players()[1].out > 0);
-    w.step(&[]);
-    let p = &w.players()[1];
-    assert_eq!((p.out, p.health, p.immune), (0, 20, 100));
-    assert!((p.body.x - w.players()[0].body.x).abs() <= 24);
-    assert_eq!(w.deaths(), 0);
-}
-
-#[test]
-fn level_restarts_only_when_all_are_out() {
-    let mut w = pair(&[LONG, LONG]);
-    w.players[0].health = 1;
-    w.players[1].health = 1;
-    w.players[0].immune = 0;
-    let p = w.players()[0].body.clone();
-    w.add_monster(p.x, p.y);
-    for _ in 0..10 {
-        w.step(&[]);
-    }
-    assert_eq!(w.deaths(), 1);
-    assert!(w.players().iter().all(|p| p.out == 0 && p.health == 20));
 }
 
 #[test]
@@ -421,7 +360,7 @@ fn view_is_the_midpoint_of_humans() {
         w.step(&[go(Dir8::W), go(Dir8::E)]);
     }
     let (a, b) = (centre_of(&w, 0), centre_of(&w, 1));
-    assert_eq!(w.view(), ((a.0 + b.0) / 2 - 160, (a.1 + b.1) / 2 - 128));
+    assert_eq!(w.view(), ((a.0 + b.0) / 2 - 160, (a.1 + b.1) / 2 - 116));
 }
 
 #[test]
@@ -439,7 +378,7 @@ fn partner_does_not_move_the_view() {
 fn view_stays_on_small_and_large_maps() {
     assert_eq!(World::new(map(&["...."]), at_cell(0, 0)).view(), (0, 0));
     assert_eq!(World::new(field(), at_cell(0, 0)).view(), (0, 0));
-    assert_eq!(World::new(field(), at_cell(79, 39)).view(), (80 * 16 - 320, TALL as i32 * 16 - 256));
+    assert_eq!(World::new(field(), at_cell(79, 39)).view(), (80 * 16 - 320, TALL as i32 * 16 - 232));
 }
 
 #[test]
@@ -450,7 +389,7 @@ fn humans_cannot_separate_beyond_a_screen() {
         w.step(&[go(Dir8::NW), go(Dir8::SE)]);
     }
     let (a, b) = (&w.players()[0].body, &w.players()[1].body);
-    assert_eq!((b.x - a.x, b.y - a.y), (288, 224));
+    assert_eq!((b.x - a.x, b.y - a.y), (288, 200));
     // Coming back together is always allowed.
     w.step(&[go(Dir8::SE), Input::default()]);
     assert_eq!(w.players()[1].body.x - w.players()[0].body.x, 286);

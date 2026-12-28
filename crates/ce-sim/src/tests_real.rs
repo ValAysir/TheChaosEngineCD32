@@ -23,9 +23,8 @@ struct Choices {
 }
 
 fn live_triggers(w: &World) -> BTreeSet<(i32, i32)> {
-    let mut map = w.map.clone();
     let cells = w.scenery.contents.triggers.iter().map(|t| (t.x.into(), t.y.into()));
-    cells.filter(|&(x, y)| w.scenery.tread(&mut map, x, y).is_some()).collect()
+    cells.filter(|&(x, y)| w.scenery.tread(x, y).is_some()).collect()
 }
 
 fn strikes(w: &World, from: &Actor, dir: Dir8) -> Option<Shot> {

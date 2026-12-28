@@ -12,6 +12,10 @@ impl World {
         if focus.is_empty() {
             focus = standing(Control::Partner).collect();
         }
+        if focus.is_empty() {
+            // The game is over; stay with whoever was watched last.
+            focus = self.players().iter().filter(|p| p.control == Control::Human).collect();
+        }
         let (map_w, map_h) = self.map().pixel_size();
         let along = |at: fn(&Player) -> i32, view: i32, map: i32| {
             let low = focus.iter().map(|p| at(p)).min().unwrap_or(0);

@@ -144,8 +144,10 @@ impl GameData {
         let level = self.level(letter)?;
         let index = letter as usize - 'A' as usize;
         let placed = self.archived(ARCHIVE_OBJECTS + index)?;
-        contents::parse(&level, &self.file(LEVEL_TABLE)?, &placed, index)
-            .map_err(|e| Self::named(&format!("{letter}1CHAOS.CAS"), e))
+        let mut contents = contents::parse(&level, &self.file(LEVEL_TABLE)?, &placed, index)
+            .map_err(|e| Self::named(&format!("{letter}1CHAOS.CAS"), e))?;
+        contents.kinds = self.pickup_kinds(letter)?;
+        Ok(contents)
     }
 
     /// 16x48: covered (0-2), opening up (3-6), then sparks (7-9).

@@ -4,12 +4,10 @@ use crate::tuning::ARRIVE;
 use crate::Map;
 use ce_data::contents::{Broken, Change, Contents, Exit, When};
 use ce_data::level::Level;
+use ce_data::pickups::{Effect, PickupKind};
 use ce_data::FIRST_PICKUP;
 use std::collections::BTreeSet;
 use std::sync::Arc;
-
-/// Pickup tiles that are silver or gold keys, plain and half hidden.
-const KEYS: [usize; 4] = [6, 8, 26, 28];
 
 #[derive(Debug, Clone)]
 pub(crate) struct Scenery {
@@ -225,18 +223,21 @@ impl Scenery {
         changes.filter(|&(i, c)| !self.done[i] && wanted(c.when)).map(|(i, _)| i).collect()
     }
 
-    pub fn is_key(map: &Map, x: i32, y: i32) -> bool {
-        let tile = map.cell(x, y).map_or(0, |c| usize::from(c & 0x1FF));
-        tile.checked_sub(FIRST_PICKUP).is_some_and(|n| KEYS.contains(&n))
+    /// What lies on this cell to be picked up.
+    pub fn pickup(&self, map: &Map, x: i32, y: i32) -> Option<PickupKind> {
+        let tile = usize::from(map.cell(x, y)? & 0x1FF);
+        let kind = *self.contents.kinds.get(tile.checked_sub(FIRST_PICKUP)?)?;
+        (kind.effect != Effect::None).then_some(kind)
     }
 
-    /// Someone is on this cell: takes a key there, and gives the event that this sets off.
-    pub fn tread(&self, map: &mut Map, x: i32, y: i32) -> Option<u16> {
-        if Self::is_key(map, x, y) {
-            if let Some(under) = self.bare.cell(x, y) {
-                map.set(x, y, under);
-            }
+    pub fn take(&self, map: &mut Map, x: i32, y: i32) {
+        if let Some(under) = self.bare.cell(x, y) {
+            map.set(x, y, under);
         }
+    }
+
+    /// The event, if any, that stepping on this cell sets off.
+    pub fn tread(&self, x: i32, y: i32) -> Option<u16> {
         // Only the first trigger on a cell counts, as in the original.
         let trigger = self.contents.triggers.iter().find(|t| (i32::from(t.x), i32::from(t.y)) == (x, y))?;
         let used = |entrance: u16| self.visits.get(usize::from(entrance)).copied().unwrap_or(0);

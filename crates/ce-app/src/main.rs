@@ -1,16 +1,19 @@
 mod compose;
 mod input;
+mod panel;
 mod scale;
 mod seats;
 
 use ce_data::contents::Contents;
 use ce_data::gfx::{Image, Sprite, Tile};
 use ce_data::level::Level;
+use ce_data::panel::Panel;
 use ce_data::{GameData, Palette, CHARACTERS};
 use compose::{Drawn, HEIGHT, WIDTH};
-use ce_sim::{partner, Control, Input, World};
+use ce_sim::{partner, Control, Input, Party, World};
 use seats::{next_character, Device, Seats};
 use input::{dir8, Pads};
+use panel::Status;
 use sdl3::event::Event;
 use sdl3::gamepad::{Axis, Button};
 use sdl3::keyboard::{Keycode, Scancode};
@@ -23,17 +26,22 @@ use std::time::{Duration, Instant};
 /// PAL update rate.
 const TICK: Duration = Duration::from_millis(20);
 const TRIGGER: i16 = 8000;
+/// How long "GET READY" and "GAME OVER" stay at least.
+const READY_TICKS: u32 = 50;
 /// Node images: shut, then the first of four as it opens up.
 const NODE_SHUT: usize = 0;
 const NODE_OPEN: usize = 3;
 /// First of the eight shots among the small images, clockwise from up.
 const SHOTS: usize = 40;
+const WHITE: Palette = Palette([0xFF_FFFF; 16]);
 const USAGE: &str = "usage: ce-app --data <CD32 data folder>   (or set CHAOS_DATA)";
 
 /// One character's graphics on the current level.
 struct Look {
     sprites: Vec<Sprite>,
     palette: Palette,
+    face: Image,
+    stamina: u8,
 }
 
 /// Everything shown for the current level and characters.
@@ -50,6 +58,11 @@ struct Scene {
     small: Vec<Image>,
     things_pal: Palette,
     tile_pal: Palette,
+    panel: Panel,
+    panel_pal: Palette,
+    /// "GET READY" and "PAUSED".
+    signs: [Image; 2],
+    signs_pal: Palette,
 }
 
 impl Scene {
@@ -60,7 +73,12 @@ impl Scene {
             if sprites.is_empty() {
                 return Err(format!("{name}.BIN holds no sprites").into());
             }
-            Ok(Look { sprites, palette: data.sprite_palette(letter as char, character)? })
+            Ok(Look {
+                sprites,
+                palette: data.sprite_palette(letter as char, character)?,
+                face: data.face(character)?,
+                stamina: data.stamina(character)?,
+            })
         };
         let looks = [look(characters[0])?, look(characters[1])?];
         let level = data.level(letter as char)?;
@@ -89,15 +107,25 @@ impl Scene {
             small,
             things_pal,
             tile_pal,
+            panel: data.panel()?,
+            panel_pal: data.panel_palette(letter as char)?,
+            signs: data.signs()?,
+            signs_pal: data.signs_palette(letter as char)?,
         })
     }
 
     /// A new world, with both characters coming in by this entrance.
-    fn world(&self, entrance: usize) -> World {
+    fn world(&self, entrance: usize, party: Party) -> World {
         let mut world = World::open(&self.level, self.letter as char, self.contents.clone(), entrance);
         // The second character is always there; the computer has it until someone joins.
         world.add_player(Control::Partner);
+        world.set_party(party);
         world
+    }
+
+    /// For a new game.
+    fn party(&self, lives: u8) -> Party {
+        Party::new([self.looks[0].stamina, self.looks[1].stamina], lives)
     }
 }
 
@@ -132,7 +160,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Read the data before opening a window, so a bad folder fails with just a message.
     let data = GameData::open(&data_dir()?)?;
     let mut scene = Scene::load(&data, b'A', [0, 1])?;
-    let mut world = scene.world(0);
+    let lives = data.first_lives()?;
+    let mut world = scene.world(0, scene.party(lives));
     let mut seats = Seats::default();
 
     let sdl = sdl3::init()?;
@@ -161,6 +190,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut fullscreen = false;
     let mut last = Instant::now();
     let mut owed = Duration::ZERO;
+    let mut paused = false;
+    // Ticks for which "GET READY" still holds everything up.
+    let mut ready = READY_TICKS;
+    // Ticks since the game was over, and whether fire has been let go since.
+    let (mut over, mut let_go) = (0u32, false);
 
     loop {
         let mut level_step = 0i32;
@@ -180,7 +214,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 Event::GamepadButtonDown { which, button, .. } => match button {
-                    Button::Back => world.start_again(),
+                    Button::Back => {
+                        world.start_again();
+                        ready = READY_TICKS;
+                    }
+                    // On the first character's controller, Start pauses.
+                    Button::Start if pads.first() == Some(which.raw()) => paused = !paused,
                     Button::Start => {
                         if seats.toggle(Device::Pad(which.raw()), pads.first()) {
                             world.set_control(1, control(&seats));
@@ -191,7 +230,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 },
                 Event::KeyDown { keycode: Some(key), repeat: false, .. } => match key {
                     Keycode::Escape => return Ok(()),
-                    Keycode::R => world.start_again(),
+                    Keycode::R => {
+                        world.start_again();
+                        ready = READY_TICKS;
+                    }
+                    Keycode::P => paused = !paused,
                     Keycode::LeftBracket => level_step -= 1,
                     Keycode::RightBracket => level_step += 1,
                     Keycode::Return => {
@@ -221,9 +264,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             match Scene::load(&data, letter, characters) {
                 Ok(next) => {
                     if next.letter != scene.letter {
-                        world = next.world(0);
+                        world = next.world(0, world.leave_with());
                         world.set_control(1, control(&seats));
+                        ready = READY_TICKS;
                         println!("level {}", next.letter as char);
+                    }
+                    for (i, look) in next.looks.iter().enumerate() {
+                        world.set_most(i, look.stamina);
                     }
                     scene = next;
                 }
@@ -262,17 +309,38 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         owed = (owed + (now - last)).min(TICK * 5);
         last = now;
         while owed >= TICK {
+            owed -= TICK;
+            if paused {
+                continue;
+            }
+            if ready > 0 {
+                ready -= 1;
+                continue;
+            }
+            if world.game_over() {
+                over += 1;
+                let fire = inputs.iter().any(|i| i.fire);
+                let_go |= !fire;
+                if over >= READY_TICKS && let_go && fire {
+                    scene = Scene::load(&data, b'A', scene.characters)?;
+                    world = scene.world(0, scene.party(lives));
+                    world.set_control(1, control(&seats));
+                    ready = READY_TICKS;
+                }
+                continue;
+            }
+            (over, let_go) = (0, false);
             if !seats.two_people() {
                 inputs[1] = partner::think(&world, 1);
             }
             world.step(&inputs);
-            owed -= TICK;
         }
         if let Some(exit) = world.finished() {
             // Stops here if the next level cannot be read.
             scene = Scene::load(&data, exit.level as u8, scene.characters)?;
-            world = scene.world(exit.entrance.into());
+            world = scene.world(exit.entrance.into(), world.leave_with());
             world.set_control(1, control(&seats));
+            ready = READY_TICKS;
             println!("level {}", exit.level);
         }
 
@@ -305,9 +373,26 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let view = world.view();
         let cells = |x, y| (world.map().cell(x, y), world.floor(x, y));
         compose::frame(cells, &scene.tiles, &scene.tile_pal, view, &mut drawn, &mut frame);
-        compose::nodes_left(world.nodes_left(), &scene.small, &scene.things_pal, &mut frame);
-        for (i, player) in world.players().iter().enumerate() {
-            compose::health_bar(i, if player.standing() { player.health } else { 0 }, &mut frame);
+        let who: Vec<Status> = world
+            .players()
+            .iter()
+            .zip(&scene.looks)
+            .map(|(p, look)| Status {
+                face: &look.face,
+                lives: p.lives,
+                score: p.score,
+                special: p.special,
+                stamina: if p.standing() { p.health } else { 0 },
+                most: p.most,
+            })
+            .collect();
+        panel::draw(&scene.panel, &scene.panel_pal, &who, world.nodes_left(), world.treasure(), &mut frame);
+        if paused {
+            panel::sign(&scene.signs[1], &scene.signs_pal, &mut frame);
+        } else if world.game_over() {
+            panel::sign(&panel::game_over(), &WHITE, &mut frame);
+        } else if ready > 0 {
+            panel::sign(&scene.signs[0], &scene.signs_pal, &mut frame);
         }
         for (out, pixel) in bytes.chunks_exact_mut(4).zip(&frame) {
             out.copy_from_slice(&pixel.to_ne_bytes());

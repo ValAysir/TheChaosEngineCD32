@@ -6,6 +6,7 @@ mod dir;
 mod map;
 mod monster;
 mod node;
+mod party;
 pub mod partner;
 mod path;
 mod player;
@@ -19,10 +20,12 @@ pub use dir::Dir8;
 pub use map::Map;
 pub use monster::Monster;
 pub use node::Node;
+pub use party::{Member, Party};
 pub use player::{Control, Player};
 
 use ce_data::contents::{Contents, Exit, NODE};
 use ce_data::level::Level;
+use ce_data::pickups::{Effect, PickupKind};
 use scenery::{Scenery, Target};
 use std::collections::BTreeSet;
 
@@ -48,7 +51,13 @@ pub struct World {
     scenery: Scenery,
     /// Set when somebody has left by an exit; nothing moves after that.
     finished: Option<Exit>,
-    deaths: u32,
+    /// Nobody is left who could go on; nothing moves after that either.
+    over: bool,
+    /// Where the fallen come back when nobody stands: the last token, or the start.
+    back: Actor,
+    treasure: u32,
+    /// What everyone came in with, for starting the level again.
+    brought: Party,
 }
 
 impl World {
@@ -64,13 +73,15 @@ impl World {
         let start = scenery.start(entrance);
         let mut world = World::with(map, scenery, start);
         world.map.settle(&mut world.players[0].body);
+        world.back = world.players[0].body.clone();
         world.place_objects();
         world.changed();
         world
     }
 
     fn with(map: Map, scenery: Scenery, start: (i32, i32)) -> World {
-        let players = vec![Player::new(Actor::new(&map, start), Control::Human)];
+        let (body, brought) = (Actor::new(&map, start), Party::default());
+        let players = vec![Player::new(body.clone(), Control::Human, brought.members[0])];
         World {
             map,
             players,
@@ -81,7 +92,10 @@ impl World {
             nodes: Vec::new(),
             scenery,
             finished: None,
-            deaths: 0,
+            over: false,
+            back: body,
+            treasure: 0,
+            brought,
         }
     }
 
@@ -116,6 +130,45 @@ impl World {
     /// Where to go next, once somebody has left by an exit.
     pub fn finished(&self) -> Option<Exit> {
         self.finished
+    }
+
+    pub fn game_over(&self) -> bool {
+        self.over
+    }
+
+    pub fn treasure(&self) -> u32 {
+        self.treasure
+    }
+
+    /// Gives everyone what they bring to this level.
+    pub fn set_party(&mut self, party: Party) {
+        self.brought = party;
+        self.treasure = party.treasure;
+        for (player, member) in self.players.iter_mut().zip(party.members) {
+            *player = Player::new(player.body.clone(), player.control, member);
+        }
+    }
+
+    /// What everyone takes on to the next level. The fallen come along.
+    pub fn leave_with(&self) -> Party {
+        let mut party = Party { treasure: self.treasure, ..self.brought };
+        for (member, player) in party.members.iter_mut().zip(&self.players) {
+            *member = player.member();
+            // Buying a life back comes with the screens between levels.
+            member.lives = member.lives.max(1);
+        }
+        party
+    }
+
+    /// For a change of character.
+    pub fn set_most(&mut self, i: usize, most: u8) {
+        if let Some(player) = self.players.get_mut(i) {
+            player.most = most;
+            player.health = player.health.min(most);
+        }
+        if let Some(member) = self.brought.members.get_mut(i) {
+            member.stamina = most;
+        }
     }
 
     fn active_nodes(&self) -> u8 {
@@ -187,7 +240,7 @@ impl World {
         }
     }
 
-    /// Keys and triggers under everyone's feet.
+    /// Pickups and triggers under everyone's feet.
     fn tread(&mut self) {
         for i in 0..self.players.len() {
             if !self.players[i].standing() {
@@ -195,16 +248,122 @@ impl World {
             }
             let person = self.players[i].control == Control::Human;
             for (x, y) in cells_under(&self.players[i].body, (0, 0)) {
-                // The computer fetches keys, but as in the original it never sets off
-                // a hidden trigger: that could shut a way that people still need.
-                if !person && !Scenery::is_key(&self.map, x, y) {
+                let found = self.scenery.pickup(&self.map, x, y).filter(|&kind| self.takes(i, kind));
+                if let Some(kind) = found {
+                    self.scenery.take(&mut self.map, x, y);
+                    self.players[i].score = self.players[i].score.saturating_add(kind.score.into());
+                    self.use_pickup(i, kind.effect);
+                }
+                // As in the original, the computer never sets off a hidden trigger: that could
+                // shut a way that people still need. The keys it fetches do work.
+                if !person && found.map(|kind| kind.effect) != Some(Effect::Key) {
                     continue;
                 }
-                if let Some(event) = self.scenery.tread(&mut self.map, x, y) {
+                if let Some(event) = self.scenery.tread(x, y) {
                     self.raise_by(event, Some(i));
                 }
             }
         }
+    }
+
+    /// Whether player `i` has a use for this. The computer leaves people what they need.
+    fn takes(&self, i: usize, kind: PickupKind) -> bool {
+        let player = &self.players[i];
+        let person = player.control == Control::Human;
+        let mut others = self.players.iter().enumerate().filter(|&(j, p)| j != i && p.standing());
+        match kind.effect {
+            Effect::Treasure(_) | Effect::Key | Effect::Token => true,
+            Effect::Food(_) => player.health < player.most,
+            Effect::FullStamina => person && self.players.iter().any(|p| p.standing() && p.health < p.most),
+            Effect::Life => person && player.lives < tuning::MOST_LIVES,
+            Effect::SpecialPower => person && self.special_store(i).is_some(),
+            Effect::Bring => person && others.next().is_some(),
+            Effect::WeaponPower | Effect::Special(_) | Effect::None => false,
+        }
+    }
+
+    /// Who keeps special power that person `i` finds: they do, or a computer partner if they are full.
+    fn special_store(&self, i: usize) -> Option<usize> {
+        let room = |p: &Player| p.special < tuning::MOST_SPECIAL;
+        let spare = || self.players.iter().position(|p| p.control == Control::Partner && room(p));
+        if room(&self.players[i]) { Some(i) } else { spare() }
+    }
+
+    fn use_pickup(&mut self, i: usize, effect: Effect) {
+        let player = &mut self.players[i];
+        match effect {
+            Effect::Treasure(n) => self.treasure = self.treasure.saturating_add(n.into()),
+            Effect::Food(n) => player.health = player.health.saturating_add(n).min(player.most),
+            Effect::FullStamina => {
+                for p in self.players.iter_mut().filter(|p| p.standing()) {
+                    p.health = p.most;
+                }
+            }
+            Effect::Life => player.lives += 1,
+            Effect::SpecialPower => {
+                if let Some(store) = self.special_store(i) {
+                    self.players[store].special += 1;
+                }
+            }
+            Effect::Token => {
+                self.back = player.body.clone();
+                self.bring_back_fallen();
+            }
+            Effect::Bring => {
+                let here = player.body.clone();
+                for (j, p) in self.players.iter_mut().enumerate() {
+                    if j != i && p.standing() {
+                        p.body = player::beside(&self.map, &here);
+                        p.away = 0;
+                    }
+                }
+            }
+            Effect::Key | Effect::WeaponPower | Effect::Special(_) | Effect::None => {}
+        }
+    }
+
+    /// Everyone fallen who has a life left returns where `back` is.
+    fn bring_back_fallen(&mut self) {
+        let mut near = self.back.clone();
+        self.map.settle(&mut near);
+        let mut taken = self.players.iter().any(Player::standing);
+        for p in &mut self.players {
+            if p.out && p.lives > 0 {
+                *p = p.back_at(if taken { player::beside(&self.map, &near) } else { near.clone() });
+                near = p.body.clone();
+                taken = true;
+            }
+        }
+    }
+
+    /// With no person standing, nobody could touch a token: everyone goes back at once.
+    fn go_back(&mut self) {
+        let person = |p: &&mut Player| p.control == Control::Human;
+        if self.players.iter_mut().filter(person).all(|p| p.lives == 0) {
+            // The computer gives up a life, but not the one it is playing.
+            let spare = |p: &&mut Player| p.control == Control::Partner && p.lives > u8::from(p.standing());
+            let given = self.players.iter_mut().find(spare).map(|p| p.lives -= 1).is_some();
+            match self.players.iter_mut().find(person).filter(|_| given) {
+                Some(p) => p.lives = 1,
+                None => {
+                    self.over = true;
+                    return;
+                }
+            }
+        }
+        // Those still standing are the computer's; they come along unharmed.
+        let standing: Vec<bool> = self.players.iter().map(Player::standing).collect();
+        for p in &mut self.players {
+            p.out = true;
+        }
+        let health: Vec<u8> = self.players.iter().map(|p| p.health).collect();
+        self.bring_back_fallen();
+        for (i, p) in self.players.iter_mut().enumerate() {
+            if standing[i] {
+                p.health = health[i];
+            }
+        }
+        self.bullets.clear();
     }
 
     /// Whether this walk leads through an open doorway. Only people leave; the computer follows.
@@ -249,18 +408,9 @@ impl World {
         }
         let other = self.anchor(None).unwrap_or(&self.players[0]);
         let body = player::beside(&self.map, &other.body);
-        self.players.push(Player::new(body, control));
+        let member = self.brought.members.get(self.players.len()).copied().unwrap_or_else(|| Party::default().members[0]);
+        self.players.push(Player::new(body, control, member));
         Some(self.players.len() - 1)
-    }
-
-    /// The last player cannot be removed.
-    pub fn remove_player(&mut self, index: usize) {
-        if self.players.len() > 1 && index < self.players.len() {
-            self.players.remove(index);
-            if self.players.iter().all(|p| !p.standing()) {
-                self.restart();
-            }
-        }
     }
 
     pub fn set_control(&mut self, index: usize, control: Control) {
@@ -275,7 +425,7 @@ impl World {
 
     /// One tick. `inputs[i]` drives player `i`; missing ones do nothing.
     pub fn step(&mut self, inputs: &[Input]) {
-        if self.finished.is_some() {
+        if self.finished.is_some() || self.over {
             return;
         }
         for i in 0..self.players.len() {
@@ -338,7 +488,10 @@ impl World {
                 }
             }
         }
-        self.hurt_and_revive();
+        self.hurt();
+        if !self.players.iter().any(|p| p.standing() && p.control == Control::Human) {
+            self.go_back();
+        }
         self.fetch_lost_partners();
     }
 
@@ -391,35 +544,18 @@ impl World {
         }
     }
 
-    fn hurt_and_revive(&mut self) {
-        let mut fell = [false; tuning::MAX_PLAYERS];
-        for (player, fell) in self.players.iter_mut().zip(&mut fell) {
-            if !player.standing() {
-                continue;
-            }
+    fn hurt(&mut self) {
+        for player in self.players.iter_mut().filter(|p| p.standing()) {
             player.immune = player.immune.saturating_sub(1);
             if player.immune == 0 && self.monsters.iter().any(|m| m.touches(&player.body)) {
                 player.immune = tuning::IMMUNITY;
-                player.health -= 1;
+                player.health = player.health.saturating_sub(1);
                 if player.health == 0 {
-                    player.out = tuning::OUT_TICKS;
+                    player.out = true;
+                    player.lives = player.lives.saturating_sub(1);
                     player.firing = false;
                     player.body.walking_ticks = 0;
-                    *fell = true;
                 }
-            }
-        }
-        if self.players.iter().all(|p| !p.standing()) {
-            self.restart();
-            return;
-        }
-        for (i, fell) in fell.into_iter().enumerate().take(self.players.len()) {
-            if self.players[i].standing() || fell {
-                continue;
-            }
-            self.players[i].out -= 1;
-            if self.players[i].out == 0 {
-                self.revive(i);
             }
         }
     }
@@ -444,16 +580,6 @@ impl World {
                 }
             }
         }
-    }
-
-    /// Back beside someone who is still playing.
-    fn revive(&mut self, i: usize) {
-        let Some(other) = self.anchor(Some(i)) else {
-            return;
-        };
-        let body = player::beside(&self.map, &other.body);
-        let control = self.players[i].control;
-        self.players[i] = Player { immune: tuning::RETURN_GRACE, ..Player::new(body, control) };
     }
 
     pub fn bullets(&self) -> &[Bullet] {
@@ -497,17 +623,11 @@ impl World {
         &self.monsters
     }
 
-    /// Starts the level again, for when the way on has been lost.
+    /// Starts the level again, for when the way on has been lost. It costs nothing:
+    /// everyone has what they came in with.
     pub fn start_again(&mut self) {
-        self.restart();
-        self.deaths -= 1;
-    }
-
-    pub fn deaths(&self) -> u32 {
-        self.deaths
-    }
-
-    fn restart(&mut self) {
+        (self.over, self.finished) = (false, None);
+        self.treasure = self.brought.treasure;
         if !self.scenery.contents.starts.is_empty() {
             self.map = self.scenery.reset();
         }
@@ -516,20 +636,23 @@ impl World {
         }
         let mut first = Actor::new(&self.map, self.start);
         self.map.settle(&mut first);
+        self.back = first.clone();
         for (i, player) in self.players.iter_mut().enumerate() {
             let body = if i == 0 { first.clone() } else { player::beside(&self.map, &first) };
-            *player = Player { immune: tuning::RETURN_GRACE, ..Player::new(body, player.control) };
+            let member = self.brought.members.get(i).copied().unwrap_or(player.member());
+            *player = Player { immune: tuning::RETURN_GRACE, ..Player::new(body, player.control, member) };
             first = player.body.clone();
         }
         self.monsters.clone_from(&self.spawned);
         self.bullets.clear();
-        self.deaths += 1;
         self.changed();
     }
 
     /// Equal worlds give equal numbers; used to spot diverging games.
     pub fn checksum(&self) -> u64 {
-        let own = [i64::from(self.deaths), self.players.len() as i64, self.bullets.len() as i64];
+        let own = [self.players.len() as i64, self.bullets.len() as i64, self.treasure.into(), self.over.into()]
+            .into_iter()
+            .chain(self.back.words());
         let players = self.players.iter().flat_map(Player::words);
         let bullets = self.bullets.iter().flat_map(|b| [b.x.into(), b.y.into(), b.dir.index() as i64, b.height.into(), b.life.into()]);
         let monsters = self.monsters.iter().flat_map(Monster::words);
@@ -537,7 +660,7 @@ impl World {
         let finished = self.finished.map_or([0; 2], |e| [i64::from(u32::from(e.level)), e.entrance.into()]);
         let level = nodes.chain(self.scenery.words()).chain(finished).chain(self.map.words());
         // FNV-1a.
-        own.into_iter().chain(players).chain(bullets).chain(monsters).chain(level).fold(0xcbf2_9ce4_8422_2325, |h, v| {
+        own.chain(players).chain(bullets).chain(monsters).chain(level).fold(0xcbf2_9ce4_8422_2325, |h, v| {
             (h ^ v as u64).wrapping_mul(0x0100_0000_01b3)
         })
     }
@@ -558,5 +681,7 @@ pub(crate) mod test_maps;
 mod tests;
 #[cfg(test)]
 mod tests_level;
+#[cfg(test)]
+mod tests_party;
 #[cfg(test)]
 mod tests_real;

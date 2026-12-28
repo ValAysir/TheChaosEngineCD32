@@ -1,5 +1,5 @@
 use crate::tuning::{self, FLASH, RELOAD};
-use crate::{Actor, Dir8, Map};
+use crate::{Actor, Dir8, Map, Member};
 
 /// Who provides a player's `Input`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -13,26 +13,54 @@ pub enum Control {
 pub struct Player {
     pub body: Actor,
     pub health: u8,
+    /// As much health as this character can have.
+    pub most: u8,
+    /// Counting the one being played; none once the last has been lost.
+    pub lives: u8,
+    pub special: u8,
+    pub score: u32,
     /// Ticks until the player can be hurt again.
     pub immune: u8,
     /// Ticks until the next shot is allowed.
     pub reload: u8,
     /// Whether the fire control was held on the last tick.
     pub firing: bool,
-    /// Ticks left out of the game after losing all health; 0 while playing.
-    pub out: u8,
+    /// Has fallen, and waits to come back.
+    pub out: bool,
     pub control: Control,
     /// Ticks a computer partner has been off the screen.
     pub away: u8,
 }
 
 impl Player {
-    pub(crate) fn new(body: Actor, control: Control) -> Player {
-        Player { body, health: tuning::PLAYER_HEALTH, immune: 0, reload: 0, firing: false, out: 0, control, away: 0 }
+    pub(crate) fn new(body: Actor, control: Control, member: Member) -> Player {
+        Player {
+            body,
+            health: member.stamina,
+            most: member.stamina,
+            lives: member.lives,
+            special: member.special,
+            score: member.score,
+            immune: 0,
+            reload: 0,
+            firing: false,
+            out: false,
+            control,
+            away: 0,
+        }
+    }
+
+    pub(crate) fn member(&self) -> Member {
+        Member { stamina: self.most, lives: self.lives, special: self.special, score: self.score }
+    }
+
+    /// Back in the game at this place, with everything but health as it was.
+    pub(crate) fn back_at(&self, body: Actor) -> Player {
+        Player { immune: tuning::RETURN_GRACE, ..Player::new(body, self.control, self.member()) }
     }
 
     pub fn standing(&self) -> bool {
-        self.out == 0
+        !self.out
     }
 
     /// True for the first few ticks after a shot.
@@ -43,6 +71,10 @@ impl Player {
     pub(crate) fn words(&self) -> impl Iterator<Item = i64> {
         self.body.words().into_iter().chain([
             self.health.into(),
+            self.most.into(),
+            self.lives.into(),
+            self.special.into(),
+            self.score.into(),
             self.immune.into(),
             self.reload.into(),
             self.firing.into(),

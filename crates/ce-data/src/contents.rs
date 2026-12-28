@@ -1,6 +1,7 @@
 //! What a level holds besides its map. See `docs/formats.md`.
 
 use crate::level::{records, Level};
+use crate::pickups::PickupKind;
 use crate::DataError;
 
 /// 3x3 cells, row by row; `None` leaves the map as it is.
@@ -97,6 +98,8 @@ pub struct Contents {
     pub triggers: Vec<Trigger>,
     pub changes: Vec<Change>,
     pub pickups: Vec<Pickup>,
+    /// What each pickup tile does, from `FIRST_PICKUP` on.
+    pub kinds: Vec<PickupKind>,
     pub objects: Vec<Object>,
     pub things: Vec<Thing>,
     /// Where people arrive, by entrance: between the two characters, in pixels.

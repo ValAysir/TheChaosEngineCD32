@@ -3,14 +3,15 @@
 use super::test_maps::*;
 use super::*;
 use ce_data::contents::{Broken, Change, Contents, Exit, Object, Pickup, Thing, Trigger, When, NODE};
+use ce_data::pickups::{Effect, PickupKind};
 
 const WALL: u16 = 1 << 11;
 const DOORWAY: u16 = 5 << 11;
 /// A key as the levels store it: floor of kind 6, tile 0x17C + 8.
 const KEY: u16 = 6 << 11 | (0x17C + 8);
-const COIN: u16 = 6 << 11 | (0x17C + 15);
+const POWER: u16 = 6 << 11 | (0x17C + 12);
 
-const OPEN: [&str; 12] = ["...................."; 12];
+pub(super) const OPEN: [&str; 12] = ["...................."; 12];
 
 fn one_wide(cell: u16) -> [Option<u16>; 9] {
     let mut s = [None; 9];
@@ -18,11 +19,33 @@ fn one_wide(cell: u16) -> [Option<u16>; 9] {
     s
 }
 
+/// Pickup kinds as in world 1, but one tile each and the rest nothing.
+fn kinds() -> Vec<PickupKind> {
+    let known = [
+        (0, Effect::FullStamina, 50),
+        (2, Effect::Token, 100),
+        (4, Effect::Bring, 0),
+        (8, Effect::Key, 75),
+        (9, Effect::Special(9), 0),
+        (11, Effect::SpecialPower, 0),
+        (12, Effect::WeaponPower, 0),
+        (13, Effect::Food(5), 0),
+        (15, Effect::Treasure(5), 0),
+        (19, Effect::Life, 0),
+    ];
+    let mut kinds = vec![PickupKind { effect: Effect::None, score: 0 }; 40];
+    for (tile, effect, score) in known {
+        kinds[tile] = PickupKind { effect, score };
+    }
+    kinds
+}
+
 /// A person arriving at pixel `start`; stamp 1 is one wall cell, stamp 2 one doorway.
-fn contents(start: (u16, u16)) -> Contents {
+pub(super) fn contents(start: (u16, u16)) -> Contents {
     Contents {
         stamps: vec![[None; 9], one_wide(WALL), one_wide(DOORWAY)],
         starts: vec![start],
+        kinds: kinds(),
         ..Contents::default()
     }
 }
@@ -37,7 +60,7 @@ fn cell_of(w: &World, i: usize) -> (i32, i32) {
 }
 
 /// Moves player `i` so that its box fills this cell.
-fn put(w: &mut World, i: usize, x: i32, y: i32) {
+pub(super) fn put(w: &mut World, i: usize, x: i32, y: i32) {
     let (px, py) = at_cell(x, y);
     (w.players[i].body.x, w.players[i].body.y) = (px, py);
 }
@@ -124,7 +147,7 @@ fn key_is_collected_and_fires_its_trigger() {
     let mut rows = OPEN;
     rows[8] = "........1...........";
     let mut c = contents((40, 40));
-    c.pickups = vec![Pickup { x: 8, y: 8, cell: KEY }, Pickup { x: 9, y: 9, cell: COIN }];
+    c.pickups = vec![Pickup { x: 8, y: 8, cell: KEY }, Pickup { x: 9, y: 9, cell: POWER }];
     c.triggers = vec![trigger(8, 8, 4)];
     c.changes = vec![wall_until(10, 2, 4)];
     let mut w = open(&rows, c);
@@ -138,7 +161,7 @@ fn key_is_collected_and_fires_its_trigger() {
     put(&mut w, 0, 9, 9);
     w.players[0].body.height = 0;
     w.step(&[]);
-    assert_eq!(w.map().cell(9, 9), Some(COIN), "nothing to collect coins for yet");
+    assert_eq!(w.map().cell(9, 9), Some(POWER), "no use for weapon power yet");
 }
 
 #[test]
@@ -200,12 +223,7 @@ fn restart_puts_everything_back() {
     put(&mut w, 0, 8, 8);
     w.step(&[]);
     w.hit_node(0);
-    w.players[0].health = 1;
-    w.players[0].immune = 0;
-    let (x, y) = (w.players[0].body.x, w.players[0].body.y);
-    w.monsters.push(Monster::new(w.map(), x, y));
-    w.step(&[]);
-    assert_eq!(w.deaths(), 1);
+    w.start_again();
     assert_eq!(w.map().cell(8, 8), Some(KEY));
     assert_eq!(w.map().cell(10, 2), Some(WALL));
     assert_eq!(w.nodes(), fresh.nodes());
@@ -551,7 +569,7 @@ fn level_can_be_started_again_by_hand() {
     shoot_for(&mut w, 60);
     w.start_again();
     assert_eq!(w.nodes(), fresh.nodes());
-    assert_eq!((w.map().cell(10, 2), w.deaths()), (Some(WALL), 0));
+    assert_eq!(w.map().cell(10, 2), Some(WALL));
 }
 
 #[test]
