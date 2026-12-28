@@ -108,3 +108,48 @@ object kinds, starts, exits (u32 each), world (u16).
 `EXPL1616.BIN`: 103 of 16x16. All four bitplanes interleaved by line, like tiles.
 The pickup table (counter, amount, handler, sound, cash per tile) starts at byte
 132530 of the program, one row of seven pointers per world.
+
+## Pickup effects (program table at byte 132530)
+
+Same tile numbers in every world for these; 20 more is the half-hidden copy.
+| Tile | Effect |
+|---|---|
+| 0 | both characters back to full stamina |
+| 2 | Death Zone token |
+| 4 | brings the other character here (worlds 2-4) |
+| 6, 8 | silver and gold key |
+| 11 | one special power, up to 6 |
+| 12 | weapon power-up |
+| 13, 14 | food: 5 or 15 stamina, up to the character's most |
+| 15-18, 20 | 5, 10, 15, 20, 10 treasure; 35-39: 5, 10, 15, 30, 10 |
+| 19 | world 1: extra life, up to 31; other worlds: 100 treasure |
+| 10, 30 | world 2: extra life (world 1: 39 none; world 4: 37) |
+| 1, 3, 5, 7, 9, 10 | special abilities that go off when touched |
+World 4 rearranges 32-37 and has 200 treasure at 39. Read the table, not this list.
+Handlers: 130472 life, 130506 token, 130634/130638 food, 130688 special power,
+130196 full stamina, 130270 bring. The table's fourth column adds to the score.
+
+## Lives (bytes 8404, 107038, 130506)
+
+A fallen character stays out until the other touches a token, the other falls
+too, or the level ends. Each return costs a life. They come back at the last
+token touched, or the level's start; the level itself is not reset.
+`LEVSDAT.BIN`: u32 at 12 points to settings; word 8 of them is the lives at the
+start (3). u32 at 8 points to six offsets of 14-byte character records in file
+table order (Brigand, Mercenary, Gentleman, Navvie, Thug, Preacher); byte 7 is
+their stamina.
+
+## `PANEL.BIN` (packed), colour bank 1
+
+- 0: strips 16x24, four planes by line, 192 bytes each. 0-11 from x = 24;
+  0-5 again from x = 224. Faces (sprite 48 of the character file, top 24 rows)
+  at x = 0 and 192.
+- 0x900: two 32x24 backs for the special ability. 0x1138: fourteen 16x16 icons.
+- 0xC00: digits 8x7, 56 bytes; 0xE68: digits 8x9, 72 bytes; 0xE30 and 0xE40: a
+  full and an empty pip, 8x2. In these only every second byte is used.
+- Places, from each block's x (24 or 224): lives 0,3 (large digits, 7 apart);
+  score 21,5 (six small, 6 apart); pips 86,3 (six, 3 lines apart); stamina bar
+  8,18 (5 lines, one pixel for two points). Nodes left 137,6 (large);
+  treasure 171,7 (small, four).
+
+`GETREADY.BIN`: 21 pieces of 16x32, two pixels per byte: "GET READY" and "PAUSED".
