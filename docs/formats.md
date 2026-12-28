@@ -154,3 +154,38 @@ their stamina.
 
 `GETREADY.BIN`: 7 pieces of 32x48, two pixels per byte, bank 9: "GET READY" (4)
 and "PAUSED" (3).
+
+## Monsters
+
+Program, byte 0x216C6: 30 bytes per object kind: u32 animation, u32 routine that
+moves it, u32 file entry (sprite size, count, number, colour bank as four u16,
+then the name; 0 for none). Sprite sizes: 3 is 16x16 and 5 is 16x32, both four
+planes by line; 4 is 32x32 and 8 is 32x48, two pixels per byte.
+
+| Kind | File | | Kind | File | | Kind | File |
+|---|---|---|---|---|---|---|---|
+| 0 | SEWER | | 16 | FIRE_MAN | | 29 | STONEWAT |
+| 3 | BEETLE | | 17 | EMPLACMT | | 30 | COCOON |
+| 9 | DHTURRET | | 18 | MECHANIC | | 31 | LOBBER |
+| 10 | BLOB | | 19 | GYRO_BIG | | 32 | HAND |
+| 11 | ROCKMAN | | 20 | FROGGER | | 33 | MACE |
+| 12 | SPIDER | | 21 | LIZMAN | | 34 | RAT |
+| 13 | THUMPER | | 22 | SLUG | | 35 | ENGYBALL |
+| 14 | COMPOST | | 23 | GUARD | | 36 | ROBOT |
+| 15 | MISSLINK | | 25 | DUSTDEVL | | 37 | HALFTRAK |
+| | | | 26, 27, 28 | KANGAROO, BEAST, STEAMJET | | 40, 41 | REVDOME, THEBARON |
+
+Walking sheets: 32 images are four for each of eight directions, clockwise from
+up; 40 are five each; 25 are three each and one more; GUARD has 28.
+
+Placed object records, the rest (see `SNGARC.BIN`): 5 how it aims its walk, 6 speed
+class, 7 first image, 9 patrol route (0: none), 12 shot type (0: does not shoot),
+13 ticks between shots, 14 and 15 shot spread and speed, 16 damage it does.
+The settings give points for a kill per kind (last u32 of a level's entry).
+
+## Characters' weapons
+
+Shot types by character: Brigand 5, Mercenary 2, Navvie 3, Thug 7, Preacher 8,
+Gentleman 10. Most power: 16, 13, 14, 17, 16, 12 in file table order. The routine
+for each type (table at 83348) turns power into the number of shots, their
+spread and their damage.
