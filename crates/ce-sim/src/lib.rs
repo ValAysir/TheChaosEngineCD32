@@ -6,6 +6,7 @@ mod dir;
 mod map;
 mod monster;
 mod player;
+mod view;
 pub mod tuning;
 
 pub use actor::Actor;
@@ -56,7 +57,7 @@ impl World {
         if self.players.len() >= tuning::MAX_PLAYERS {
             return None;
         }
-        let other = self.players.iter().find(|p| p.standing()).unwrap_or(&self.players[0]);
+        let other = self.anchor(None).unwrap_or(&self.players[0]);
         let body = player::beside(&self.map, &other.body);
         self.players.push(Player::new(body, control));
         Some(self.players.len() - 1)
@@ -121,7 +122,23 @@ impl World {
         self.hurt_and_revive();
     }
 
+    /// The first person still playing, else anyone still playing; to appear beside.
+    fn anchor(&self, not: Option<usize>) -> Option<&Player> {
+        let others = || self.players.iter().enumerate().filter(move |&(j, p)| Some(j) != not && p.standing());
+        let human = others().find(|(_, p)| p.control == Control::Human);
+        human.or_else(|| others().next()).map(|(_, p)| p)
+    }
+
     fn drive(&mut self, i: usize, input: Input) {
+        // People share a screen; the computer is never waited for.
+        let together: Vec<(i32, i32)> = self
+            .players
+            .iter()
+            .enumerate()
+            .filter(|&(j, p)| j != i && p.standing() && p.control == Control::Human)
+            .filter(|_| self.players[i].control == Control::Human)
+            .map(|(_, p)| (p.body.x, p.body.y))
+            .collect();
         let player = &mut self.players[i];
         player.firing = input.fire;
         if !input.lock {
@@ -131,7 +148,9 @@ impl World {
         }
         match input.walk {
             Some(dir) => {
-                player.body.walk(&self.map, dir, tuning::WALK_SPEED);
+                player.body.walk_while(&self.map, dir, tuning::WALK_SPEED, |from, to| {
+                    together.iter().all(|&other| view::keeps_together(from, to, other))
+                });
                 player.body.walking_ticks = player.body.walking_ticks.wrapping_add(1);
             }
             None => player.body.walking_ticks = 0,
@@ -173,10 +192,10 @@ impl World {
 
     /// Back beside someone who is still playing.
     fn revive(&mut self, i: usize) {
-        let Some(other) = self.players.iter().enumerate().find(|&(j, p)| j != i && p.standing()) else {
+        let Some(other) = self.anchor(Some(i)) else {
             return;
         };
-        let body = player::beside(&self.map, &other.1.body);
+        let body = player::beside(&self.map, &other.body);
         let control = self.players[i].control;
         self.players[i] = Player { immune: tuning::RETURN_GRACE, ..Player::new(body, control) };
     }

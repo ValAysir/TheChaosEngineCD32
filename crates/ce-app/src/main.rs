@@ -230,9 +230,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             })
             .collect();
         drawn.push(Drawn { sprite, pos, palette: &scene.sprite_pal });
-        compose::frame(&scene.level, &scene.tiles, &scene.tile_pal, pos, &mut drawn, &mut frame);
+        let view = world.view();
+        compose::frame(&scene.level, &scene.tiles, &scene.tile_pal, view, &mut drawn, &mut frame);
         for bullet in world.bullets() {
-            compose::dot(&scene.level, pos, (bullet.x, bullet.y), &mut frame);
+            compose::dot(view, (bullet.x, bullet.y), &mut frame);
         }
         for (out, pixel) in bytes.chunks_exact_mut(4).zip(&frame) {
             out.copy_from_slice(&pixel.to_ne_bytes());

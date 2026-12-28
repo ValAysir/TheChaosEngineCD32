@@ -36,10 +36,24 @@ impl Actor {
 
     /// Each axis moves on its own, a pixel at a time, so walls can be slid along.
     pub(crate) fn walk(&mut self, map: &Map, dir: Dir8, pixels: i32) {
+        self.walk_while(map, dir, pixels, |_, _| true);
+    }
+
+    /// As `walk`, but a pixel is only taken if `allowed` accepts the move from and to.
+    pub(crate) fn walk_while(
+        &mut self,
+        map: &Map,
+        dir: Dir8,
+        pixels: i32,
+        allowed: impl Fn((i32, i32), (i32, i32)) -> bool,
+    ) {
         let (dx, dy) = dir.step();
         for _ in 0..pixels {
-            self.nudge(map, dx, 0);
-            self.nudge(map, 0, dy);
+            for (dx, dy) in [(dx, 0), (0, dy)] {
+                if allowed((self.x, self.y), (self.x + dx, self.y + dy)) {
+                    self.nudge(map, dx, dy);
+                }
+            }
         }
     }
 

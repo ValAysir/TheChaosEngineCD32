@@ -399,3 +399,69 @@ fn checksum_covers_every_player() {
     b.players[1].health -= 1;
     assert_ne!(a.checksum(), b.checksum());
 }
+
+const TALL: usize = 40;
+
+/// A map 80 cells wide and `TALL` high with no walls.
+fn field() -> Map {
+    let row = ".".repeat(80);
+    map(&vec![row.as_str(); TALL])
+}
+
+fn centre_of(w: &World, i: usize) -> (i32, i32) {
+    (w.players()[i].body.x + 16, w.players()[i].body.y + 16)
+}
+
+#[test]
+fn view_is_the_midpoint_of_humans() {
+    let mut w = World::new(field(), at_cell(40, 20));
+    w.add_player(Control::Human);
+    for _ in 0..30 {
+        w.step(&[go(Dir8::W), go(Dir8::E)]);
+    }
+    let (a, b) = (centre_of(&w, 0), centre_of(&w, 1));
+    assert_eq!(w.view(), ((a.0 + b.0) / 2 - 160, (a.1 + b.1) / 2 - 128));
+}
+
+#[test]
+fn partner_does_not_move_the_view() {
+    let mut w = World::new(field(), at_cell(40, 20));
+    w.add_player(Control::Partner);
+    let before = w.view();
+    for _ in 0..30 {
+        w.step(&[Input::default(), go(Dir8::E)]);
+    }
+    assert_eq!(w.view(), before);
+}
+
+#[test]
+fn view_stays_on_small_and_large_maps() {
+    assert_eq!(World::new(map(&["...."]), at_cell(0, 0)).view(), (0, 0));
+    assert_eq!(World::new(field(), at_cell(0, 0)).view(), (0, 0));
+    assert_eq!(World::new(field(), at_cell(79, 39)).view(), (80 * 16 - 320, TALL as i32 * 16 - 256));
+}
+
+#[test]
+fn humans_cannot_separate_beyond_a_screen() {
+    let mut w = World::new(field(), at_cell(40, 20));
+    w.add_player(Control::Human);
+    for _ in 0..300 {
+        w.step(&[go(Dir8::NW), go(Dir8::SE)]);
+    }
+    let (a, b) = (&w.players()[0].body, &w.players()[1].body);
+    assert_eq!((b.x - a.x, b.y - a.y), (288, 224));
+    // Coming back together is always allowed.
+    w.step(&[go(Dir8::SE), Input::default()]);
+    assert_eq!(w.players()[1].body.x - w.players()[0].body.x, 286);
+}
+
+#[test]
+fn partner_does_not_hold_a_human_back() {
+    let mut w = World::new(field(), at_cell(10, 20));
+    w.add_player(Control::Partner);
+    let x = w.players()[0].body.x;
+    for _ in 0..300 {
+        w.step(&[go(Dir8::E)]);
+    }
+    assert_eq!(w.players()[0].body.x, x + 600);
+}

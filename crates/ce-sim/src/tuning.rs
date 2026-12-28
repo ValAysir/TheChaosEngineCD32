@@ -26,3 +26,6 @@ pub const MAX_PLAYERS: usize = 3;
 pub const BESIDE: i32 = 20;
 pub const OUT_TICKS: u8 = 150;
 pub const RETURN_GRACE: u8 = 100;
+/// The shared screen, and the furthest two people may be apart on it.
+pub const VIEW: (i32, i32) = (320, 256);
+pub const MAX_APART: (i32, i32) = (288, 224);
