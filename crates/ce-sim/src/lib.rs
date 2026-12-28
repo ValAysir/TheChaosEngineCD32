@@ -1,11 +1,13 @@
 //! Game state and rules. Integers only, no clocks, no SDL: the same inputs give the same world.
 
 mod actor;
+mod bullet;
 mod dir;
 mod map;
 pub mod tuning;
 
 pub use actor::Actor;
+pub use bullet::Bullet;
 pub use dir::Dir8;
 pub use map::Map;
 
@@ -23,13 +25,16 @@ pub struct World {
     map: Map,
     player: Actor,
     firing: bool,
+    bullets: Vec<Bullet>,
+    /// Ticks until the next shot is allowed.
+    reload: u8,
 }
 
 impl World {
     /// `start` is the player's sprite top-left.
     pub fn new(map: Map, start: (i32, i32)) -> World {
         let player = Actor::new(&map, start);
-        World { map, player, firing: false }
+        World { map, player, firing: false, bullets: Vec::new(), reload: 0 }
     }
 
     pub fn map(&self) -> &Map {
@@ -56,6 +61,12 @@ impl World {
             }
             None => self.player.walking_ticks = 0,
         }
+        let map = &self.map;
+        self.bullets.retain_mut(|b| b.advance(map));
+        self.reload = self.reload.saturating_sub(1);
+        if self.firing && self.reload == 0 {
+            self.shoot();
+        }
     }
 
     /// Whether the fire control was held on the last tick.
@@ -63,10 +74,31 @@ impl World {
         self.firing
     }
 
+    pub fn bullets(&self) -> &[Bullet] {
+        &self.bullets
+    }
+
+    /// True for the first few ticks after a shot.
+    pub fn flash(&self) -> bool {
+        self.reload > tuning::RELOAD - tuning::FLASH
+    }
+
+    fn shoot(&mut self) {
+        self.reload = tuning::RELOAD;
+        let (cx, cy) = self.player.centre();
+        let (dx, dy) = self.player.facing.step();
+        let (x, y) = (cx + dx * tuning::MUZZLE, cy + dy * tuning::MUZZLE);
+        if !self.map.is_solid(x, y) {
+            self.bullets.push(Bullet { x, y, dir: self.player.facing, life: tuning::BULLET_LIFE });
+        }
+    }
+
     /// Equal worlds give equal numbers; used to spot diverging games.
     pub fn checksum(&self) -> u64 {
         // FNV-1a.
-        self.player.words().into_iter().chain([i64::from(self.firing)]).fold(0xcbf2_9ce4_8422_2325, |h, v| {
+        let bullets = self.bullets.iter().flat_map(|b| [b.x.into(), b.y.into(), b.dir.index() as i64, b.life.into()]);
+        let own = [i64::from(self.firing), self.reload.into(), self.bullets.len() as i64];
+        self.player.words().into_iter().chain(own).chain(bullets).fold(0xcbf2_9ce4_8422_2325, |h, v| {
             (h ^ v as u64).wrapping_mul(0x0100_0000_01b3)
         })
     }
@@ -219,6 +251,72 @@ mod tests {
         assert_eq!(w.player().frame(false), 17);
         one(&mut w, Input { walk: Some(Dir8::W), ..Input::default() });
         assert_eq!(w.player().frame(true), 46);
+    }
+
+    const FIRE: Input = Input { walk: None, aim: None, fire: true, lock: false };
+    const LONG: &str = "..............................";
+
+    fn run(w: &mut World, input: Input, ticks: u32) {
+        for _ in 0..ticks {
+            w.step(&[input]);
+        }
+    }
+
+    /// A player at the left of a row, facing east.
+    fn shooter(rows: &[&str]) -> World {
+        let mut w = World::new(map(rows), at_cell(0, 0));
+        run(&mut w, Input { walk: Some(Dir8::E), ..Input::default() }, 1);
+        w
+    }
+
+    #[test]
+    fn held_fire_shoots_every_ten_ticks() {
+        let mut w = shooter(&[LONG, LONG]);
+        run(&mut w, FIRE, 1);
+        assert_eq!(w.bullets().len(), 1);
+        run(&mut w, FIRE, 9);
+        assert_eq!(w.bullets().len(), 1);
+        run(&mut w, FIRE, 1);
+        assert_eq!(w.bullets().len(), 2);
+    }
+
+    #[test]
+    fn fire_without_aim_uses_facing() {
+        let mut w = shooter(&[LONG, LONG]);
+        run(&mut w, FIRE, 1);
+        let b = w.bullets()[0].clone();
+        assert_eq!(b.dir, Dir8::E);
+        run(&mut w, Input::default(), 2);
+        assert_eq!((w.bullets()[0].x - b.x, w.bullets()[0].y - b.y), (12, 0));
+    }
+
+    #[test]
+    fn bullet_stops_at_wall() {
+        let mut w = shooter(&["...#......", ".........."]);
+        // Starts at x 22; the wall begins at 48, five ticks of 6 away.
+        run(&mut w, FIRE, 1);
+        run(&mut w, Input::default(), 4);
+        assert_eq!(w.bullets().len(), 1);
+        run(&mut w, Input::default(), 1);
+        assert!(w.bullets().is_empty());
+    }
+
+    #[test]
+    fn bullet_removed_at_map_edge() {
+        let mut w = World::new(map(&["....", "...."]), at_cell(0, 0));
+        run(&mut w, Input { aim: Some(Dir8::W), ..Input::default() }, 1);
+        run(&mut w, Input::default(), 2);
+        assert!(w.bullets().is_empty());
+    }
+
+    #[test]
+    fn bullet_expires() {
+        let mut w = shooter(&["........................................"; 2]);
+        run(&mut w, FIRE, 1);
+        run(&mut w, Input::default(), 39);
+        assert_eq!(w.bullets().len(), 1);
+        run(&mut w, Input::default(), 1);
+        assert!(w.bullets().is_empty());
     }
 
     #[test]

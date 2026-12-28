@@ -25,6 +25,9 @@ Or set `CHAOS_DATA` to that folder and leave `--data` off.
 | Full screen | | F11 |
 | Quit | | Esc |
 
+Bullets are drawn as plain dots for now: the original bullet graphics
+(`SP8X8.BIN`) are not decoded yet.
+
 ## Building
 
 Needs Rust 1.85 or newer, CMake and a C compiler (SDL3 is built from source).

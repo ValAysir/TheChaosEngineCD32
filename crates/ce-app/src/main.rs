@@ -196,10 +196,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
         let player = world.player();
         // The flash frames are standing poses, so only use them when standing.
-        let index = player.frame(world.firing() && player.walking_ticks == 0);
+        let index = player.frame(world.flash() && player.walking_ticks == 0);
         let sprite = scene.sprites.get(index).unwrap_or(&scene.sprites[0]);
         let pos = (player.x, player.y);
         compose::frame(&scene.level, &scene.tiles, sprite, pos, &scene.tile_pal, &scene.sprite_pal, &mut frame);
+        for bullet in world.bullets() {
+            compose::dot(&scene.level, pos, (bullet.x, bullet.y), &mut frame);
+        }
         for (out, pixel) in bytes.chunks_exact_mut(4).zip(&frame) {
             out.copy_from_slice(&pixel.to_ne_bytes());
         }

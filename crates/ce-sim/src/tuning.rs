@@ -6,3 +6,11 @@ pub const BOX: (i32, i32, i32, i32) = (8, 16, 16, 14);
 pub const WALK_SPEED: i32 = 2;
 /// Ticks each frame of the walk cycle is shown.
 pub const STEP_TICKS: u32 = 6;
+/// Bullet pixels per tick, and how many ticks one lasts.
+pub const BULLET_SPEED: i32 = 6;
+pub const BULLET_LIFE: u8 = 40;
+/// Ticks between shots, and how long the muzzle flash shows.
+pub const RELOAD: u8 = 10;
+pub const FLASH: u8 = 3;
+/// How far in front of the box centre a bullet starts.
+pub const MUZZLE: i32 = 12;

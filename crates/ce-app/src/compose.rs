@@ -53,6 +53,18 @@ pub fn frame(
     }
 }
 
+/// A 4x4 mark centred on a map pixel, until the original bullet graphics are decoded.
+pub fn dot(level: &Level, view: (i32, i32), at: (i32, i32), out: &mut [u32]) {
+    let (cx, cy) = camera(level, view);
+    for (dx, dy) in (-2..2).flat_map(|dy| (-2..2).map(move |dx| (dx, dy))) {
+        let (x, y) = (at.0 - cx + dx, at.1 - cy + dy);
+        if (0..WIDTH as i32).contains(&x) && (0..HEIGHT as i32).contains(&y) {
+            let inner = (-1..1).contains(&dx) && (-1..1).contains(&dy);
+            out[y as usize * WIDTH + x as usize] = if inner { 0xFF_FFFF } else { 0xFF_B000 };
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -84,6 +96,16 @@ mod tests {
         assert_eq!(out[20 * WIDTH + 10], 202);
         assert_eq!(out[20 * WIDTH + 11], 101);
         assert_eq!(out[WIDTH * HEIGHT - 1], 101);
+    }
+
+    #[test]
+    fn dots_are_clipped_to_the_view() {
+        let l = level(20, 16, 0);
+        let mut out = vec![0; WIDTH * HEIGHT];
+        dot(&l, (0, 0), (0, 0), &mut out);
+        dot(&l, (0, 0), (-40, 500), &mut out);
+        assert_eq!(out[0], 0xFF_FFFF);
+        assert_eq!(out.iter().filter(|&&p| p != 0).count(), 4);
     }
 
     #[test]
