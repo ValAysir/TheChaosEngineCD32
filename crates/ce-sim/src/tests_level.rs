@@ -26,7 +26,7 @@ fn kinds() -> Vec<PickupKind> {
         (2, Effect::Token, 100),
         (4, Effect::Bring, 0),
         (8, Effect::Key, 75),
-        (9, Effect::Special(9), 0),
+        (9, Effect::Special(ce_data::shop::Ability::Bomb), 0),
         (11, Effect::SpecialPower, 0),
         (12, Effect::WeaponPower, 0),
         (13, Effect::Food(5), 0),

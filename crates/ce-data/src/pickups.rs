@@ -1,5 +1,6 @@
 //! What each pickup does, from a table in the program. See `docs/formats.md`.
 
+use crate::shop::Ability;
 use crate::DataError;
 
 /// Pickup tiles in each world.
@@ -21,9 +22,9 @@ pub enum Effect {
     Bring,
     Key,
     WeaponPower,
-    /// A special ability that goes off when touched; the number is the program's routine.
-    Special(u32),
-    /// Not a pickup.
+    /// Goes off when touched.
+    Special(Ability),
+    /// Not a pickup, or one that we do not know.
     None,
 }
 
@@ -54,7 +55,20 @@ fn effect(routine: u32) -> Effect {
         130_638 => Effect::Food(15),
         130_688 => Effect::SpecialPower,
         130_754 => Effect::WeaponPower,
-        other => Effect::Special(other),
+        90_392 => Effect::Special(Ability::FreezeMonsters),
+        90_418 => Effect::Special(Ability::RepelMonsters),
+        90_444 => Effect::Special(Ability::Shield),
+        130_262 => Effect::Special(Ability::Molotov),
+        130_334 => Effect::Special(Ability::PartyPower),
+        130_342 => Effect::Special(Ability::Map),
+        130_350 => Effect::Special(Ability::DestroyNodes),
+        130_358 => Effect::Special(Ability::ShotBurst),
+        130_366 => Effect::Special(Ability::Bomb),
+        130_380 => Effect::Special(Ability::Dynamite),
+        130_394 => Effect::Special(Ability::AirBurst),
+        130_420 => Effect::Special(Ability::GroundMine),
+        130_446 => Effect::Special(Ability::DistractMonsters),
+        _ => Effect::None,
     }
 }
 
@@ -87,7 +101,7 @@ mod tests {
         let mut p = vec![0u8; 28];
         p[15] = 28;
         p[23] = 28 + 160;
-        for routine in [130_634u32, 130_612, 42].into_iter().chain([0; 37]) {
+        for routine in [130_634u32, 130_612, 130_262, 42].into_iter().chain([0; 36]) {
             p.extend(routine.to_be_bytes());
         }
         p.extend([0, 100, 7]);
@@ -96,8 +110,8 @@ mod tests {
         assert_eq!(kinds.len(), COUNT);
         assert_eq!(kinds[0], PickupKind { effect: Effect::Food(5), score: 0 });
         assert_eq!(kinds[1], PickupKind { effect: Effect::Treasure(100), score: 100 });
-        assert_eq!(kinds[2], PickupKind { effect: Effect::Special(42), score: 7 });
-        assert_eq!(kinds[3].effect, Effect::None);
+        assert_eq!(kinds[2], PickupKind { effect: Effect::Special(Ability::Molotov), score: 7 });
+        assert_eq!((kinds[3].effect, kinds[4].effect), (Effect::None, Effect::None));
         assert!(parse_at(&p[..200], 0).is_err());
         assert!(parse_at(&p[..20], 0).is_err());
         assert!(parse(&p, 3).is_err());

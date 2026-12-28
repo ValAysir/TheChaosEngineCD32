@@ -250,3 +250,52 @@ fn dens_know_what_they_send() {
     let shots = data.baron().unwrap().map(|o| (o.shot, o.reload, o.damage, o.shot_speed, o.shot_range));
     assert_eq!(shots, [(38, 30, 12, 5, 9), (39, 60, 26, 6, 12), (33, 40, 26, 7, 12)]);
 }
+
+#[test]
+#[ignore]
+fn characters_grow_and_shop() {
+    use ce_data::shop::Ability;
+    let data = GameData::open(&data_dir()).unwrap();
+    let grown = |c| {
+        let g = data.growth(c).unwrap();
+        [g[0], g[10]].map(|g| [g.power, g.abilities, g.stamina, g.speed, g.wisdom])
+    };
+    assert_eq!(grown(0), [[0, 1, 30, 6, 1], [16, 2, 100, 8, 8]]);
+    assert_eq!(grown(3), [[0, 1, 20, 7, 2], [13, 4, 70, 10, 10]]);
+    for c in 0..6 {
+        let growth = data.growth(c).unwrap();
+        let abilities = data.abilities(c).unwrap();
+        assert!(abilities.len() >= usize::from(growth[10].abilities), "{c}");
+        assert!(data.weapon(c).unwrap().len() > usize::from(growth[10].power), "{c}");
+        assert!(growth.windows(2).all(|g| g[0].stamina <= g[1].stamina && g[0].power <= g[1].power));
+    }
+    assert_eq!(data.abilities(5).unwrap(), [Ability::FirstAid, Ability::Map, Ability::Shield, Ability::FreezeMonsters]);
+    let p = data.prices().unwrap();
+    assert_eq!([p.life, p.skill, p.stamina, p.speed, p.wisdom, p.weapon, p.special], [500, 300, 75, 250, 80, 250, 150]);
+    assert_eq!([p.abilities[0], p.abilities[13]], [450, 575]);
+}
+
+#[test]
+#[ignore]
+fn shop_pictures_are_there() {
+    let art = GameData::open(&data_dir()).unwrap().shop_art().unwrap();
+    for (image, size) in [(&art.shop, 64000), (&art.bonus, 64000), (&art.portraits[5], 2304), (&art.weapons[5], 1920)] {
+        let used: std::collections::BTreeSet<u8> = image.pixels.iter().copied().collect();
+        assert!(image.pixels.len() == size && used.len() > 10, "{size}");
+    }
+    assert_eq!((art.letters.len(), art.digits.len(), art.for_sale.len()), (30, 10, 14));
+    assert!(art.colours.iter().collect::<std::collections::BTreeSet<_>>().len() > 24);
+}
+
+#[test]
+#[ignore]
+fn thirteen_abilities_lie_on_the_floor() {
+    use ce_data::pickups::Effect;
+    let data = GameData::open(&data_dir()).unwrap();
+    let mut found = std::collections::BTreeSet::new();
+    for letter in ['A', 'E', 'I', 'M'] {
+        let kinds = data.pickup_kinds(letter).unwrap();
+        found.extend(kinds.iter().filter_map(|k| if let Effect::Special(a) = k.effect { Some(a) } else { None }));
+    }
+    assert_eq!(found.len(), 13);
+}

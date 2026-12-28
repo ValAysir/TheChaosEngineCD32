@@ -143,7 +143,7 @@ fn the_computer_leaves_what_people_need() {
 
 #[test]
 fn what_does_nothing_yet_stays_on_the_floor() {
-    for effect in [Effect::WeaponPower, Effect::Special(9)] {
+    for effect in [Effect::WeaponPower, Effect::Special(ce_data::shop::Ability::Bomb)] {
         let mut w = with_pickup(effect, Control::Human);
         put(&mut w, 0, 8, 8);
         w.step(&[]);

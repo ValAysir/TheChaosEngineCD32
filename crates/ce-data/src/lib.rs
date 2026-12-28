@@ -9,6 +9,7 @@ pub mod palette;
 pub mod panel;
 pub mod pickups;
 pub mod rnc;
+pub mod shop;
 pub mod weapons;
 
 pub use error::DataError;
@@ -19,6 +20,7 @@ use monsters::Sheet;
 pub use palette::Palette;
 use panel::Panel;
 use pickups::PickupKind;
+use shop::{Ability, Art, Growth, Prices};
 use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -41,6 +43,8 @@ const SIGNS_BANK: u8 = 9;
 pub const FIRST_PICKUP: usize = 0x17C;
 /// Entries of the archive: placed objects from level A, pickup tiles from world 1.
 const ARCHIVE: &str = "SNGARC.BIN";
+const ARCHIVE_BONUS: usize = 5;
+const ARCHIVE_SHOP: usize = 6;
 const ARCHIVE_OBJECTS: usize = 7;
 const ARCHIVE_PICKUPS: usize = 23;
 const LEVEL_TABLE: &str = "LEVSDAT.BIN";
@@ -65,7 +69,7 @@ fn required_files() -> impl Iterator<Item = String> {
         .chain((1..=6).map(|n| format!("LEV{n}BAK.BIN")))
         .chain(CHARACTERS.iter().chain(&MONSTERS).map(|c| format!("{c}.BIN")))
         .chain([PROGRAM, ARCHIVE, LEVEL_TABLE, "NODES.BIN", "SP8X8.BIN", "PANEL.BIN", "GETREADY.BIN"].map(str::to_owned))
-        .chain(["EXPL1616.BIN", "EXPL3232.BIN", "EMPLGUN.BIN", "BARONGUN.BIN"].map(str::to_owned))
+        .chain(["EXPL1616.BIN", "EXPL3232.BIN", "EMPLGUN.BIN", "BARONGUN.BIN", "AM_EQUIP.BIN"].map(str::to_owned))
 }
 
 pub struct GameData {
@@ -200,6 +204,32 @@ impl GameData {
     pub fn first_lives(&self) -> Result<u8, DataError> {
         let settings = self.file(LEVEL_TABLE)?;
         settings.get(long(&settings, 12)? + 17).copied().ok_or(DataError::BadSettings)
+    }
+
+    /// What a character can grow to, by skill from the lowest.
+    pub fn growth(&self, character: usize) -> Result<Vec<Growth>, DataError> {
+        let record = *RECORDS.get(character).ok_or(DataError::NoSuchCharacter(character))?;
+        shop::growth(&self.file(LEVEL_TABLE)?, record)
+    }
+
+    /// The abilities that a character can have; the first is there from the start.
+    pub fn abilities(&self, character: usize) -> Result<Vec<Ability>, DataError> {
+        let record = *RECORDS.get(character).ok_or(DataError::NoSuchCharacter(character))?;
+        shop::abilities(&self.file(LEVEL_TABLE)?, record)
+    }
+
+    pub fn prices(&self) -> Result<Prices, DataError> {
+        shop::prices(&self.file(LEVEL_TABLE)?)
+    }
+
+    /// Pictures of the screens between levels.
+    pub fn shop_art(&self) -> Result<Art, DataError> {
+        let (shop, bonus) = (self.file("AM_EQUIP.BIN")?, self.archived(ARCHIVE_BONUS)?);
+        let mut art = shop::art(&shop, &bonus, &self.archived(ARCHIVE_SHOP)?, self.program()?)?;
+        art.portraits = RECORDS.map(|r| art.portraits[r].clone()).to_vec();
+        art.faces = RECORDS.map(|r| art.faces[r].clone()).to_vec();
+        art.weapons = RECORDS.map(|r| art.weapons[r].clone()).to_vec();
+        Ok(art)
     }
 
     pub fn panel(&self) -> Result<Panel, DataError> {

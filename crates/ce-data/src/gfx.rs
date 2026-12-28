@@ -29,7 +29,7 @@ pub fn decode_tiles(data: &[u8]) -> Result<Vec<Tile>, DataError> {
     Ok(records(data, 128, "tiles")?
         .map(|raw| {
             let mut px = [0u8; 256];
-            px.copy_from_slice(&planar(raw, 16));
+            px.copy_from_slice(&planar(raw, 16, 4));
             Tile(px)
         })
         .collect())
@@ -37,13 +37,28 @@ pub fn decode_tiles(data: &[u8]) -> Result<Vec<Tile>, DataError> {
 
 /// The same planes at another size; `width` is a multiple of eight.
 pub fn decode_images(data: &[u8], width: usize, height: usize) -> Result<Vec<Image>, DataError> {
-    let size = width / 8 * height * 4;
-    Ok(records(data, size, "images")?.map(|raw| Image { width, pixels: planar(raw, width) }).collect())
+    decode_deep(data, width, height, 4)
 }
 
-fn planar(raw: &[u8], width: usize) -> Vec<u8> {
-    let mut px = vec![0u8; raw.len() * 2];
-    for (row, planes) in raw.chunks_exact(width / 2).enumerate() {
+/// The same again with another number of planes.
+pub fn decode_deep(data: &[u8], width: usize, height: usize, planes: usize) -> Result<Vec<Image>, DataError> {
+    let size = width / 8 * height * planes;
+    Ok(records(data, size, "images")?.map(|raw| Image { width, pixels: planar(raw, width, planes) }).collect())
+}
+
+/// One plane after the other, each of them whole.
+pub fn decode_whole_planes(data: &[u8], width: usize, planes: usize) -> Result<Image, DataError> {
+    let pixels = data.len() / planes * 8;
+    if data.len() % planes != 0 || pixels % width != 0 {
+        return Err(DataError::PartialRecord { what: "picture", len: data.len(), record: width / 8 * planes });
+    }
+    let bit = |i: usize, plane: usize| (data[plane * pixels / 8 + i / 8] >> (7 - i % 8) & 1) << plane;
+    Ok(Image { width, pixels: (0..pixels).map(|i| (0..planes).map(|p| bit(i, p)).sum()).collect() })
+}
+
+fn planar(raw: &[u8], width: usize, planes: usize) -> Vec<u8> {
+    let mut px = vec![0u8; raw.len() * 8 / planes];
+    for (row, planes) in raw.chunks_exact(width / 8 * planes).enumerate() {
         for (plane, bytes) in planes.chunks_exact(width / 8).enumerate() {
             for x in 0..width {
                 px[row * width + x] |= ((bytes[x / 8] >> (7 - x % 8)) & 1) << plane;
@@ -112,6 +127,15 @@ mod tests {
         d[35] = 0x01; // plane 3
         let i = decode_images(&d, 8, 8).unwrap();
         assert_eq!((i.len(), i[1].width, i[1].pixels.len(), i[1].pixels[7]), (2, 8, 64, 9));
+    }
+
+    #[test]
+    fn five_planes_by_line_or_whole() {
+        let i = decode_deep(&[0x80, 0, 0, 0, 0x81], 8, 1, 5).unwrap();
+        assert_eq!((i[0].pixels[0], i[0].pixels[7]), (17, 16));
+        let whole = decode_whole_planes(&[0x80, 0, 0, 0x01], 8, 2).unwrap();
+        assert_eq!((whole.pixels[0], whole.pixels[15], whole.pixels.len()), (1, 2, 16));
+        assert!(decode_whole_planes(&[0; 3], 8, 2).is_err());
     }
 
     #[test]

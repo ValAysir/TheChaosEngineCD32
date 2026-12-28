@@ -17,6 +17,8 @@ pub enum DataError {
     BadMonsters,
     #[error("the panel file is too short")]
     BadPanel,
+    #[error("the shop's pictures are not where they should be")]
+    BadShop,
     #[error("the settings file has no such entry")]
     BadSettings,
     #[error("there is no character number {0}")]
