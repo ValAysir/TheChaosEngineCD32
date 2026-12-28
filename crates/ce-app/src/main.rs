@@ -3,20 +3,21 @@ mod effects;
 mod input;
 mod panel;
 mod scale;
+mod screens;
 mod seats;
 
-use ce_data::contents::Contents;
+use ce_data::contents::{Contents, Exit};
 use ce_data::gfx::{Image, Sprite, Tile};
 use ce_data::level::Level;
 use ce_data::panel::Panel;
 use ce_data::{GameData, Palette, CHARACTERS};
 use compose::{Drawn, HEIGHT, WIDTH};
 use effects::Pool;
-use ce_sim::{partner, Control, Input, Party, World};
+use ce_data::shop::{Art, Prices};
+use ce_sim::{partner, Control, Input, Interlude, Kit, Party, World};
 use seats::{next_character, Device, Seats};
 use input::{dir8, Pads};
 use panel::Status;
-use ce_data::weapons::Volley;
 use sdl3::event::Event;
 use sdl3::gamepad::{Axis, Button};
 use sdl3::keyboard::{Keycode, Scancode};
@@ -37,6 +38,8 @@ const NODE_SHUT: usize = 0;
 const NODE_OPEN: usize = 3;
 /// The mortar's shots come from its own pictures.
 const MORTAR: u16 = 13;
+/// Money for each on skipping a level.
+const GIFT: u32 = 500;
 const WHITE: Palette = Palette([0xFF_FFFF; 16]);
 const USAGE: &str = "usage: ce-app --data <CD32 data folder>   (or set CHAOS_DATA)";
 
@@ -44,9 +47,11 @@ const USAGE: &str = "usage: ce-app --data <CD32 data folder>   (or set CHAOS_DAT
 struct Look {
     sprites: Vec<Sprite>,
     palette: Palette,
+    /// The same while nothing can hurt them, and while they are stronger.
+    shielded: Palette,
+    powered: Palette,
     face: Image,
-    stamina: u8,
-    weapon: Vec<Volley>,
+    kit: Kit,
 }
 
 /// Everything shown for the current level and characters.
@@ -75,12 +80,19 @@ impl Scene {
             if sprites.is_empty() {
                 return Err(format!("{name}.BIN holds no sprites").into());
             }
+            let palette = data.sprite_palette(letter as char, character)?;
             Ok(Look {
                 sprites,
-                palette: data.sprite_palette(letter as char, character)?,
+                shielded: screens::tint(&palette, 0xA0_D0FF),
+                powered: screens::tint(&palette, 0xFF_C040),
+                palette,
                 face: data.face(character)?,
-                stamina: data.stamina(character)?,
-                weapon: data.weapon(character)?,
+                kit: Kit {
+                    stamina: data.stamina(character)?,
+                    growth: data.growth(character)?,
+                    abilities: data.abilities(character)?,
+                    weapon: data.weapon(character)?,
+                },
             })
         };
         let looks = [look(characters[0])?, look(characters[1])?];
@@ -102,7 +114,8 @@ impl Scene {
         }
         let (large, huge) = data.bursts()?;
         let palette = data.things_palette(letter as char)?;
-        let pool = Pool { small: data.small()?, large, huge, shells: data.shells()?, lightning: data.lightning()?, palette, sheets };
+        let ice = sheets.iter().map(|(&kind, sheet)| (kind, screens::tint(&sheet.palette, 0x60_A0FF))).collect();
+        let pool = Pool { small: data.small()?, large, huge, shells: data.shells()?, lightning: data.lightning()?, palette, ice, sheets };
         let tiles = data.tiles(letter as char)?;
         let tile_pal = data.tile_palette(letter as char)?;
         Ok(Scene {
@@ -129,13 +142,13 @@ impl Scene {
         world.add_player(Control::Partner);
         world.set_party(party);
         for (i, look) in self.looks.iter().enumerate() {
-            world.set_weapon(i, look.weapon.clone());
+            world.set_kit(i, look.kit.clone());
         }
         world
     }
 
-    /// Everything on the level that is not scenery.
-    fn things(&self, world: &World) -> Vec<Drawn<'_>> {
+    /// Everything on the level that is not scenery. `ticks` is for what blinks.
+    fn things(&self, world: &World, ticks: u32) -> Vec<Drawn<'_>> {
         let pool = &self.pool;
         let mut drawn: Vec<Drawn> = Vec::new();
         for monster in world.monsters() {
@@ -145,7 +158,8 @@ impl Scene {
                 let pictures = monster.pictures().into_iter();
                 drawn.extend(pictures.filter_map(|(n, at)| Some(Drawn::sprite(look.sprites.get(n)?, at, palette))));
             } else if let Some(sheet) = pool.sheets.get(&monster.kind) {
-                let palette = if monster.hurt > 0 { &WHITE } else { &sheet.palette };
+                let ice = pool.ice.get(&monster.kind).filter(|_| world.frozen() && monster.freezes());
+                let palette = if monster.hurt > 0 { &WHITE } else { ice.unwrap_or(&sheet.palette) };
                 let pictures = monster.pictures().into_iter();
                 drawn.extend(pictures.filter_map(|(n, at)| Some(Drawn::image(sheet.images.get(n)?, at, palette))));
             }
@@ -155,6 +169,7 @@ impl Scene {
             let index = if node.active() { NODE_OPEN + node.raised() } else { NODE_SHUT };
             drawn.push(Drawn::image(&self.nodes[index], (node.x, node.y), &pool.palette));
         }
+        drawn.extend(world.gadgets().iter().filter_map(|g| pool.gadget(g)));
         drawn.extend(world.coins().iter().filter_map(|c| pool.coin(c)));
         for (player, look) in world.players().iter().zip(&self.looks) {
             // Anyone who cannot be hurt just now flickers.
@@ -165,7 +180,12 @@ impl Scene {
             // The flash frames are standing poses, so only use them when standing.
             let index = body.frame(player.flash() && body.walking_ticks == 0);
             let sprite = look.sprites.get(index).unwrap_or(&look.sprites[0]);
-            let palette = if player.hurt > 0 { &WHITE } else { &look.palette };
+            let palette = match ticks / 4 % 2 {
+                _ if player.hurt > 0 => &WHITE,
+                0 if world.shielded() => &look.shielded,
+                1 if world.powered() => &look.powered,
+                _ => &look.palette,
+            };
             drawn.push(Drawn::sprite(sprite, (body.x, body.y), palette));
             drawn.extend(pool.flash(player).filter(|_| player.flash()));
         }
@@ -174,10 +194,52 @@ impl Scene {
         drawn
     }
 
+    /// The whole picture except for signs over it.
+    fn draw(&self, world: &World, art: &Art, between: Option<&Interlude>, ticks: u32, frame: &mut [u32]) {
+        if let Some(it) = between {
+            screens::draw(art, it, self.characters, frame);
+            return;
+        }
+        if world.map_open() {
+            screens::map(world, &self.contents, &self.tiles, &self.tile_pal, ticks / 12 % 2 == 0, frame);
+        } else {
+            let mut drawn = self.things(world, ticks);
+            let cells = |x, y| (world.map().cell(x, y), world.floor(x, y));
+            compose::frame(cells, &self.tiles, &self.tile_pal, world.view(), &mut drawn, frame);
+            screens::flash(world.flash(), frame);
+        }
+        let who: Vec<Status> = world
+            .players()
+            .iter()
+            .zip(&self.looks)
+            .enumerate()
+            .map(|(i, (p, look))| Status {
+                face: &look.face,
+                lives: p.lives,
+                score: p.score,
+                special: p.special,
+                ability: world.ability(i).map(|a| a.index()),
+                stamina: if p.standing() { p.health } else { 0 },
+                most: p.most,
+            })
+            .collect();
+        panel::draw(&self.panel, &self.panel_pals, &who, world.nodes_left(), world.treasure(), frame);
+    }
+
     /// For a new game.
     fn party(&self, lives: u8) -> Party {
-        Party::new([self.looks[0].stamina, self.looks[1].stamina], lives)
+        Party::of([&self.looks[0].kit, &self.looks[1].kit], lives)
     }
+}
+
+/// What everyone has after going straight to another level: for testing, with something to spend.
+fn skipped(world: &World, between: Option<(Interlude, Exit)>, steps: i32) -> Party {
+    let mut party = between.map_or_else(|| world.leave_with(), |(it, _)| it.party());
+    for member in &mut party.members {
+        member.lives = member.lives.max(1);
+        member.money += if steps > 0 { GIFT } else { 0 };
+    }
+    party
 }
 
 fn control(seats: &Seats) -> Control {
@@ -212,6 +274,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let data = GameData::open(&data_dir()?)?;
     let mut scene = Scene::load(&data, b'A', [0, 1])?;
     let lives = data.first_lives()?;
+    let (art, prices): (Art, Prices) = (data.shop_art()?, data.prices()?);
+    // The screens after a level, and where that led.
+    let mut between: Option<(Interlude, Exit)> = None;
     let mut world = scene.world(0, scene.party(lives));
     let mut seats = Seats::default();
 
@@ -246,6 +311,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut ready = READY_TICKS;
     // Ticks since the game was over, and whether fire has been let go since.
     let (mut over, mut let_go) = (0u32, false);
+    // For what blinks.
+    let mut ticks = 0u32;
+    // The computer's ability is used when the button for it comes up, unless it was held to switch.
+    let (mut asking, mut switched) = (false, false);
+    let mut order = Input::default();
 
     loop {
         let mut level_step = 0i32;
@@ -262,10 +332,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     pads.remove(which.raw());
                     if seats.unplugged(which.raw()) {
                         world.set_control(1, Control::Partner);
+                        if let Some((it, _)) = &mut between {
+                            it.set_control(1, Control::Partner);
+                        }
                     }
                 }
                 Event::GamepadButtonDown { which, button, .. } => match button {
-                    Button::Back => {
+                    Button::Back if between.is_none() => {
                         world.start_again();
                         ready = READY_TICKS;
                     }
@@ -273,6 +346,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     Button::Start => {
                         if seats.toggle(Device::Pad(which.raw()), pads.first()) {
                             world.set_control(1, control(&seats));
+                            if let Some((it, _)) = &mut between {
+                                it.set_control(1, control(&seats));
+                            }
                         }
                     }
                     Button::North => changed[seats.owner(Device::Pad(which.raw()))] = true,
@@ -280,7 +356,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 },
                 Event::KeyDown { keycode: Some(key), repeat: false, .. } => match key {
                     Keycode::Escape => return Ok(()),
-                    Keycode::R => {
+                    Keycode::R if between.is_none() => {
                         world.start_again();
                         ready = READY_TICKS;
                     }
@@ -290,6 +366,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     Keycode::Return => {
                         if seats.toggle(Device::Keyboard, pads.first()) {
                             world.set_control(1, control(&seats));
+                            if let Some((it, _)) = &mut between {
+                                it.set_control(1, control(&seats));
+                            }
                         }
                     }
                     Keycode::C => changed[0] = true,
@@ -303,6 +382,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 _ => {}
             }
         }
+        if between.is_some() {
+            changed = [false; 2];
+        }
         if level_step != 0 || changed != [false; 2] {
             let letter = b'A' + (i32::from(scene.letter - b'A') + level_step).rem_euclid(16) as u8;
             let mut characters = scene.characters;
@@ -314,14 +396,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             match Scene::load(&data, letter, characters) {
                 Ok(next) => {
                     if next.letter != scene.letter {
-                        world = next.world(0, world.leave_with());
+                        world = next.world(0, skipped(&world, between.take(), level_step));
                         world.set_control(1, control(&seats));
                         ready = READY_TICKS;
                         println!("level {}", next.letter as char);
-                    }
-                    for (i, look) in next.looks.iter().enumerate() {
-                        world.set_most(i, look.stamina);
-                        world.set_weapon(i, look.weapon.clone());
+                    } else {
+                        for (i, look) in next.looks.iter().enumerate().filter(|&(i, _)| changed[i]) {
+                            world.change_character(i, look.kit.clone());
+                        }
                     }
                     scene = next;
                 }
@@ -333,6 +415,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let held = |code| keys.is_scancode_pressed(code);
         let axis = |code| i16::from(held(code));
         let mut inputs = [Input::default(); 2];
+        let mut ask = held(Scancode::D);
         for (id, pad) in pads.iter() {
             let button = |b| i16::from(pad.button(b));
             let dpad = dir8(
@@ -344,6 +427,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             input.aim = input.aim.or_else(|| dir8(pad.axis(Axis::RightX), pad.axis(Axis::RightY)));
             input.fire |= pad.button(Button::South) || pad.axis(Axis::TriggerRight) > TRIGGER;
             input.lock |= pad.button(Button::LeftShoulder) || pad.axis(Axis::TriggerLeft) > TRIGGER;
+            input.special |= pad.button(Button::East);
+            input.switch |= pad.button(Button::West);
+            ask |= pad.button(Button::RightShoulder);
         }
         let input = &mut inputs[seats.owner(Device::Keyboard)];
         input.walk = input.walk.or_else(|| {
@@ -354,6 +440,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         });
         input.fire |= held(Scancode::Z);
         input.lock |= held(Scancode::X);
+        input.special |= held(Scancode::A);
+        input.switch |= held(Scancode::S);
+        if ask && !seats.two_people() {
+            order.switch = std::mem::take(&mut inputs[0].switch);
+            switched |= order.switch;
+        } else {
+            order.switch = false;
+            order.special |= asking && !switched && !seats.two_people();
+            switched = false;
+        }
+        asking = ask;
 
         // Fixed-rate movement; drop time lost to a stall instead of catching up.
         let now = Instant::now();
@@ -362,6 +459,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         while owed >= TICK {
             owed -= TICK;
             if paused {
+                continue;
+            }
+            ticks = ticks.wrapping_add(1);
+            if let Some((it, _)) = &mut between {
+                it.step(&inputs);
+                order = Input::default();
                 continue;
             }
             if ready > 0 {
@@ -385,43 +488,31 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             (over, let_go) = (0, false);
             if !seats.two_people() {
                 inputs[1] = partner::think(&world, 1);
+                inputs[1].special |= std::mem::take(&mut order.special);
+                inputs[1].switch = order.switch;
             }
             world.step(&inputs);
         }
-        if let Some(exit) = world.finished() {
+        if let Some(exit) = world.finished().filter(|_| between.is_none()) {
+            between = Some((Interlude::after(&world, scene.letter as char, prices), exit));
+        }
+        if let Some((it, exit)) = between.take_if(|(it, _)| it.done()) {
             // Stops here if the next level cannot be read.
             scene = Scene::load(&data, exit.level as u8, scene.characters)?;
-            world = scene.world(exit.entrance.into(), world.leave_with());
+            world = scene.world(exit.entrance.into(), it.party());
             world.set_control(1, control(&seats));
             ready = READY_TICKS;
             println!("level {}", exit.level);
         }
 
-        let mut drawn = scene.things(&world);
-        let view = world.view();
-        let cells = |x, y| (world.map().cell(x, y), world.floor(x, y));
-        compose::frame(cells, &scene.tiles, &scene.tile_pal, view, &mut drawn, &mut frame);
-        let who: Vec<Status> = world
-            .players()
-            .iter()
-            .zip(&scene.looks)
-            .map(|(p, look)| Status {
-                face: &look.face,
-                lives: p.lives,
-                score: p.score,
-                special: p.special,
-                stamina: if p.standing() { p.health } else { 0 },
-                most: p.most,
-            })
-            .collect();
-        panel::draw(&scene.panel, &scene.panel_pals, &who, world.nodes_left(), world.treasure(), &mut frame);
+        scene.draw(&world, &art, between.as_ref().map(|(it, _)| it), ticks, &mut frame);
         if paused {
             panel::sign(&scene.signs[1], &scene.signs_pal, &mut frame);
         } else if world.game_over() {
             panel::sign(&panel::game_over(), &WHITE, &mut frame);
         } else if world.won() {
             panel::sign(&panel::the_end(), &WHITE, &mut frame);
-        } else if ready > 0 {
+        } else if ready > 0 && between.is_none() {
             panel::sign(&scene.signs[0], &scene.signs_pal, &mut frame);
         }
         for (out, pixel) in bytes.chunks_exact_mut(4).zip(&frame) {

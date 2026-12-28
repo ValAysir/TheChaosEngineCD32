@@ -13,6 +13,7 @@ const STRIPS: usize = 12;
 const DIGITS: usize = 0xC00;
 const PIPS: usize = 0xE30;
 const LARGE_DIGITS: usize = 0xE68;
+const ABILITIES: usize = 0x1138;
 
 #[derive(Clone)]
 pub struct Panel {
@@ -23,6 +24,8 @@ pub struct Panel {
     pub large_digits: Vec<Image>,
     /// 8x2, full and empty.
     pub pips: Vec<Image>,
+    /// 16x16, by `Ability::index`.
+    pub abilities: Vec<Image>,
 }
 
 pub(crate) fn parse(data: &[u8]) -> Result<Panel, DataError> {
@@ -45,6 +48,7 @@ pub(crate) fn parse(data: &[u8]) -> Result<Panel, DataError> {
         digits: narrow(DIGITS, 10, 7)?,
         large_digits: narrow(LARGE_DIGITS, 10, 9)?,
         pips: narrow(PIPS, 2, 2)?,
+        abilities: decode_images(part(ABILITIES, 14 * 128)?, 16, 16)?,
     })
 }
 
@@ -54,17 +58,19 @@ mod tests {
 
     #[test]
     fn strips_and_digits_find_their_places() {
-        let mut d = vec![0u8; 0x1200];
+        let mut d = vec![0u8; 0x1838];
         d[0] = 0x80; // strip 0, first pixel
         d[STRIP * 11] = 0x80; // the last strip
         d[DIGITS + 56 + 2] = 0x80; // digit 1, first pixel, second plane
         d[LARGE_DIGITS + 72 * 9] = 0x80; // large 9
         d[PIPS + 16] = 0x80; // the empty pip
+        d[ABILITIES + 14 * 128 - 7] = 1; // the last picture's last pixel
         let p = parse(&d).unwrap();
         assert_eq!((p.back.pixels[24], p.back.pixels[224], p.back.pixels[24 + 176]), (1, 1, 1));
         assert_eq!((p.digits.len(), p.digits[1].pixels[0], p.digits[1].pixels.len()), (10, 2, 56));
         assert_eq!((p.large_digits[9].pixels[0], p.large_digits[9].pixels.len()), (1, 72));
         assert_eq!((p.pips.len(), p.pips[1].pixels[0]), (2, 1));
-        assert!(parse(&d[..0x1000]).is_err());
+        assert_eq!((p.abilities.len(), p.abilities[13].pixels[255]), (14, 1));
+        assert!(parse(&d[..0x1800]).is_err());
     }
 }

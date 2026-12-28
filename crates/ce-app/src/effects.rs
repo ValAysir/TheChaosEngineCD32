@@ -4,7 +4,7 @@ use crate::compose::Drawn;
 use ce_data::gfx::Image;
 use ce_data::monsters::Sheet;
 use ce_data::Palette;
-use ce_sim::{Bullet, Coin, Monster, Pictures, Player, Sight, SightKind};
+use ce_sim::{Bullet, Coin, Gadget, GadgetKind, Monster, Pictures, Player, Sight, SightKind};
 use std::collections::BTreeMap;
 
 /// The pictures they are taken from.
@@ -19,6 +19,8 @@ pub struct Pool {
     pub lightning: Vec<Image>,
     pub palette: Palette,
     pub sheets: BTreeMap<u16, Sheet>,
+    /// The colours of each sheet when its monster is frozen.
+    pub ice: BTreeMap<u16, Palette>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,6 +74,22 @@ impl Pool {
         // Over whatever it happens to.
         drawn.foot += 32;
         Some(drawn)
+    }
+
+    pub fn gadget(&self, gadget: &Gadget) -> Option<Drawn<'_>> {
+        let (age, dir) = (usize::from(gadget.age), gadget.dir.index());
+        let index = match gadget.kind {
+            GadgetKind::Bomb => 10 + age / 4 % 2,
+            GadgetKind::Rocket => 10,
+            GadgetKind::Molotov => 44 + age / 3 % 8,
+            GadgetKind::Flame => if age < 8 { 71 + age / 4 } else { 73 + age / 4 % 4 },
+            GadgetKind::Dynamite => if gadget.flies() { 80 + age / 3 % 8 } else { 88 + age / 4 % 4 },
+            GadgetKind::Seeker => 52 + (dir + 4) % 8,
+            GadgetKind::Decoy => 40 + age / 8 % 2,
+            GadgetKind::Mine => 36,
+        };
+        let drawn = Pool::middle(&self.large, index, (gadget.x, gadget.y - gadget.rise()), &self.palette)?;
+        Some(Drawn { foot: drawn.foot + gadget.rise(), ..drawn })
     }
 
     pub fn coin(&self, coin: &Coin) -> Option<Drawn<'_>> {
@@ -150,6 +168,7 @@ mod tests {
             lightning: Vec::new(),
             palette: Palette::grey(),
             sheets: BTreeMap::new(),
+            ice: BTreeMap::new(),
         };
         use SightKind::*;
         for kind in [Spark, Hit, Clang, Burst, Blast, Node, Twinkle, Glint, Puff, Return] {

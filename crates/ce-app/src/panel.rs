@@ -10,6 +10,8 @@ pub const TOP: i32 = (HEIGHT - panel::HEIGHT) as i32;
 const PIPS: u8 = 6;
 /// The stamina bar: from the left of the character's part, from the top, and its height.
 const BAR: (i32, i32, i32) = (8, 18, 5);
+/// The window that shows the ability.
+const WINDOW: (i32, i32) = (65, 4);
 /// Its longest, in pixels; each stands for two points.
 const BAR_MOST: i32 = 49;
 
@@ -19,6 +21,8 @@ pub struct Status<'a> {
     pub lives: u8,
     pub score: u32,
     pub special: u8,
+    /// `Ability::index` of the one that is ready.
+    pub ability: Option<usize>,
     pub stamina: u8,
     pub most: u8,
 }
@@ -37,9 +41,14 @@ pub fn draw(p: &Panel, palettes: &[Palette; 2], who: &[Status], nodes: u8, treas
         let colours = if status.stamina == 0 { dim } else { palette };
         blit(&Drawn::image(status.face, (0, 0), colours), (left, TOP), out);
     }
-    let mut put = |image: &Image, x: i32, y: i32| blit(&Drawn::image(image, (0, 0), palette), (x, TOP + y), out);
     for (status, part) in who.iter().zip(PARTS) {
         let x = part as i32;
+        if let Some(image) = status.ability.and_then(|n| p.abilities.get(n)) {
+            // Dark while there is no power for it.
+            let colours = if status.special > 0 { palette } else { dim };
+            blit(&Drawn::image(image, (0, 0), colours), (x + WINDOW.0, TOP + WINDOW.1), out);
+        }
+        let mut put = |image: &Image, x: i32, y: i32| blit(&Drawn::image(image, (0, 0), palette), (x, TOP + y), out);
         number(status.lives.into(), 2, &p.large_digits, 7, (x, 3), &mut put);
         number(status.score, 6, &p.digits, 6, (x + 21, 5), &mut put);
         for n in 0..PIPS {
@@ -48,6 +57,7 @@ pub fn draw(p: &Panel, palettes: &[Palette; 2], who: &[Status], nodes: u8, treas
             put(&p.pips[usize::from(!full)], x + 86, 3 + 3 * i32::from(n));
         }
     }
+    let mut put = |image: &Image, x: i32, y: i32| blit(&Drawn::image(image, (0, 0), palette), (x, TOP + y), out);
     number(nodes.into(), 2, &p.large_digits, 7, (137, 6), &mut put);
     number(treasure, 4, &p.digits, 6, (171, 7), &mut put);
     // A pip's colours: what there is, and what there could be.
@@ -129,12 +139,13 @@ mod tests {
             digits: (0..10).map(|n| plain(6, 7, n + 1)).collect(),
             large_digits: (0..10).map(|n| plain(6, 9, n + 1)).collect(),
             pips: vec![plain(8, 2, 11), plain(8, 2, 12)],
+            abilities: vec![plain(16, 16, 9), plain(16, 16, 14)],
         }
     }
 
     fn drawn(lives: u8, score: u32, special: u8, stamina: u8, nodes: u8, treasure: u32) -> impl Fn(i32, i32) -> u32 {
         let face = plain(32, 24, 13);
-        let status = || Status { face: &face, lives, score, special, stamina, most: 30 };
+        let status = || Status { face: &face, lives, score, special, ability: Some(1), stamina, most: 30 };
         let palette = Palette(std::array::from_fn(|i| i as u32));
         let mut out = vec![0; WIDTH * HEIGHT];
         let dim = Palette(std::array::from_fn(|i| 100 + i as u32));
@@ -159,6 +170,12 @@ mod tests {
     fn large_numbers_do_not_overflow() {
         let at = drawn(200, 4_000_000, 0, 30, 255, 70_000);
         assert_eq!((at(24, 3), at(45, 5), at(137, 6), at(189, 7)), (10, 10, 10, 10));
+    }
+
+    #[test]
+    fn the_ability_is_dark_without_power() {
+        let at = |special| drawn(0, 0, special, 30, 0, 0)(PARTS[0] as i32 + WINDOW.0 + 3, WINDOW.1 + 3);
+        assert_eq!((at(1), at(0)), (14, 114));
     }
 
     #[test]

@@ -229,7 +229,7 @@ impl Monster {
     }
 
     /// Machines and the last boss do not.
-    pub(crate) fn freezes(&self) -> bool {
+    pub fn freezes(&self) -> bool {
         self.can_be_hit() && self.kind != BARON
     }
 
