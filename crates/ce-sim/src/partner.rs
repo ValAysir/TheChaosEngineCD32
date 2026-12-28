@@ -2,7 +2,12 @@
 
 use crate::path;
 use crate::tuning::{FOLLOW_FAR, FOLLOW_NEAR, LINE_SLACK, SIGHT, TETHER, WALK_SPEED};
+use std::ops::RangeInclusive;
 use crate::{Control, Dir8, Input, World};
+
+/// Sideways offsets at which a shot fired across, or up and down, still lands.
+const ACROSS: RangeInclusive<i32> = -6..=8;
+const DOWN: RangeInclusive<i32> = -7..=8;
 
 /// What the partner in seat `player` does this tick.
 pub fn think(world: &World, player: usize) -> Input {
@@ -13,13 +18,14 @@ pub fn think(world: &World, player: usize) -> Input {
     };
     let leader = players.iter().find(|p| p.standing() && p.control == Control::Human);
 
-    // Monsters in range, nearest first, as offsets between centres.
+    // Monsters in range that it can see, nearest first, as offsets between centres.
     let (mx, my) = me.body.centre();
     let mut targets: Vec<(i32, i32)> = world
         .monsters()
         .iter()
         .map(|m| (m.body.centre().0 - mx, m.body.centre().1 - my))
         .filter(|&(dx, dy)| dx * dx + dy * dy <= SIGHT * SIGHT)
+        .filter(|&(dx, dy)| in_sight(world, (mx, my), dx, dy))
         .collect();
     targets.sort_by_key(|&(dx, dy)| (dx * dx + dy * dy, dx, dy));
     let shot = targets.iter().find_map(|&(dx, dy)| {
@@ -44,22 +50,31 @@ pub fn think(world: &World, player: usize) -> Input {
     if dx * dx + dy * dy > slack * slack {
         input.walk = path::next_step(world.map(), &me.body, &leader.body);
     } else if shot.is_none() {
-        input.walk = targets.first().and_then(|&(tx, ty)| {
+        input.walk = targets.iter().find_map(|&(tx, ty)| {
             let step = line_up(tx, ty)?;
-            let (sx, sy) = step.step();
-            let (nx, ny) = (dx - sx * WALK_SPEED, dy - sy * WALK_SPEED);
-            // Never step further out than the tether.
-            (nx * nx + ny * ny <= TETHER * TETHER).then_some(step)
+            let mut trial = me.body.clone();
+            trial.walk(world.map(), step, WALK_SPEED);
+            let (nx, ny) = (leader.body.x - trial.x, leader.body.y - trial.y);
+            // Only if it can move that way, and never further out than the tether.
+            let moved = (trial.x, trial.y) != (me.body.x, me.body.y);
+            (moved && nx * nx + ny * ny <= TETHER * TETHER).then_some(step)
         });
     }
     input
 }
 
-/// The firing direction that would hit something at this offset.
+/// Whether nothing solid lies between here and that offset.
+fn in_sight(world: &World, from: (i32, i32), dx: i32, dy: i32) -> bool {
+    let far = dx.abs().max(dy.abs()).max(1);
+    (0..=far).all(|i| !world.map().is_solid(from.0 + dx * i / far, from.1 + dy * i / far))
+}
+
+/// The firing direction that would hit something at this offset. A monster's hit box
+/// is not centred on its middle, so the sideways limits differ from side to side.
 fn on_a_line(dx: i32, dy: i32) -> Option<Dir8> {
-    let (x, y) = if dy.abs() <= LINE_SLACK {
+    let (x, y) = if ACROSS.contains(&dy) {
         (dx, 0)
-    } else if dx.abs() <= LINE_SLACK {
+    } else if DOWN.contains(&dx) {
         (0, dy)
     } else if (dx.abs() - dy.abs()).abs() <= LINE_SLACK {
         (dx, dy)

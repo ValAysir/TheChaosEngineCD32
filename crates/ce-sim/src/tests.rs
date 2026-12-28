@@ -604,3 +604,49 @@ fn will_not_stray_from_leader() {
     let input = partner::think(&w, 1);
     assert_ne!(input.walk, Some(Dir8::S));
 }
+
+#[test]
+fn partner_keeps_one_facing_when_a_pixel_off_the_grid() {
+    let mut w = with_partner(&open_floor(), (18, 5), (3, 5));
+    w.players[1].body.y += 1;
+    for tick in 0..40 {
+        let input = partner::think(&w, 1);
+        assert_eq!(input.walk, Some(Dir8::E), "tick {tick}");
+        w.step(&[Input::default(), input]);
+    }
+}
+
+#[test]
+fn only_fires_shots_that_would_hit() {
+    let rows = open_floor();
+    for (dx, dy, hits) in [(100, -8, false), (100, -6, true), (-8, 100, false), (-7, 100, true), (8, 100, true)] {
+        let mut w = facing_a_monster(&rows, dx, dy);
+        assert_eq!(partner::think(&w, 1).fire, hits, "{dx},{dy}");
+        if hits {
+            let_partner_play(&mut w, 30);
+            assert!(w.monsters().first().is_none_or(|m| m.health < 3), "{dx},{dy} missed");
+        }
+    }
+}
+
+#[test]
+fn lines_up_on_a_monster_it_can_see() {
+    let mut rows = open_floor();
+    rows[5] = "#########.....................";
+    let mut w = facing_a_monster(&rows, 0, 64);
+    assert_eq!(partner::think(&w, 1).walk, None, "nothing to do about a hidden one");
+    let p = w.players()[1].body.clone();
+    w.add_monster(p.x + 120, p.y + 30);
+    assert_eq!(partner::think(&w, 1).walk, Some(Dir8::S));
+}
+
+#[test]
+fn does_not_walk_into_a_wall_to_line_up() {
+    let mut rows = open_floor();
+    rows[4] = "#######.......................";
+    let mut w = with_partner(&rows, (3, 3), (5, 3));
+    w.players[1].body.y += 2; // resting against the wall below
+    let p = w.players()[1].body.clone();
+    w.add_monster(p.x + 100, p.y + 30);
+    assert_eq!(partner::think(&w, 1).walk, None);
+}
