@@ -5,6 +5,8 @@ mod bullet;
 mod dir;
 mod map;
 mod monster;
+pub mod partner;
+mod path;
 mod player;
 mod view;
 pub mod tuning;
@@ -124,6 +126,7 @@ impl World {
             }
         }
         self.hurt_and_revive();
+        self.fetch_lost_partners();
     }
 
     /// Brings a newcomer within a screen of the others.
@@ -202,6 +205,28 @@ impl World {
             self.players[i].out -= 1;
             if self.players[i].out == 0 {
                 self.revive(i);
+            }
+        }
+    }
+
+    /// The manual: a partner left off screen reappears near player 1 after about three seconds.
+    fn fetch_lost_partners(&mut self) {
+        let (vx, vy) = self.view();
+        for i in 0..self.players.len() {
+            let p = &self.players[i];
+            let on_screen = (p.body.x + 32 > vx && p.body.x < vx + tuning::VIEW.0)
+                && (p.body.y + 32 > vy && p.body.y < vy + tuning::VIEW.1);
+            if p.control != Control::Partner || !p.standing() || on_screen {
+                self.players[i].away = 0;
+                continue;
+            }
+            self.players[i].away += 1;
+            if self.players[i].away >= tuning::LOST_TICKS {
+                if let Some(other) = self.anchor(Some(i)) {
+                    let body = player::beside(&self.map, &other.body);
+                    self.players[i].body = body;
+                    self.players[i].away = 0;
+                }
             }
         }
     }

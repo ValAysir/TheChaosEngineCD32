@@ -22,11 +22,13 @@ pub struct Player {
     /// Ticks left out of the game after losing all health; 0 while playing.
     pub out: u8,
     pub control: Control,
+    /// Ticks a computer partner has been off the screen.
+    pub away: u8,
 }
 
 impl Player {
     pub(crate) fn new(body: Actor, control: Control) -> Player {
-        Player { body, health: tuning::PLAYER_HEALTH, immune: 0, reload: 0, firing: false, out: 0, control }
+        Player { body, health: tuning::PLAYER_HEALTH, immune: 0, reload: 0, firing: false, out: 0, control, away: 0 }
     }
 
     pub fn standing(&self) -> bool {
@@ -45,6 +47,7 @@ impl Player {
             self.reload.into(),
             self.firing.into(),
             self.out.into(),
+            self.away.into(),
             i64::from(self.control == Control::Partner),
         ])
     }

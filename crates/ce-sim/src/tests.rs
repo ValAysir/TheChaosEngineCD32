@@ -470,9 +470,85 @@ fn partner_does_not_hold_a_human_back() {
 fn a_far_off_partner_is_brought_back_when_someone_takes_over() {
     let mut w = World::new(field(), at_cell(10, 20));
     w.add_player(Control::Partner);
-    for _ in 0..300 {
-        w.step(&[go(Dir8::E)]);
-    }
+    w.players[1].body.x += 500;
     w.set_control(1, Control::Human);
     assert!((w.players()[1].body.x - w.players()[0].body.x).abs() <= 24);
+}
+
+/// A partner at cell `from` and the player at cell `to`, the partner thinking for itself.
+fn with_partner(rows: &[&str], to: (i32, i32), from: (i32, i32)) -> World {
+    let mut w = World::new(map(rows), at_cell(to.0, to.1));
+    w.add_player(Control::Partner);
+    let (x, y) = at_cell(from.0, from.1);
+    w.players[1].body = Actor::new(&w.map, (x, y));
+    w
+}
+
+fn let_partner_play(w: &mut World, ticks: u32) {
+    for _ in 0..ticks {
+        let input = partner::think(w, 1);
+        w.step(&[Input::default(), input]);
+    }
+}
+
+fn apart(w: &World) -> i32 {
+    let (a, b) = (&w.players()[0].body, &w.players()[1].body);
+    (a.x - b.x).abs().max((a.y - b.y).abs())
+}
+
+#[test]
+fn walks_to_leader_round_a_wall() {
+    let rows = [
+        "............",
+        ".....#......",
+        ".....#......",
+        ".....#......",
+        ".....#......",
+        "######......",
+    ];
+    let mut w = with_partner(&rows, (10, 4), (1, 4));
+    // The only way is up and over.
+    let_partner_play(&mut w, 300);
+    assert!(apart(&w) <= 64, "{}", apart(&w));
+}
+
+#[test]
+fn uses_stairs_to_reach_leader() {
+    // Upper floor on top, lower floor below, joined by two flights in one column.
+    let rows = [
+        "1111111111111111",
+        "##########s#####",
+        "##########z#####",
+        "................",
+    ];
+    let mut w = with_partner(&rows, (1, 0), (14, 3));
+    let_partner_play(&mut w, 400);
+    assert_eq!(w.players()[1].body.height, 1);
+    assert!(apart(&w) <= 64, "{}", apart(&w));
+}
+
+#[test]
+fn stands_still_when_close() {
+    let mut w = with_partner(&[LONG, LONG], (5, 0), (8, 0));
+    let x = w.players()[1].body.x;
+    let_partner_play(&mut w, 20);
+    assert_eq!(w.players()[1].body.x, x);
+}
+
+#[test]
+fn teleports_after_three_seconds_off_screen() {
+    let row = format!("{}#{}", ".".repeat(5), ".".repeat(60));
+    let mut w = with_partner(&[&row, &row], (1, 0), (50, 0));
+    let_partner_play(&mut w, 149);
+    assert!(apart(&w) > 600);
+    let_partner_play(&mut w, 1);
+    assert!(apart(&w) <= 24, "{}", apart(&w));
+}
+
+#[test]
+fn same_world_same_decision() {
+    let w = with_partner(&[LONG, LONG], (2, 0), (20, 0));
+    let (a, b) = (partner::think(&w, 1), partner::think(&w.clone(), 1));
+    assert_eq!((a.walk, a.aim, a.fire), (b.walk, b.aim, b.fire));
+    assert_eq!(a.walk, Some(Dir8::W));
 }

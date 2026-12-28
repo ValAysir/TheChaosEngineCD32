@@ -29,3 +29,8 @@ pub const RETURN_GRACE: u8 = 100;
 /// The shared screen, and the furthest two people may be apart on it.
 pub const VIEW: (i32, i32) = (320, 256);
 pub const MAX_APART: (i32, i32) = (288, 224);
+/// The partner starts after the player beyond the far distance and stops inside the near one.
+pub const FOLLOW_FAR: i32 = 64;
+pub const FOLLOW_NEAR: i32 = 40;
+/// Ticks a partner may be off screen before it is brought back.
+pub const LOST_TICKS: u8 = 150;

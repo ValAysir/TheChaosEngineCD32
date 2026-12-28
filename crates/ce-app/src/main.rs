@@ -9,7 +9,7 @@ use ce_data::spawn::Spawn;
 use ce_data::{GameData, Palette, CHARACTERS};
 use compose::{Drawn, HEIGHT, WIDTH};
 use ce_sim::tuning::BOX;
-use ce_sim::{Control, Input, Map, World};
+use ce_sim::{partner, Control, Input, Map, World};
 use seats::{next_character, Device, Seats};
 use input::{dir8, Pads};
 use sdl3::event::Event;
@@ -251,6 +251,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         owed = (owed + (now - last)).min(TICK * 5);
         last = now;
         while owed >= TICK {
+            if !seats.two_people() {
+                inputs[1] = partner::think(&world, 1);
+            }
             world.step(&inputs);
             owed -= TICK;
         }
