@@ -199,6 +199,23 @@ Pictures of shots by type: `EXPL1616.BIN` 13 and 19: 92, 15: 72, 22: 65, 21: 61,
 Coins: `SP8X8.BIN` 120 (silver) and 128 (gold), eight each. Bursts: `EXPL1616.BIN` 0-9
 and stars 12-19, flashes 20-27; `EXPL3232.BIN` (32x32, two pixels per byte) 0-9, rings 10-17.
 
+### Dens (things whose awake script has step 2)
+
+Step 2 sends a monster out; 12 waits for the next one and wakes the script; 18 puffs.
+Word 14 of the thing is an index into the level's object kinds, whose ten words are:
+kind, health (low byte), speed, shot type, steps between shots, damage, shot speed and
+range (a byte each), how eagerly it re-aims, round, first image. Word 16: event raised
+when what came out dies. Word 58: how many in all (255: no end) and steps between them.
+A den works only within three cells of the screen, and not while somebody stands on it.
+Kind 7 comes out as a node. Kind 42 is a copy of the players' own characters.
+
+### The Baron (kind 41, level P)
+
+He comes from the den at 34,31, woken by event 16. His three shots are at u32 0x38 of
+`LEVSDAT.BIN`, five words each: type (38, 39, 33), steps between (15, 30, 20), damage
+(12, 26, 26), speed (5, 6, 7), range (9, 12, 12). He also turns an arm of lightning
+(`BARONGUN.BIN`) through eight directions. His death ends the game (byte 79614).
+
 ## Characters' weapons
 
 Word 0 of a character's record is the shot type: Brigand 5, Mercenary 2, Navvie 3,
