@@ -261,12 +261,12 @@ fn characters_grow_and_shop() {
         [g[0], g[10]].map(|g| [g.power, g.abilities, g.stamina, g.speed, g.wisdom])
     };
     assert_eq!(grown(0), [[0, 1, 30, 6, 1], [16, 2, 100, 8, 8]]);
-    assert_eq!(grown(3), [[0, 1, 20, 7, 2], [13, 4, 70, 10, 10]]);
+    assert_eq!(grown(3), [[0, 1, 20, 7, 2], [11, 4, 70, 10, 10]]);
     for c in 0..6 {
         let growth = data.growth(c).unwrap();
         let abilities = data.abilities(c).unwrap();
         assert!(abilities.len() >= usize::from(growth[10].abilities), "{c}");
-        assert!(data.weapon(c).unwrap().len() > usize::from(growth[10].power), "{c}");
+        assert_eq!(data.weapon(c).unwrap().len(), usize::from(growth[10].power) + 1, "{c}");
         assert!(growth.windows(2).all(|g| g[0].stamina <= g[1].stamina && g[0].power <= g[1].power));
     }
     assert_eq!(data.abilities(5).unwrap(), [Ability::FirstAid, Ability::Map, Ability::Shield, Ability::FreezeMonsters]);

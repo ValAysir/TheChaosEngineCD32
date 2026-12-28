@@ -209,7 +209,10 @@ impl GameData {
     /// What a character can grow to, by skill from the lowest.
     pub fn growth(&self, character: usize) -> Result<Vec<Growth>, DataError> {
         let record = *RECORDS.get(character).ok_or(DataError::NoSuchCharacter(character))?;
-        shop::growth(&self.file(LEVEL_TABLE)?, record)
+        // The Gentleman's own weapon has two levels fewer than the settings promise.
+        let most = self.weapon(character)?.len().saturating_sub(1) as u8;
+        let growth = shop::growth(&self.file(LEVEL_TABLE)?, record)?;
+        Ok(growth.into_iter().map(|g| Growth { power: g.power.min(most), ..g }).collect())
     }
 
     /// The abilities that a character can have; the first is there from the start.
