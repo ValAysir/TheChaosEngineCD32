@@ -552,3 +552,55 @@ fn same_world_same_decision() {
     assert_eq!((a.walk, a.aim, a.fire), (b.walk, b.aim, b.fire));
     assert_eq!(a.walk, Some(Dir8::W));
 }
+
+/// Partner at cell (5, 3) beside a player at (3, 3), one monster `dx`, `dy` pixels from the partner.
+fn facing_a_monster(rows: &[&str], dx: i32, dy: i32) -> World {
+    let mut w = with_partner(rows, (3, 3), (5, 3));
+    let p = w.players()[1].body.clone();
+    w.add_monster(p.x + dx, p.y + dy);
+    w
+}
+
+fn open_floor() -> [&'static str; 20] {
+    [LONG; 20]
+}
+
+#[test]
+fn shoots_monster_on_a_line() {
+    let rows = open_floor();
+    for (dx, dy, dir) in [(100, 6, Dir8::E), (0, 100, Dir8::S), (80, 84, Dir8::SE)] {
+        let input = partner::think(&facing_a_monster(&rows, dx, dy), 1);
+        assert_eq!((input.aim, input.fire), (Some(dir), true), "{dx},{dy}");
+    }
+    let out_of_range = partner::think(&facing_a_monster(&rows, 200, 0), 1);
+    assert!(!out_of_range.fire);
+}
+
+#[test]
+fn does_not_shoot_through_walls() {
+    let mut rows = open_floor();
+    rows[5] = "##############################";
+    let input = partner::think(&facing_a_monster(&rows, 0, 80), 1);
+    assert!(!input.fire);
+}
+
+#[test]
+fn steps_to_line_up() {
+    let rows = open_floor();
+    let input = partner::think(&facing_a_monster(&rows, 100, 30), 1);
+    assert_eq!((input.walk, input.fire), (Some(Dir8::S), false));
+    let mut w = facing_a_monster(&rows, 100, 30);
+    let_partner_play(&mut w, 40);
+    assert!(w.monsters().first().is_none_or(|m| m.health < 3), "it should have hit by now");
+}
+
+#[test]
+fn will_not_stray_from_leader() {
+    let rows = open_floor();
+    // Far to one side of the only target, with the leader 96 px the other way.
+    let mut w = facing_a_monster(&rows, 100, 40);
+    w.players[0].body.y -= 96;
+    w.players[0].body.x = w.players[1].body.x;
+    let input = partner::think(&w, 1);
+    assert_ne!(input.walk, Some(Dir8::S));
+}

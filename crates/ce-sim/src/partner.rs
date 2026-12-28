@@ -1,8 +1,8 @@
 //! The computer's character: the same `Input` a person would give.
 
 use crate::path;
-use crate::tuning::{FOLLOW_FAR, FOLLOW_NEAR};
-use crate::{Control, Input, World};
+use crate::tuning::{FOLLOW_FAR, FOLLOW_NEAR, LINE_SLACK, SIGHT, TETHER, WALK_SPEED};
+use crate::{Control, Dir8, Input, World};
 
 /// What the partner in seat `player` does this tick.
 pub fn think(world: &World, player: usize) -> Input {
@@ -11,14 +11,80 @@ pub fn think(world: &World, player: usize) -> Input {
     let Some(me) = players.get(player).filter(|p| p.standing()) else {
         return input;
     };
-    let Some(leader) = players.iter().find(|p| p.standing() && p.control == Control::Human) else {
+    let leader = players.iter().find(|p| p.standing() && p.control == Control::Human);
+
+    // Monsters in range, nearest first, as offsets between centres.
+    let (mx, my) = me.body.centre();
+    let mut targets: Vec<(i32, i32)> = world
+        .monsters()
+        .iter()
+        .map(|m| (m.body.centre().0 - mx, m.body.centre().1 - my))
+        .filter(|&(dx, dy)| dx * dx + dy * dy <= SIGHT * SIGHT)
+        .collect();
+    targets.sort_by_key(|&(dx, dy)| (dx * dx + dy * dy, dx, dy));
+    let shot = targets.iter().find_map(|&(dx, dy)| {
+        let dir = on_a_line(dx, dy)?;
+        clear(world, (mx, my), dir, dx.abs().max(dy.abs())).then_some(dir)
+    });
+    if let Some(dir) = shot {
+        input.aim = Some(dir);
+        input.fire = true;
+    }
+
+    let Some(leader) = leader else {
         return input;
     };
     let (dx, dy) = (leader.body.x - me.body.x, leader.body.y - me.body.y);
-    // Once moving it comes right up; standing, it lets the leader drift a little.
-    let slack = if me.body.walking_ticks > 0 { FOLLOW_NEAR } else { FOLLOW_FAR };
+    // With something to fight it may range further; otherwise it keeps close.
+    let slack = match (targets.is_empty(), me.body.walking_ticks > 0) {
+        (false, _) => TETHER,
+        (true, true) => FOLLOW_NEAR,
+        (true, false) => FOLLOW_FAR,
+    };
     if dx * dx + dy * dy > slack * slack {
         input.walk = path::next_step(world.map(), &me.body, &leader.body);
+    } else if shot.is_none() {
+        input.walk = targets.first().and_then(|&(tx, ty)| {
+            let step = line_up(tx, ty)?;
+            let (sx, sy) = step.step();
+            let (nx, ny) = (dx - sx * WALK_SPEED, dy - sy * WALK_SPEED);
+            // Never step further out than the tether.
+            (nx * nx + ny * ny <= TETHER * TETHER).then_some(step)
+        });
     }
     input
+}
+
+/// The firing direction that would hit something at this offset.
+fn on_a_line(dx: i32, dy: i32) -> Option<Dir8> {
+    let (x, y) = if dy.abs() <= LINE_SLACK {
+        (dx, 0)
+    } else if dx.abs() <= LINE_SLACK {
+        (0, dy)
+    } else if (dx.abs() - dy.abs()).abs() <= LINE_SLACK {
+        (dx, dy)
+    } else {
+        return None;
+    };
+    Dir8::toward(x, y)
+}
+
+/// The shortest walk that brings an offset onto a firing line.
+fn line_up(dx: i32, dy: i32) -> Option<Dir8> {
+    let diagonal = (dx.abs() - dy.abs()).abs();
+    if dy.abs() <= dx.abs() && dy.abs() <= diagonal {
+        Dir8::toward(0, dy)
+    } else if dx.abs() <= diagonal {
+        Dir8::toward(dx, 0)
+    } else if dx.abs() > dy.abs() {
+        Dir8::toward(dx, 0)
+    } else {
+        Dir8::toward(0, dy)
+    }
+}
+
+/// Whether a bullet could travel this far without meeting a wall.
+fn clear(world: &World, from: (i32, i32), dir: Dir8, distance: i32) -> bool {
+    let (sx, sy) = dir.step();
+    (0..=distance).all(|d| !world.map().is_solid(from.0 + sx * d, from.1 + sy * d))
 }

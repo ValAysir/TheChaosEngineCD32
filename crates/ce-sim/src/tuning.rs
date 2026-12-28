@@ -34,3 +34,8 @@ pub const FOLLOW_FAR: i32 = 64;
 pub const FOLLOW_NEAR: i32 = 40;
 /// Ticks a partner may be off screen before it is brought back.
 pub const LOST_TICKS: u8 = 150;
+/// The partner sees this far, counts this much sideways error as on target,
+/// and will go this far from the player to get a shot.
+pub const SIGHT: i32 = 160;
+pub const LINE_SLACK: i32 = 8;
+pub const TETHER: i32 = 96;
