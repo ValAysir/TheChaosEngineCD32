@@ -168,5 +168,5 @@ fn reads_characters_and_panel() {
     assert_eq!(data.first_lives().unwrap(), 3);
     assert_eq!(data.panel().unwrap().digits.len(), 10);
     assert_eq!(data.face(5).unwrap().pixels.len(), 32 * 24);
-    assert_eq!(data.signs().unwrap().map(|s| (s.width, s.pixels.len())), [(192, 192 * 32), (144, 144 * 32)]);
+    assert_eq!(data.signs().unwrap().map(|s| (s.width, s.pixels.len())), [(128, 128 * 48), (96, 96 * 48)]);
 }

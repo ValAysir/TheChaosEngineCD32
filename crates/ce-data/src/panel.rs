@@ -10,7 +10,6 @@ pub const PARTS: [usize; 2] = [24, 224];
 
 const STRIP: usize = 192;
 const STRIPS: usize = 12;
-const ABILITY: usize = 0x900;
 const DIGITS: usize = 0xC00;
 const PIPS: usize = 0xE30;
 const LARGE_DIGITS: usize = 0xE68;
@@ -19,8 +18,6 @@ const LARGE_DIGITS: usize = 0xE68;
 pub struct Panel {
     /// The whole width, without faces and numbers.
     pub back: Image,
-    /// 32x24, behind the special ability.
-    pub ability: Image,
     /// 0 to 9, 8x7 and 8x9.
     pub digits: Vec<Image>,
     pub large_digits: Vec<Image>,
@@ -43,10 +40,8 @@ pub(crate) fn parse(data: &[u8]) -> Result<Panel, DataError> {
             back[y * WIDTH + left..][..16].copy_from_slice(row);
         }
     }
-    let ability = decode_images(part(ABILITY, 32 * HEIGHT / 2)?, 32, HEIGHT)?.remove(0);
     Ok(Panel {
         back: Image { width: WIDTH, pixels: back },
-        ability,
         digits: narrow(DIGITS, 10, 7)?,
         large_digits: narrow(LARGE_DIGITS, 10, 9)?,
         pips: narrow(PIPS, 2, 2)?,

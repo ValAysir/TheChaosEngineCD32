@@ -139,7 +139,7 @@ start (3). u32 at 8 points to six offsets of 14-byte character records in file
 table order (Brigand, Mercenary, Gentleman, Navvie, Thug, Preacher); byte 7 is
 their stamina.
 
-## `PANEL.BIN` (packed), colour bank 1
+## `PANEL.BIN` (packed), colour bank 2; bank 3 is the same dimmed
 
 - 0: strips 16x24, four planes by line, 192 bytes each. 0-11 from x = 24;
   0-5 again from x = 224. Faces (sprite 48 of the character file, top 24 rows)
@@ -152,4 +152,5 @@ their stamina.
   8,18 (5 lines, one pixel for two points). Nodes left 137,6 (large);
   treasure 171,7 (small, four).
 
-`GETREADY.BIN`: 21 pieces of 16x32, two pixels per byte: "GET READY" and "PAUSED".
+`GETREADY.BIN`: 7 pieces of 32x48, two pixels per byte, bank 9: "GET READY" (4)
+and "PAUSED" (3).

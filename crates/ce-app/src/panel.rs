@@ -23,21 +23,23 @@ pub struct Status<'a> {
     pub most: u8,
 }
 
-/// A bar's colours: what there is, and what there could be.
-pub const BAR_COLOURS: (u32, u32) = (0x40_E040, 0x60_2020);
-
-pub fn draw(p: &Panel, palette: &Palette, who: &[Status], nodes: u8, treasure: u32, out: &mut [u32]) {
+/// `palettes`: normal, and dimmed for the face of someone who has fallen.
+pub fn draw(p: &Panel, palettes: &[Palette; 2], who: &[Status], nodes: u8, treasure: u32, out: &mut [u32]) {
+    let [palette, dim] = palettes;
     for y in TOP..HEIGHT as i32 {
         for x in 0..WIDTH as i32 {
             set(out, x, y, palette.0[0]);
         }
     }
+    blit(&Drawn::image(&p.back, (0, 0), palette), (0, TOP), out);
+    for (status, part) in who.iter().zip(PARTS) {
+        let left = part as i32 - if part == PARTS[0] { 24 } else { 32 };
+        let colours = if status.stamina == 0 { dim } else { palette };
+        blit(&Drawn::image(status.face, (0, 0), colours), (left, TOP), out);
+    }
     let mut put = |image: &Image, x: i32, y: i32| blit(&Drawn::image(image, (0, 0), palette), (x, TOP + y), out);
-    put(&p.back, 0, 0);
     for (status, part) in who.iter().zip(PARTS) {
         let x = part as i32;
-        put(status.face, if part == PARTS[0] { 0 } else { x - 32 }, 0);
-        put(&p.ability, x + 64, 0);
         number(status.lives.into(), 2, &p.large_digits, 7, (x, 3), &mut put);
         number(status.score, 6, &p.digits, 6, (x + 21, 5), &mut put);
         for n in 0..PIPS {
@@ -48,11 +50,14 @@ pub fn draw(p: &Panel, palette: &Palette, who: &[Status], nodes: u8, treasure: u
     }
     number(nodes.into(), 2, &p.large_digits, 7, (137, 6), &mut put);
     number(treasure, 4, &p.digits, 6, (171, 7), &mut put);
+    // A pip's colours: what there is, and what there could be.
+    let shade = |pip: &Image| palette.0[usize::from(pip.pixels[0] & 15)];
+    let (is, could) = (shade(&p.pips[0]), shade(&p.pips[1]));
     for (status, part) in who.iter().zip(PARTS) {
         let (left, top, height) = (part as i32 + BAR.0, TOP + BAR.1, BAR.2);
         let length = |points: u8| (i32::from(points) + 1) / 2;
         for x in 0..length(status.most).min(BAR_MOST) {
-            let colour = if x < length(status.stamina) { BAR_COLOURS.0 } else { BAR_COLOURS.1 };
+            let colour = if x < length(status.stamina) { is } else { could };
             for y in 0..height {
                 set(out, left + x, top + y, colour);
             }
@@ -110,7 +115,6 @@ mod tests {
     fn test_panel() -> Panel {
         Panel {
             back: plain(320, 24, 15),
-            ability: plain(32, 24, 14),
             digits: (0..10).map(|n| plain(6, 7, n + 1)).collect(),
             large_digits: (0..10).map(|n| plain(6, 9, n + 1)).collect(),
             pips: vec![plain(8, 2, 11), plain(8, 2, 12)],
@@ -122,7 +126,8 @@ mod tests {
         let status = || Status { face: &face, lives, score, special, stamina, most: 30 };
         let palette = Palette(std::array::from_fn(|i| i as u32));
         let mut out = vec![0; WIDTH * HEIGHT];
-        draw(&test_panel(), &palette, &[status(), status()], nodes, treasure, &mut out);
+        let dim = Palette(std::array::from_fn(|i| 100 + i as u32));
+        draw(&test_panel(), &[palette, dim], &[status(), status()], nodes, treasure, &mut out);
         move |x, y| out[(TOP + y) as usize * WIDTH + x as usize]
     }
 
@@ -156,8 +161,14 @@ mod tests {
     fn bar_is_half_the_stamina() {
         let at = drawn(3, 0, 0, 11, 0, 0);
         let row: Vec<u32> = (32..60).map(|x| at(x, 18)).collect();
-        assert_eq!(row.iter().filter(|&&c| c == BAR_COLOURS.0).count(), 6);
-        assert_eq!(row.iter().filter(|&&c| c == BAR_COLOURS.1).count(), 9);
+        assert_eq!(row.iter().filter(|&&c| c == 11).count(), 6);
+        assert_eq!(row.iter().filter(|&&c| c == 12).count(), 9);
+    }
+
+    #[test]
+    fn a_fallen_face_is_dimmed() {
+        let at = drawn(3, 0, 0, 0, 0, 0);
+        assert_eq!((at(0, 0), at(24 + 50, 0)), (113, 15));
     }
 
     #[test]

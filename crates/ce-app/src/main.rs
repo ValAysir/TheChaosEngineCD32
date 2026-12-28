@@ -59,7 +59,7 @@ struct Scene {
     things_pal: Palette,
     tile_pal: Palette,
     panel: Panel,
-    panel_pal: Palette,
+    panel_pals: [Palette; 2],
     /// "GET READY" and "PAUSED".
     signs: [Image; 2],
     signs_pal: Palette,
@@ -108,7 +108,7 @@ impl Scene {
             things_pal,
             tile_pal,
             panel: data.panel()?,
-            panel_pal: data.panel_palette(letter as char)?,
+            panel_pals: data.panel_palettes(letter as char)?,
             signs: data.signs()?,
             signs_pal: data.signs_palette(letter as char)?,
         })
@@ -386,7 +386,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 most: p.most,
             })
             .collect();
-        panel::draw(&scene.panel, &scene.panel_pal, &who, world.nodes_left(), world.treasure(), &mut frame);
+        panel::draw(&scene.panel, &scene.panel_pals, &who, world.nodes_left(), world.treasure(), &mut frame);
         if paused {
             panel::sign(&scene.signs[1], &scene.signs_pal, &mut frame);
         } else if world.game_over() {

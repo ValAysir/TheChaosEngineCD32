@@ -32,7 +32,8 @@ const CHARACTER_BANKS: [u8; 6] = [6, 8, 5, 4, 1, 7];
 const MONSTER: (&str, u8) = ("LIZMAN", 15);
 /// Colour bank of nodes and bullets (from the program's file table).
 const THINGS_BANK: u8 = 10;
-const PANEL_BANK: u8 = 1;
+/// The panel, and the same dimmed.
+const PANEL_BANKS: [u8; 2] = [2, 3];
 const SIGNS_BANK: u8 = 9;
 /// Number of the first pickup tile, straight after the scenery.
 pub const FIRST_PICKUP: usize = 0x17C;
@@ -188,8 +189,9 @@ impl GameData {
         panel::parse(&self.file("PANEL.BIN")?).map_err(|e| Self::named("PANEL.BIN", e))
     }
 
-    pub fn panel_palette(&self, letter: char) -> Result<Palette, DataError> {
-        self.palette(letter, PANEL_BANK)
+    /// The panel's colours, and dimmed ones for the face of someone who has fallen.
+    pub fn panel_palettes(&self, letter: char) -> Result<[Palette; 2], DataError> {
+        Ok([self.palette(letter, PANEL_BANKS[0])?, self.palette(letter, PANEL_BANKS[1])?])
     }
 
     /// 32x24, for the panel.
@@ -200,10 +202,10 @@ impl GameData {
         Ok(Image { width: 32, pixels: face.0[..32 * panel::HEIGHT].to_vec() })
     }
 
-    /// "GET READY" and "PAUSED", 32 lines high.
+    /// "GET READY" and "PAUSED", 48 lines high.
     pub fn signs(&self) -> Result<[Image; 2], DataError> {
         let name = "GETREADY.BIN";
-        let pieces = gfx::decode_pieces(&self.file(name)?, 48, 32).map_err(|e| Self::named(name, e))?;
+        let pieces = gfx::decode_pieces(&self.file(name)?, 32, 48).map_err(|e| Self::named(name, e))?;
         if pieces.len() < 7 {
             return Err(Self::named(name, DataError::PartialRecord { what: "signs", len: pieces.len(), record: 7 }));
         }
