@@ -14,7 +14,7 @@ use ce_data::{GameData, Palette, CHARACTERS};
 use compose::{Drawn, HEIGHT, WIDTH};
 use effects::Pool;
 use ce_data::shop::{Art, Prices};
-use ce_sim::{partner, Control, Input, Interlude, Kit, Party, World};
+use ce_sim::{partner, tuning, Control, Input, Interlude, Kit, Party, World};
 use seats::{next_character, Device, Seats};
 use input::{dir8, Pads};
 use panel::Status;
@@ -237,7 +237,10 @@ fn skipped(world: &World, between: Option<(Interlude, Exit)>, steps: i32) -> Par
     let mut party = between.map_or_else(|| world.leave_with(), |(it, _)| it.party());
     for member in &mut party.members {
         member.lives = member.lives.max(1);
-        member.money += if steps > 0 { GIFT } else { 0 };
+        if steps > 0 {
+            member.money = member.money.saturating_add(GIFT);
+            member.special = tuning::MOST_SPECIAL;
+        }
     }
     party
 }
@@ -319,6 +322,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     loop {
         let mut level_step = 0i32;
+        // For testing: straight to the screens after this level.
+        let mut give_up = false;
         let mut changed = [false; 2];
         for event in events.poll_iter() {
             match event {
@@ -371,6 +376,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             }
                         }
                     }
+                    Keycode::F2 => give_up = true,
                     Keycode::C => changed[0] = true,
                     Keycode::V => changed[1] = true,
                     Keycode::F11 => {
@@ -493,7 +499,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             world.step(&inputs);
         }
-        if let Some(exit) = world.finished().filter(|_| between.is_none()) {
+        let playing = between.is_none() && !world.game_over() && !world.won();
+        let next = (give_up && scene.letter < b'P').then(|| Exit { level: (scene.letter + 1) as char, entrance: 0 });
+        if let Some(exit) = world.finished().or(next).filter(|_| playing) {
             between = Some((Interlude::after(&world, scene.letter as char, prices), exit));
         }
         if let Some((it, exit)) = between.take_if(|(it, _)| it.done()) {

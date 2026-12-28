@@ -31,6 +31,7 @@ Or set `CHAOS_DATA` to that folder and leave `--data` off.
 | Pause | Start on player 1's controller | P |
 | Start the level again | Back | R |
 | Skip to another level | | `[` `]` |
+| End this level, as if you had left it | | F2 |
 | Full screen | | F11 |
 | Quit | | Esc |
 
@@ -61,7 +62,7 @@ with fire, and leave with B or the lever at the right. Alone you shop for both, 
 the other. Skill sets how far everything else can go, and can itself be raised only once the
 rest is nearly there. The lever at the left buys as much of all that as your money allows.
 Wisdom is for the computer: a wiser partner sees further and shoots sooner. Skipping
-levels leaves out these screens and gives everyone 500 to spend.
+levels leaves out these screens and gives everyone 500 to spend and all their special power.
 
 Dens and ambushes send monsters out near the screen, though never while you stand on
 them; many can be shot to pieces. What comes out does no harm for half a second. The
