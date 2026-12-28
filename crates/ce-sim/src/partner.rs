@@ -77,6 +77,15 @@ pub fn think(world: &World, player: usize) -> Input {
     input
 }
 
+/// Adds what a person has told the computer to do. An order waits until it counts as a new press.
+pub fn obey(world: &World, player: usize, input: &mut Input, order: &mut Input) {
+    let held = world.players().get(player).is_some_and(|p| p.held[0]);
+    if order.special && !held {
+        (input.special, order.special) = (true, false);
+    }
+    input.switch |= order.switch;
+}
+
 /// Whether a shot could pass from here to that offset.
 fn in_sight(world: &World, height: u8, from: (i32, i32), dx: i32, dy: i32, wall: i32) -> bool {
     let far = dx.abs().max(dy.abs()).max(1);

@@ -19,7 +19,10 @@ fn start(treasure: u32, made: [u32; 2], controls: [Control; 2], shop: bool) -> I
 /// Presses and lets go.
 fn press(it: &mut Interlude, who: usize, input: Input) {
     let mut inputs = [NOTHING; 2];
-    it.step(&inputs);
+    // A screen that has only just come up does not listen yet.
+    for _ in 0..=SETTLE {
+        it.step(&inputs);
+    }
     inputs[who] = input;
     it.step(&inputs);
 }
@@ -298,4 +301,26 @@ fn what_was_bought_comes_into_the_level() {
     let mut w = World::new(crate::test_maps::map(&["....", "....", "...."]), (0, 0));
     w.set_party(it.party());
     assert_eq!((w.players()[0].skill, w.players()[0].money), (1, 99_700));
+}
+
+#[test]
+fn tapping_past_the_bonus_buys_nothing() {
+    let mut it = shopping([1000, 0], ALONE);
+    for t in 0..SETTLE {
+        it.step(&[if t % 4 < 2 { FIRE } else { BACK }]);
+    }
+    assert_eq!((it.member(0).money, it.phase()), (1000, Phase::Shop(0)));
+}
+
+#[test]
+fn what_cannot_be_killed_is_not_asked_for() {
+    use crate::tests_level::{contents, OPEN};
+    let mut w = World::open(&crate::test_maps::level(&OPEN), 'B', contents((40, 40)), 0);
+    w.add_player(Control::Partner);
+    w.add_monster(100, 100);
+    w.add_monster(150, 100);
+    w.monsters[1].kind = 28;
+    w.spawned[1].kind = 28;
+    w.next_id = 2;
+    assert_eq!(Interlude::after(&w, 'B', PRICES).tally().1[4], 1);
 }

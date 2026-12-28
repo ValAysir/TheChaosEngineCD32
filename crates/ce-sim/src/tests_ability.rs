@@ -458,3 +458,53 @@ fn every_ability_shows_in_the_checksum() {
         assert_ne!(w.checksum(), idle.checksum(), "{ability:?}");
     }
 }
+
+#[test]
+fn the_map_closes_beside_a_partner_who_wants_to_shoot() {
+    let mut w = ready(Ability::Map);
+    monster(&mut w, 8, 10, 30);
+    w.step(&[B, NOTHING]);
+    let shooting = Input { fire: true, ..NOTHING };
+    for _ in 0..20 {
+        w.step(&[NOTHING, shooting]);
+    }
+    w.step(&[shooting, shooting]);
+    assert!(!w.map_open());
+}
+
+#[test]
+fn a_partner_in_trouble_paces_himself_and_still_obeys() {
+    let mut w = ready(Ability::FirstAid);
+    (w.players[1].special, w.players[1].most, w.players[1].wisdom) = (6, 60, 10);
+    let mut order = Input::default();
+    let mut left = Vec::new();
+    for t in 0..150 {
+        (w.players[1].health, w.players[1].immune) = (2, 200);
+        order.special |= t == 1;
+        let mut input = partner::think(&w, 1);
+        partner::obey(&w, 1, &mut input, &mut order);
+        w.step(&[NOTHING, input]);
+        left.push(w.players[1].special);
+    }
+    assert_eq!((left[0], left[3]), (5, 4), "at once by himself, then when told");
+    assert!((2..=3).contains(left.last().unwrap()), "{left:?}");
+}
+
+#[test]
+fn one_node_takes_one_seeker() {
+    let mut w = ready(Ability::DestroyNodes);
+    node(&mut w, 200, 80, 0);
+    w.players[0].special = 2;
+    w.step(&[B]);
+    w.step(&[]);
+    w.step(&[B]);
+    assert_eq!((w.players[0].special, w.gadgets.len()), (1, 1));
+}
+
+#[test]
+fn the_map_does_not_hide_the_end() {
+    let mut w = ready(Ability::Map);
+    w.map_open = true;
+    w.win();
+    assert!(!w.map_open());
+}

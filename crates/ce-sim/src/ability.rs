@@ -107,13 +107,18 @@ impl World {
             return;
         };
         self.players[i].special -= 1;
+        self.players[i].rested = tuning::COMPOSED;
         self.invoke(ability, i, true);
     }
 
     /// Whether this would do anything now, so that nobody wastes one.
     pub(crate) fn has_use(&self, ability: Ability) -> bool {
         match ability {
-            Ability::DestroyNodes => self.nodes.iter().any(|n| !n.active()),
+            Ability::DestroyNodes => {
+                // One for each that nothing is on its way to yet.
+                let off = self.nodes.iter().filter(|n| !n.active()).count();
+                off > self.gadgets.iter().filter(|g| g.kind == GadgetKind::Seeker).count()
+            }
             Ability::FirstAid => self.players.iter().any(|p| p.standing() && p.health < p.most),
             _ => self.gadgets.len() < tuning::MOST_GADGETS,
         }
@@ -352,7 +357,7 @@ impl World {
     /// For the computer: whether to use its ability without being told.
     pub(crate) fn in_trouble(&self, i: usize) -> bool {
         let me = &self.players[i];
-        if me.special == 0 || me.control != Control::Partner {
+        if me.special == 0 || me.rested > 0 || me.held[0] || me.control != Control::Partner {
             return false;
         }
         // The wiser, the sooner.

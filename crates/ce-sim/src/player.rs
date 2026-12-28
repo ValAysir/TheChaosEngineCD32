@@ -44,6 +44,8 @@ pub struct Player {
     pub(crate) stride: u8,
     /// Ticks for which the computer has wanted to shoot.
     pub(crate) alert: u8,
+    /// Ticks until the computer uses an ability of its own accord again.
+    pub(crate) rested: u8,
     /// What they did on this level, by `Deed`.
     pub(crate) tally: [u16; 6],
     /// Controls that were held on the last tick: ability, switch.
@@ -81,6 +83,7 @@ impl Player {
             money: member.money,
             stride: 0,
             alert: 0,
+            rested: 0,
             tally: [0; 6],
             held: [true; 2],
             hurt: 0,
@@ -133,6 +136,7 @@ impl Player {
             self.away.into(),
             self.stride.into(),
             self.alert.into(),
+            self.rested.into(),
             i64::from(self.held[0]) + 2 * i64::from(self.held[1]),
             self.hurt.into(),
             i64::from(self.control == Control::Partner),

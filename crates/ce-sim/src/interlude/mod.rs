@@ -12,6 +12,8 @@ pub use shop::{Item, Refusal};
 /// The shortest time for which the bonus shows, and how long an answer stays in the shop.
 const BONUS_TICKS: u16 = 50;
 const SAID_TICKS: u16 = 75;
+/// Ticks before a new screen listens to anything but directions.
+const SETTLE: u16 = 20;
 /// Holding a direction moves on after this long, then this often.
 const REPEAT: (u16, u16) = (18, 7);
 
@@ -205,8 +207,9 @@ impl Interlude {
         }
         let keys: [Keys; 2] = std::array::from_fn(|i| Keys::of(&inputs.get(i).copied().unwrap_or_default()));
         let last = std::mem::replace(&mut self.last, keys);
-        let fire = |i: usize| keys[i].fire && !last[i].fire;
-        let special = |i: usize| keys[i].special && !last[i].special;
+        let ready = self.ticks > SETTLE;
+        let fire = |i: usize| ready && keys[i].fire && !last[i].fire;
+        let special = |i: usize| ready && keys[i].special && !last[i].special;
         let person = |i: &usize| self.controls[*i] == Control::Human;
         let anyone = |pressed: &dyn Fn(usize) -> bool| [0, 1].iter().filter(|i| person(i)).any(|&i| pressed(i));
         match self.phase {

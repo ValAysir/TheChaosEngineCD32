@@ -105,7 +105,7 @@ pub const SPLINTER: u8 = 18;
 pub const MINE_DAMAGE: u8 = 60;
 pub const MINE_TOUCH: i32 = 16;
 pub const MINE_REACH: i32 = 44;
-pub const DYNAMITE_DAMAGE: u8 = 120;
+pub const DYNAMITE_DAMAGE: u8 = 130;
 pub const FLASH_TICKS: u8 = 10;
 /// Fires of a molotov: how long they burn, and how often they hurt.
 pub const FLAME: u16 = 150;
@@ -116,6 +116,8 @@ pub const SEEKER_SPEED: i32 = 5;
 pub const MOST_GADGETS: usize = 40;
 /// Monsters run from people who are nearer than this while they are repelled.
 pub const REPEL_REACH: i32 = 170;
+/// Ticks before the computer helps itself to another ability.
+pub const COMPOSED: u8 = 60;
 /// Monsters this near are trouble for the computer.
 pub const TROUBLE: i32 = 90;
 /// Effects shown at once.

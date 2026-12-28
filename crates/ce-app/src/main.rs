@@ -16,7 +16,7 @@ use effects::Pool;
 use ce_data::shop::{Art, Prices};
 use ce_sim::{partner, tuning, Control, Input, Interlude, Kit, Party, World};
 use seats::{next_character, Device, Seats};
-use input::{dir8, Pads};
+use input::{dir8, Orders, Pads};
 use panel::Status;
 use sdl3::event::Event;
 use sdl3::gamepad::{Axis, Button};
@@ -154,7 +154,11 @@ impl Scene {
         for monster in world.monsters() {
             drawn.extend(pool.arm(monster));
             if let Some(look) = monster.copy_of().and_then(|i| self.looks.get(i)) {
-                let palette = if monster.hurt > 0 { &WHITE } else { &look.palette };
+                let palette = match monster.hurt {
+                    0 if world.frozen() => &look.shielded,
+                    0 => &look.palette,
+                    _ => &WHITE,
+                };
                 let pictures = monster.pictures().into_iter();
                 drawn.extend(pictures.filter_map(|(n, at)| Some(Drawn::sprite(look.sprites.get(n)?, at, palette))));
             } else if let Some(sheet) = pool.sheets.get(&monster.kind) {
@@ -317,7 +321,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // For what blinks.
     let mut ticks = 0u32;
     // The computer's ability is used when the button for it comes up, unless it was held to switch.
-    let (mut asking, mut switched) = (false, false);
+    let mut orders = Orders::default();
     let mut order = Input::default();
 
     loop {
@@ -448,15 +452,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         input.lock |= held(Scancode::X);
         input.special |= held(Scancode::A);
         input.switch |= held(Scancode::S);
-        if ask && !seats.two_people() {
-            order.switch = std::mem::take(&mut inputs[0].switch);
-            switched |= order.switch;
+        if seats.two_people() {
+            (orders, order) = (Orders::default(), Input::default());
         } else {
-            order.switch = false;
-            order.special |= asking && !switched && !seats.two_people();
-            switched = false;
+            orders.read(ask, &mut inputs[0], &mut order);
         }
-        asking = ask;
 
         // Fixed-rate movement; drop time lost to a stall instead of catching up.
         let now = Instant::now();
@@ -465,6 +465,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         while owed >= TICK {
             owed -= TICK;
             if paused {
+                order = Input::default();
                 continue;
             }
             ticks = ticks.wrapping_add(1);
@@ -475,11 +476,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             if ready > 0 {
                 ready -= 1;
+                order = Input::default();
                 continue;
             }
             if world.game_over() || world.won() {
                 // Explosions still come to an end.
                 world.step(&[]);
+                order = Input::default();
                 over += 1;
                 let fire = inputs.iter().any(|i| i.fire);
                 let_go |= !fire;
@@ -494,8 +497,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             (over, let_go) = (0, false);
             if !seats.two_people() {
                 inputs[1] = partner::think(&world, 1);
-                inputs[1].special |= std::mem::take(&mut order.special);
-                inputs[1].switch = order.switch;
+                partner::obey(&world, 1, &mut inputs[1], &mut order);
             }
             world.step(&inputs);
         }

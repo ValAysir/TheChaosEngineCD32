@@ -414,7 +414,10 @@ impl World {
             }
         }
         all[Deed::Node as usize] = self.nodes.len() as u16;
-        all[Deed::Kill as usize] = self.next_id.min(u16::MAX.into()) as u16;
+        // Machines that nothing can hurt do not count.
+        let placed = self.spawned.iter().filter(|m| !m.can_be_hit()).count();
+        let sent = self.monsters.iter().filter(|m| m.den.is_some() && !m.can_be_hit()).count();
+        all[Deed::Kill as usize] = self.next_id.saturating_sub((placed + sent) as u32).min(u16::MAX.into()) as u16;
         for (n, most) in all.iter_mut().enumerate() {
             *most = self.players.iter().map(|p| p.tally[n]).fold(0, u16::saturating_add).max(*most);
         }
@@ -460,7 +463,7 @@ impl World {
 
     /// Everything dies with him.
     fn win(&mut self) {
-        self.won = true;
+        (self.won, self.map_open) = (true, false);
         self.bullets.clear();
         self.gadgets.clear();
         for monster in std::mem::take(&mut self.monsters) {
@@ -605,7 +608,7 @@ impl World {
             match self.players.iter_mut().find(person).filter(|_| given) {
                 Some(p) => p.lives = 1,
                 None => {
-                    self.over = true;
+                    (self.over, self.map_open) = (true, false);
                     return;
                 }
             }
@@ -659,7 +662,7 @@ impl World {
             first = p.body.clone();
         }
         self.bullets.clear();
-        self.gadgets.retain(|g| g.kind == GadgetKind::Mine);
+        self.gadgets.retain(|g| matches!(g.kind, GadgetKind::Mine | GadgetKind::Seeker));
     }
 
     pub fn map(&self) -> &Map {
@@ -699,7 +702,7 @@ impl World {
             self.age_sights();
             return;
         }
-        let pressing = inputs.iter().any(|i| i.fire || i.lock || i.special || i.switch);
+        let pressing = self.players.iter().zip(inputs).any(|(p, i)| p.control == Control::Human && (i.fire || i.lock || i.special || i.switch));
         let pressed = !std::mem::replace(&mut self.pressing, pressing) && pressing;
         if self.map_open {
             // Whatever closes it does nothing else.
@@ -724,6 +727,7 @@ impl World {
         self.tend_spells();
         for i in 0..self.players.len() {
             let input = inputs.get(i).copied().unwrap_or_default();
+            self.players[i].rested = self.players[i].rested.saturating_sub(1);
             let [special, switch] = std::mem::replace(&mut self.players[i].held, [input.special, input.switch]);
             if !self.players[i].standing() {
                 continue;

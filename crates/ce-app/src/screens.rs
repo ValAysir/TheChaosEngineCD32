@@ -219,20 +219,24 @@ fn stamp(image: &Image, colours: &[u32], (left, top): (i32, i32), out: &mut [u32
 pub fn map(world: &World, contents: &Contents, tiles: &[Tile], palette: &Palette, blink: bool, out: &mut [u32]) {
     out.fill(0);
     let (width, height) = world.map().pixel_size();
-    let (across, down) = (width / 16, height / 16);
     let room = (WIDTH as i32, HEIGHT as i32 - 24);
-    // Dots of the picture for one cell.
-    let dots = (room.0 / across.max(1)).min(room.1 / down.max(1)).clamp(1, 8);
-    let (left, top) = ((room.0 - across * dots) / 2, (room.1 - down * dots) / 2);
+    // As large as fits, whatever part of a cell a dot then stands for.
+    let (long, short) = if width * room.1 > height * room.0 { (width, room.0) } else { (height, room.1) };
+    let (long, short) = (long.max(1), short.min(long.max(1)));
+    let (across, down) = (width * short / long, height * short / long);
+    let (left, top) = ((room.0 - across) / 2, (room.1 - down) / 2);
+    let at = |x: i32, y: i32| {
+        let tile = world.map().cell(x / 16, y / 16).and_then(|c| tiles.get(usize::from(c & 0x1FF)));
+        tile.map_or(0, |t| palette.0[usize::from(t.0[(y % 16 * 16 + x % 16) as usize] & 15)])
+    };
     for (x, y) in (0..down).flat_map(|y| (0..across).map(move |x| (x, y))) {
-        let tile = world.map().cell(x, y).and_then(|c| tiles.get(usize::from(c & 0x1FF)));
-        for (dx, dy) in (0..dots).flat_map(|dy| (0..dots).map(move |dx| (dx, dy))) {
-            let colour = tile.map_or(0, |t| average(t, palette, (dx * 16 / dots, dy * 16 / dots), (16 / dots).max(1)));
-            set(out, left + x * dots + dx, top + y * dots + dy, colour);
-        }
+        // Nine places inside the dot.
+        let part = |n: i32, k: i32| (n * 6 + 1 + 2 * k) * long / (short * 6);
+        let places = (0..9).map(|k| at(part(x, k % 3), part(y, k / 3)));
+        set(out, left + x, top + y, average(places));
     }
     let mut mark = |(x, y): (i32, i32), colour: u32| {
-        let (x, y) = (left + x * dots / 16, top + y * dots / 16);
+        let (x, y) = (left + x * short / long, top + y * short / long);
         for (dx, dy) in (0..25i32).map(|n| (n % 5 - 2, n / 5 - 2)) {
             let edge = dx.abs() == 2 || dy.abs() == 2;
             set(out, x + dx, y + dy, if edge { 0 } else { colour });
@@ -249,15 +253,15 @@ pub fn map(world: &World, contents: &Contents, tiles: &[Tile], palette: &Palette
     }
 }
 
-fn average(tile: &Tile, palette: &Palette, (left, top): (i32, i32), size: i32) -> u32 {
-    let mut sum = [0u32; 3];
-    for (x, y) in (0..size).flat_map(|y| (0..size).map(move |x| (left + x, top + y))) {
-        let colour = palette.0[usize::from(tile.0[(y * 16 + x) as usize & 255] & 15)];
+fn average(colours: impl Iterator<Item = u32>) -> u32 {
+    let (mut sum, mut count) = ([0u32; 3], 0);
+    for colour in colours {
         for (part, shift) in sum.iter_mut().zip([16, 8, 0]) {
             *part += colour >> shift & 0xFF;
         }
+        count += 1;
     }
-    let [r, g, b] = sum.map(|s| s / (size * size) as u32);
+    let [r, g, b] = sum.map(|s| s / count.max(1));
     r << 16 | g << 8 | b
 }
 
@@ -286,11 +290,9 @@ mod tests {
     }
 
     #[test]
-    fn a_cell_of_one_colour_keeps_it() {
-        let palette = Palette(std::array::from_fn(|i| i as u32 * 0x01_0203));
-        for dots in 1..=8 {
-            assert_eq!(average(&Tile([5; 256]), &palette, (16 - 16 / dots, 0), 16 / dots), 0x05_0A0F);
-        }
+    fn average_keeps_the_colours_apart() {
+        assert_eq!(average([0x10_00FF, 0x30_02FF].into_iter()), 0x20_01FF);
+        assert_eq!(average(std::iter::empty()), 0);
     }
 
     #[test]
