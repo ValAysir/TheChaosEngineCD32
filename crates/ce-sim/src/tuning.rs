@@ -2,8 +2,16 @@
 
 /// Collision box inside the 32x32 sprite: left, top, width, height.
 pub const BOX: (i32, i32, i32, i32) = (8, 16, 16, 14);
-/// Player pixels per tick.
+/// Player pixels per tick at ordinary speed, and by how much of a pixel (in 256) each step of
+/// speed changes that.
 pub const WALK_SPEED: i32 = 2;
+pub const SPEED: u8 = 7;
+pub const SPEED_STEP: i32 = 44;
+pub const MOST_SPEED: u8 = 10;
+/// The computer's when nothing else is said; and what it lacks costs so many ticks before it shoots.
+pub const WISDOM: u8 = 10;
+pub const MOST_WISDOM: u8 = 10;
+pub const SLOW_WITS: u8 = 2;
 /// Ticks each frame of the walk cycle is shown.
 pub const STEP_TICKS: u32 = 6;
 /// Bullet pixels per tick, and how many ticks one lasts.
@@ -37,9 +45,10 @@ pub const FOLLOW_FAR: i32 = 64;
 pub const FOLLOW_NEAR: i32 = 40;
 /// Ticks a partner may be off screen before it is brought back.
 pub const LOST_TICKS: u8 = 150;
-/// The partner sees this far, counts this much sideways error as on target,
+/// The partner sees this far and this much further with each step of wisdom, counts this much sideways error as on target,
 /// and will go this far from the player to get a shot.
-pub const SIGHT: i32 = 160;
+pub const SIGHT: i32 = 142;
+pub const WISER_SIGHT: i32 = 6;
 pub const LINE_SLACK: i32 = 8;
 pub const TETHER: i32 = 96;
 /// Top of a node's foot, from the top of its sprite. The foot is as deep as a person's box.
@@ -77,5 +86,37 @@ pub const ARM_TICKS: u16 = 6;
 pub const BARON_ARMOUR: u16 = 8;
 /// The height his shots fly at: his throne is lower than the floor around it.
 pub const BARON_REACH: u8 = 3;
+/// Abilities: how long they last, in ticks.
+pub const DECOY: u16 = 260;
+pub const REPEL: u16 = 200;
+pub const FREEZE: u16 = 220;
+pub const SHIELD: u16 = 300;
+pub const PARTY_POWER: u16 = 300;
+/// How far something is thrown, how long that and the fuse take, and how long a rocket climbs.
+pub const THROW: i32 = 72;
+pub const THROW_TICKS: u16 = 28;
+pub const FUSE: u16 = 40;
+pub const ROCKET: u16 = 24;
+/// Damage, and how far from the middle it reaches.
+pub const BOMB_DAMAGE: u8 = 40;
+pub const BOMB_REACH: i32 = 30;
+pub const BURST_DAMAGE: u8 = 50;
+pub const SPLINTER: u8 = 18;
+pub const MINE_DAMAGE: u8 = 60;
+pub const MINE_TOUCH: i32 = 16;
+pub const MINE_REACH: i32 = 44;
+pub const DYNAMITE_DAMAGE: u8 = 120;
+pub const FLASH_TICKS: u8 = 10;
+/// Fires of a molotov: how long they burn, and how often they hurt.
+pub const FLAME: u16 = 150;
+pub const FLAME_EVERY: u16 = 10;
+pub const FLAME_DAMAGE: u8 = 5;
+pub const FLAME_REACH: i32 = 14;
+pub const SEEKER_SPEED: i32 = 5;
+pub const MOST_GADGETS: usize = 40;
+/// Monsters run from people who are nearer than this while they are repelled.
+pub const REPEL_REACH: i32 = 170;
+/// Monsters this near are trouble for the computer.
+pub const TROUBLE: i32 = 90;
 /// Effects shown at once.
 pub const MOST_SIGHTS: usize = 120;

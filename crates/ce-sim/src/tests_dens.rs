@@ -3,7 +3,7 @@ use super::tests_level::contents;
 use super::*;
 use ce_data::contents::{Broken, Den, Object, Thing};
 
-const FIRE: Input = Input { walk: None, aim: None, fire: true, lock: false };
+const FIRE: Input = Input { walk: None, aim: None, fire: true, lock: false, special: false, switch: false };
 const FIELD: [&str; 14] = ["......................"; 14];
 
 fn lizard() -> Object {

@@ -1,4 +1,6 @@
 use crate::tuning;
+use ce_data::shop::{Ability, Growth};
+use ce_data::weapons::Volley;
 
 /// What one character carries from level to level.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -9,26 +11,116 @@ pub struct Member {
     pub lives: u8,
     pub special: u8,
     pub score: u32,
-    /// Weapon power-ups collected.
+    /// Weapon power-ups collected or bought.
     pub power: u8,
+    /// How far everything else can be raised.
+    pub skill: u8,
+    pub speed: u8,
+    pub wisdom: u8,
+    /// Which of the character's abilities it has: a bit for each, in the kit's order.
+    pub owned: u8,
+    /// The one ready to use, in the same order.
+    pub chosen: u8,
+    /// Its share of the treasure so far.
+    pub money: u32,
 }
 
-/// Both characters, and the treasure they share.
+/// Both characters, and the treasure they share until the level is over.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Party {
     pub members: [Member; 2],
     pub treasure: u32,
 }
 
+/// What a character is like: this never changes in play.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Kit {
+    /// At the start.
+    pub stamina: u8,
+    /// The most of everything, by skill.
+    pub growth: Vec<Growth>,
+    /// Those it can have; it starts with the first.
+    pub abilities: Vec<Ability>,
+    /// What it fires, by power.
+    pub weapon: Vec<Volley>,
+}
+
+impl Kit {
+    /// The character at the start of the game.
+    pub fn member(&self, lives: u8) -> Member {
+        let first = self.first();
+        Member { stamina: self.stamina, speed: first.speed, wisdom: first.wisdom, owned: 1, ..Member::plain(self.stamina, lives) }
+    }
+
+    fn first(&self) -> Growth {
+        self.growth.first().copied().unwrap_or(Growth { power: 0, abilities: 1, stamina: self.stamina, speed: tuning::SPEED, wisdom: tuning::WISDOM })
+    }
+
+    /// The most that this skill allows.
+    pub fn limits(&self, skill: u8) -> Growth {
+        self.growth.get(usize::from(skill)).or(self.growth.last()).copied().unwrap_or(self.first())
+    }
+
+    pub(crate) fn words(&self) -> impl Iterator<Item = i64> + '_ {
+        let weapon = self.weapon.iter().flat_map(|v| [v.shots, v.damage, v.image]);
+        weapon.chain(self.abilities.iter().map(|&a| a as u8)).map(i64::from)
+    }
+}
+
+impl Member {
+    pub(crate) fn plain(stamina: u8, lives: u8) -> Member {
+        Member {
+            stamina,
+            lives,
+            special: 0,
+            score: 0,
+            power: 0,
+            skill: 0,
+            speed: tuning::SPEED,
+            wisdom: tuning::WISDOM,
+            owned: 0,
+            chosen: 0,
+            money: 0,
+        }
+    }
+
+    pub fn owns(&self, n: usize) -> bool {
+        n < 8 && self.owned >> n & 1 == 1
+    }
+
+    /// The same history with another character: what was added stays added.
+    pub(crate) fn turned(&self, from: &Kit, to: &Kit) -> Member {
+        let (was, is) = (from.first(), to.first());
+        let moved = |now: u8, was: u8, is: u8, most: u8| (now + is).saturating_sub(was).clamp(1, most);
+        Member {
+            stamina: moved(self.stamina, from.stamina, to.stamina, 200),
+            speed: moved(self.speed, was.speed, is.speed, tuning::MOST_SPEED),
+            wisdom: moved(self.wisdom, was.wisdom, is.wisdom, tuning::MOST_WISDOM),
+            ..*self
+        }
+    }
+
+    pub(crate) fn words(self) -> [i64; 11] {
+        let small = [self.stamina, self.lives, self.special, self.power, self.skill, self.speed, self.wisdom, self.owned, self.chosen];
+        let mut all = [0; 11];
+        for (word, value) in all.iter_mut().zip(small.map(i64::from).into_iter().chain([self.score.into(), self.money.into()])) {
+            *word = value;
+        }
+        all
+    }
+}
+
 impl Party {
     pub fn new(stamina: [u8; 2], lives: u8) -> Party {
-        Party { members: stamina.map(|stamina| Member { stamina, lives, special: 0, score: 0, power: 0 }), treasure: 0 }
+        Party { members: stamina.map(|stamina| Member::plain(stamina, lives)), treasure: 0 }
+    }
+
+    pub fn of(kits: [&Kit; 2], lives: u8) -> Party {
+        Party { members: kits.map(|kit| kit.member(lives)), treasure: 0 }
     }
 
     pub(crate) fn words(&self) -> impl Iterator<Item = i64> {
-        let members = self.members.into_iter();
-        let words = |m: Member| [m.stamina.into(), m.lives.into(), m.special.into(), i64::from(m.score), m.power.into()];
-        members.flat_map(words).chain([self.treasure.into()])
+        self.members.into_iter().flat_map(Member::words).chain([self.treasure.into()])
     }
 }
 

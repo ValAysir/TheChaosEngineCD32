@@ -142,13 +142,11 @@ fn the_computer_leaves_what_people_need() {
 }
 
 #[test]
-fn what_does_nothing_yet_stays_on_the_floor() {
-    for effect in [Effect::WeaponPower, Effect::Special(ce_data::shop::Ability::Bomb)] {
-        let mut w = with_pickup(effect, Control::Human);
-        put(&mut w, 0, 8, 8);
-        w.step(&[]);
-        assert!(lying(&w, 8, 8), "{effect:?}");
-    }
+fn power_that_no_weapon_can_take_stays_on_the_floor() {
+    let mut w = with_pickup(Effect::WeaponPower, Control::Human);
+    put(&mut w, 0, 8, 8);
+    w.step(&[]);
+    assert!(lying(&w, 8, 8));
 }
 
 #[test]
@@ -376,11 +374,16 @@ fn finishing_brings_back_the_fallen() {
     fell(&mut w, 1);
     let party = w.leave_with();
     assert_eq!(party.treasure, 5);
-    assert_eq!(party.members[0], Member { stamina: 20, lives: 3, special: 4, score: 9, power: 0 });
+    assert_eq!(party.members[0], Member { special: 4, score: 9, ..Member::plain(20, 3) });
     assert_eq!(party.members[1].lives, 2);
-    // Without a life left, one is given: buying it comes later.
+    // Without a life left, one has to be bought before they play again.
     w.players[1].lives = 0;
-    assert_eq!(w.leave_with().members[1].lives, 1);
+    let party = w.leave_with();
+    assert_eq!(party.members[1].lives, 0);
+    w.set_party(party);
+    assert_eq!((w.players()[0].standing(), w.players()[1].standing()), (true, false));
+    w.start_again();
+    assert!(!w.players()[1].standing());
 }
 
 #[test]
@@ -414,10 +417,12 @@ fn starting_again_gives_back_what_you_came_with() {
 #[test]
 fn changing_character_changes_the_most_stamina() {
     let mut w = with_pickup(Effect::Token, Control::Human);
-    w.set_most(0, 30);
+    let kit = |stamina| Kit { stamina, ..Kit::default() };
+    w.set_kit(0, kit(20));
+    w.change_character(0, kit(30));
     assert_eq!((w.players()[0].most, w.players()[0].health), (30, 20));
     w.players[0].health = 30;
-    w.set_most(0, 25);
+    w.change_character(0, kit(25));
     assert_eq!((w.players()[0].most, w.players()[0].health), (25, 25));
     w.start_again();
     assert_eq!(w.players()[0].most, 25, "still the same character");

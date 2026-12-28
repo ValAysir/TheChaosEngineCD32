@@ -1,5 +1,6 @@
 //! Game state and rules. Integers only, no clocks, no SDL: the same inputs give the same world.
 
+mod ability;
 mod actor;
 mod baron;
 mod bullet;
@@ -20,6 +21,7 @@ mod view;
 mod weapon;
 pub mod tuning;
 
+pub use ability::{Gadget, GadgetKind};
 pub use actor::Actor;
 pub use bullet::{Bullet, Look, Pictures};
 pub use dir::Dir8;
@@ -27,13 +29,15 @@ pub use sight::{Sight, SightKind};
 pub use map::Map;
 pub use monster::Monster;
 pub use node::Node;
-pub use party::{Member, Party};
+pub use party::{Kit, Member, Party};
 pub use player::{Control, Player};
 
 use ce_data::contents::{Contents, Exit, NODE};
 use ce_data::level::Level;
 use ce_data::pickups::{Effect, PickupKind};
+use ce_data::shop::Ability;
 use ce_data::weapons::Volley;
+use ability::Spells;
 use baron::BARON;
 use den::DenState;
 use monster::Around;
@@ -48,6 +52,9 @@ pub struct Input {
     pub aim: Option<Dir8>,
     pub fire: bool,
     pub lock: bool,
+    /// Use the ability that is ready; and make the next one ready.
+    pub special: bool,
+    pub switch: bool,
 }
 
 /// Money that a dead monster left.
@@ -71,10 +78,16 @@ pub struct World {
     dens: Vec<DenState>,
     /// For the next monster that comes out of one.
     next_id: u32,
+    gadgets: Vec<Gadget>,
+    spells: Spells,
+    map_open: bool,
+    /// Whether anyone held any button on the last tick.
+    pressing: bool,
+    flash: u8,
     /// Only to look at.
     sights: Vec<Sight>,
-    /// What each player fires, by power.
-    weapons: Vec<Vec<Volley>>,
+    /// What each player's character is like.
+    kits: Vec<Kit>,
     /// For everything that is left to chance.
     seed: u32,
     /// Everything as first placed, for starting the level again.
@@ -128,8 +141,13 @@ impl World {
             coins: Vec::new(),
             dens: Vec::new(),
             next_id: 0,
+            gadgets: Vec::new(),
+            spells: Spells::default(),
+            map_open: false,
+            pressing: false,
+            flash: 0,
             sights: Vec::new(),
-            weapons: Vec::new(),
+            kits: Vec::new(),
             seed: 1,
             start,
             spawned: Vec::new(),
@@ -203,35 +221,58 @@ impl World {
         }
     }
 
-    /// What everyone takes on to the next level. The fallen come along.
+    /// What everyone takes on to the next level. The fallen come along, even without a life left.
     pub fn leave_with(&self) -> Party {
         let mut party = Party { treasure: self.treasure, ..self.brought };
         for (member, player) in party.members.iter_mut().zip(&self.players) {
             *member = player.member();
-            // Buying a life back comes with the screens between levels.
-            member.lives = member.lives.max(1);
         }
         party
     }
 
     /// What player `i` fires at each level of power, from the least.
     pub fn set_weapon(&mut self, i: usize, weapon: Vec<Volley>) {
-        if self.weapons.len() <= i {
-            self.weapons.resize(i + 1, Vec::new());
-        }
-        // Another character's may have fewer levels; what was collected is not lost by that.
-        self.weapons[i] = weapon;
+        let kit = Kit { weapon, ..self.kits.get(i).cloned().unwrap_or_default() };
+        self.set_kit(i, kit);
     }
 
-    /// For a change of character.
-    pub fn set_most(&mut self, i: usize, most: u8) {
+    /// Which character player `i` is.
+    pub fn set_kit(&mut self, i: usize, kit: Kit) {
+        if self.kits.len() <= i {
+            self.kits.resize(i + 1, Kit::default());
+        }
+        // Another character's weapon may have fewer levels; what was collected is not lost by that.
+        self.kits[i] = kit;
+    }
+
+    /// Player `i` goes on as somebody else.
+    pub fn change_character(&mut self, i: usize, kit: Kit) {
+        let from = self.kits.get(i).cloned().unwrap_or_default();
         if let Some(player) = self.players.get_mut(i) {
-            player.most = most;
-            player.health = player.health.min(most);
+            let member = player.member().turned(&from, &kit);
+            (player.most, player.speed, player.wisdom) = (member.stamina, member.speed, member.wisdom);
+            player.health = player.health.min(player.most);
         }
         if let Some(member) = self.brought.members.get_mut(i) {
-            member.stamina = most;
+            *member = member.turned(&from, &kit);
         }
+        self.set_kit(i, kit);
+    }
+
+    /// The ability that player `i` has ready.
+    pub fn ability(&self, i: usize) -> Option<Ability> {
+        let player = self.players.get(i)?.member();
+        let own = |n: usize| self.kits.get(i)?.abilities.get(n).copied().filter(|_| player.owns(n));
+        // Somebody else's choice may be one that this character does not have.
+        own(player.chosen.into()).or_else(|| (0..8).find_map(own))
+    }
+
+    fn wisdom(&self, i: usize) -> u8 {
+        if self.powered() { tuning::MOST_WISDOM } else { self.players[i].wisdom }
+    }
+
+    fn speed(&self, i: usize) -> u8 {
+        if self.powered() { tuning::MOST_SPEED } else { self.players[i].speed }
     }
 
     fn active_nodes(&self) -> u8 {
@@ -393,6 +434,7 @@ impl World {
     fn win(&mut self) {
         self.won = true;
         self.bullets.clear();
+        self.gadgets.clear();
         for monster in std::mem::take(&mut self.monsters) {
             self.show(SightKind::Blast, monster.body.centre());
         }
@@ -455,10 +497,11 @@ impl World {
             Effect::Bring => person && others.next().is_some(),
             // The computer only makes up for being weaker than somebody.
             Effect::WeaponPower => {
-                let room = usize::from(player.power) + 1 < self.weapons.get(i).map_or(0, Vec::len);
+                let room = usize::from(player.power) + 1 < self.kits.get(i).map_or(0, |k| k.weapon.len());
                 room && (person || self.players.iter().any(|p| p.control == Control::Human && p.power > player.power))
             }
-            Effect::Special(_) | Effect::None => false,
+            Effect::Special(ability) => person && self.has_use(ability),
+            Effect::None => false,
         }
     }
 
@@ -499,7 +542,8 @@ impl World {
                 }
             }
             Effect::WeaponPower => player.power += 1,
-            Effect::Key | Effect::Special(_) | Effect::None => {}
+            Effect::Special(_) => self.pick_up(i, effect),
+            Effect::Key | Effect::None => {}
         }
     }
 
@@ -586,6 +630,7 @@ impl World {
             first = p.body.clone();
         }
         self.bullets.clear();
+        self.gadgets.retain(|g| g.kind == GadgetKind::Mine);
     }
 
     pub fn map(&self) -> &Map {
@@ -625,6 +670,16 @@ impl World {
             self.age_sights();
             return;
         }
+        let pressing = inputs.iter().any(|i| i.fire || i.lock || i.special || i.switch);
+        let pressed = !std::mem::replace(&mut self.pressing, pressing) && pressing;
+        if self.map_open {
+            // Whatever closes it does nothing else.
+            for (player, input) in self.players.iter_mut().zip(inputs) {
+                player.held = [input.special, input.switch];
+            }
+            self.map_open = !pressed;
+            return;
+        }
         for i in 0..self.players.len() {
             let input = inputs.get(i).copied().unwrap_or_default();
             if self.players[i].standing() {
@@ -637,13 +692,30 @@ impl World {
         if self.finished.is_some() {
             return;
         }
+        self.tend_spells();
+        for i in 0..self.players.len() {
+            let input = inputs.get(i).copied().unwrap_or_default();
+            let [special, switch] = std::mem::replace(&mut self.players[i].held, [input.special, input.switch]);
+            if !self.players[i].standing() {
+                continue;
+            }
+            if input.switch && !switch {
+                self.switch_ability(i);
+            }
+            if input.special && !special {
+                self.use_ability(i);
+            }
+        }
         self.tread();
         for node in self.nodes.iter_mut().filter(|n| n.active()) {
             node.age = node.age.saturating_add(1);
         }
-        self.tend_dens();
+        if !self.frozen() {
+            self.tend_dens();
+        }
         self.stir_monsters();
         self.fly();
+        self.tend_gadgets();
         self.bury();
         if self.won {
             return;
@@ -677,16 +749,25 @@ impl World {
 
     fn stir_monsters(&mut self) {
         let people: Vec<Actor> = self.players.iter().filter(|p| p.standing()).map(|p| p.body.clone()).collect();
+        let lures = self.lures();
+        let seen = if lures.is_empty() || people.is_empty() { people.clone() } else { lures };
+        let frozen = self.frozen();
         let mut around = Around {
             map: &self.map,
             nodes: &self.nodes,
-            trail: Trail::new(&self.map, &self.nodes, people.iter()),
+            trail: Trail::new(&self.map, &self.nodes, seen.iter()),
             baron: &self.scenery.contents.baron,
             patrols: &self.scenery.contents.patrols,
             others: self.monsters.iter().filter(|m| m.moves()).map(|m| (m.id, (m.body.x, m.body.y))).collect(),
-            people,
+            repel: self.spells.repel > 0,
+            standing: people,
+            people: seen,
         };
         for monster in &mut self.monsters {
+            if frozen && monster.freezes() {
+                monster.hurt = monster.hurt.saturating_sub(1);
+                continue;
+            }
             self.bullets.extend(monster.act(&around, &mut self.seed));
             if let Some(other) = around.others.iter_mut().find(|(id, _)| *id == monster.id) {
                 other.1 = (monster.body.x, monster.body.y);
@@ -706,7 +787,7 @@ impl World {
                 }
                 return flies;
             }
-            let wall = !flies && self.map.stops_shot(b.x, b.y, b.height);
+            let wall = !flies && !b.over && self.map.stops_shot(b.x, b.y, b.height);
             if self.strike(b, wall) {
                 return false;
             }
@@ -783,9 +864,13 @@ impl World {
             .filter(|_| self.players[i].control == Control::Human)
             .map(|(_, p)| (p.body.x, p.body.y))
             .collect();
+        let pace = tuning::WALK_SPEED * 256 + (i32::from(self.speed(i)) - i32::from(tuning::SPEED)) * tuning::SPEED_STEP;
+        let slow = tuning::MOST_WISDOM.saturating_sub(self.wisdom(i)) * tuning::SLOW_WITS;
         let nodes = &self.nodes;
         let player = &mut self.players[i];
-        player.firing = input.fire;
+        // The computer takes a moment to see that it could shoot.
+        player.alert = if input.fire { player.alert.saturating_add(1) } else { player.alert.saturating_sub(1).min(slow) };
+        player.firing = input.fire && (player.control == Control::Human || player.alert > slow);
         if !input.lock {
             if let Some(dir) = input.aim.or(input.walk) {
                 player.body.facing = dir;
@@ -793,17 +878,20 @@ impl World {
         }
         match input.walk {
             Some(dir) => {
-                player.body.walk_while(&self.map, dir, tuning::WALK_SPEED, |from, to| {
+                let far = i32::from(player.stride) + pace;
+                player.stride = (far % 256) as u8;
+                player.body.walk_while(&self.map, dir, far / 256, |from, to| {
                     together.iter().all(|&other| view::keeps_together(from, to, other))
                         && node::clear_of(nodes, from, to)
                 });
                 player.body.walking_ticks = player.body.walking_ticks.wrapping_add(1);
             }
-            None => player.body.walking_ticks = 0,
+            None => (player.body.walking_ticks, player.stride) = (0, 0),
         }
     }
 
     fn hurt(&mut self) {
+        let (frozen, shielded) = (self.frozen(), self.shielded());
         for i in 0..self.players.len() {
             let player = &mut self.players[i];
             if !player.standing() {
@@ -811,10 +899,10 @@ impl World {
             }
             player.immune = player.immune.saturating_sub(1);
             player.hurt = player.hurt.saturating_sub(1);
-            if player.immune > 0 {
+            if player.immune > 0 || shielded {
                 continue;
             }
-            if let Some(monster) = self.monsters.iter_mut().find(|m| m.young == 0 && m.touches(&player.body)) {
+            if let Some(monster) = self.monsters.iter_mut().find(|m| m.young == 0 && !(frozen && m.freezes()) && m.touches(&player.body)) {
                 monster.pause();
                 let damage = monster.damage;
                 self.harm(i, damage);
@@ -824,8 +912,9 @@ impl World {
 
     /// Hurts a player, unless they were hurt or came back only just now.
     fn harm(&mut self, i: usize, damage: u8) {
+        let shielded = self.shielded();
         let player = &mut self.players[i];
-        if player.immune > 0 {
+        if player.immune > 0 || shielded {
             return;
         }
         let damage = match player.control {
@@ -884,9 +973,7 @@ impl World {
 
     fn shoot(&mut self, i: usize) {
         self.players[i].reload = tuning::RELOAD;
-        let (body, power) = (self.players[i].body.clone(), self.players[i].power);
-        let levels = self.weapons.get(i).map_or(&[][..], Vec::as_slice);
-        let volley = levels.get(usize::from(power)).or(levels.last()).copied().unwrap_or(weapon::PLAIN);
+        let (body, volley) = (self.players[i].body.clone(), self.volley(i));
         for mut bullet in weapon::fire(&volley, &body, i, &self.map, &mut self.seed) {
             // Whatever is closer than the muzzle would otherwise be shot straight past.
             let (dx, dy) = body.facing.step();
@@ -911,6 +998,13 @@ impl World {
         self.bury();
     }
 
+    /// What player `i` fires now.
+    fn volley(&self, i: usize) -> Volley {
+        let levels = self.kits.get(i).map_or(&[][..], |k| k.weapon.as_slice());
+        let power = if self.powered() { usize::MAX } else { self.players[i].power.into() };
+        levels.get(power).or(levels.last()).copied().unwrap_or(weapon::PLAIN)
+    }
+
     /// Places a monster with its sprite top-left at `x`, `y`.
     pub fn add_monster(&mut self, x: i32, y: i32) {
         let mut monster = Monster::new(&self.map, x, y);
@@ -926,7 +1020,9 @@ impl World {
     /// Starts the level again, for when the way on has been lost. It costs nothing:
     /// everyone has what they came in with.
     pub fn start_again(&mut self) {
-        (self.over, self.won, self.finished) = (false, false, None);
+        (self.over, self.won, self.finished, self.map_open, self.flash) = (false, false, None, false, 0);
+        self.gadgets.clear();
+        self.spells = Spells::default();
         self.treasure = self.brought.treasure;
         if !self.scenery.contents.starts.is_empty() {
             self.map = self.scenery.reset();
@@ -956,14 +1052,18 @@ impl World {
 
     /// Equal worlds give equal numbers; used to spot diverging games.
     pub fn checksum(&self) -> u64 {
+        let spells = &self.spells;
+        let spells = [spells.freeze, spells.repel, spells.shield, spells.power, self.flash.into(), self.map_open.into(), self.pressing.into()];
         let own = [self.last_fallen as i64, self.players.len() as i64, self.bullets.len() as i64, self.treasure.into(), self.over.into(), self.seed.into(), self.next_id.into(), self.won.into()]
             .into_iter()
             .chain(self.back.words())
-            .chain(self.brought.words());
+            .chain(self.brought.words())
+            .chain(spells.map(i64::from))
+            .chain(self.gadgets.iter().flat_map(Gadget::words));
         let players = self.players.iter().flat_map(Player::words);
         let bullets = self.bullets.iter().flat_map(Bullet::words);
         let coins = self.coins.iter().flat_map(|c| [c.x, c.y, c.value.into(), c.ticks.into()]).map(i64::from);
-        let weapons = self.weapons.iter().flatten().flat_map(|v| [v.shots, v.damage, v.image]).map(i64::from);
+        let weapons = self.kits.iter().flat_map(Kit::words);
         let bullets = bullets.chain(coins).chain(weapons).chain(self.sights.iter().flat_map(Sight::words));
         let monsters = self.monsters.iter().flat_map(Monster::words);
         let nodes = self.nodes.iter().flat_map(Node::words);
@@ -990,7 +1090,11 @@ pub(crate) mod test_maps;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_ability;
+#[cfg(test)]
 mod tests_dens;
+#[cfg(test)]
+mod tests_growth;
 #[cfg(test)]
 mod tests_level;
 #[cfg(test)]

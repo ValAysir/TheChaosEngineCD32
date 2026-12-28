@@ -301,7 +301,7 @@ fn dens_on_real_levels() {
         for thing in contents.things.iter().filter(|t| t.den.is_some()) {
             let mut w = World::open(&level, letter, contents.clone(), 0);
             w.add_player(Control::Partner);
-            let member = |character| Member { stamina: data.stamina(character).unwrap(), lives: 3, special: 0, score: 0, power: (letter as u8 - b'A').min(9) };
+            let member = |character| Member { power: (letter as u8 - b'A').min(9), ..Member::plain(data.stamina(character).unwrap(), 3) };
             w.set_party(Party { members: [member(4), member(0)], treasure: 0 });
             w.set_weapon(0, data.weapon(4).unwrap());
             w.set_weapon(1, data.weapon(0).unwrap());

@@ -2,7 +2,7 @@
 
 use crate::node::clear_of;
 use crate::path;
-use crate::tuning::{FOLLOW_FAR, FOLLOW_NEAR, LINE_SLACK, SIGHT, TETHER, WALK_SPEED};
+use crate::tuning::{FOLLOW_FAR, FOLLOW_NEAR, LINE_SLACK, SIGHT, TETHER, WALK_SPEED, WISER_SIGHT};
 use std::ops::RangeInclusive;
 use crate::{Control, Dir8, Input, World};
 
@@ -24,9 +24,10 @@ pub fn think(world: &World, player: usize) -> Input {
 
     // Monsters in range that it can see, nearest first, as offsets between centres.
     let (mx, my) = me.body.centre();
+    let sight = SIGHT + WISER_SIGHT * i32::from(world.wisdom(player));
     // The third number is how much wall there may be in front of the target's middle.
     let near = |dx: i32, dy: i32, wall: i32| {
-        dx * dx + dy * dy <= SIGHT * SIGHT && in_sight(world, me.body.height, (mx, my), dx, dy, wall)
+        dx * dx + dy * dy <= sight * sight && in_sight(world, me.body.height, (mx, my), dx, dy, wall)
     };
     let mut targets: Vec<(i32, i32, i32)> = world
         .monsters()
@@ -44,6 +45,7 @@ pub fn think(world: &World, player: usize) -> Input {
         let dir = on_a_line(dx, dy)?;
         clear(world, me.body.height, (mx, my), dir, dx.abs().max(dy.abs()) - wall).then_some(dir)
     });
+    input.special = world.in_trouble(player);
     if let Some(dir) = shot {
         input.aim = Some(dir);
         input.fire = true;

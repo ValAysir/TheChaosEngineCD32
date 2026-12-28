@@ -75,7 +75,11 @@ fn origin(kind: u16) -> (i32, i32) {
 pub(crate) struct Around<'a> {
     pub map: &'a Map,
     pub nodes: &'a [Node],
+    /// Whom to go for, which may be a decoy; and who is really there.
     pub people: Vec<Actor>,
+    pub standing: Vec<Actor>,
+    /// Whether people are to be run from.
+    pub repel: bool,
     pub trail: Trail,
     /// The last boss's shots.
     pub baron: &'a [Object],
@@ -224,12 +228,19 @@ impl Monster {
         origin(self.kind).0 != 0
     }
 
+    /// Machines and the last boss do not.
+    pub(crate) fn freezes(&self) -> bool {
+        self.can_be_hit() && self.kind != BARON
+    }
+
     pub(crate) fn act(&mut self, around: &Around, seed: &mut u32) -> Vec<Bullet> {
         self.hurt = self.hurt.saturating_sub(1);
         self.young = self.young.saturating_sub(1);
         let (x, y) = self.body.centre();
         let offset = |p: &Actor| (p.centre().0 - x, p.centre().1 - y);
-        let Some((dx, dy)) = around.people.iter().map(offset).min_by_key(|&(dx, dy)| dx * dx + dy * dy) else {
+        // He is not so easily fooled.
+        let people = if self.kind == BARON { &around.standing } else { &around.people };
+        let Some((dx, dy)) = people.iter().map(offset).min_by_key(|&(dx, dy)| dx * dx + dy * dy) else {
             self.body.walking_ticks = 0;
             return Vec::new();
         };
@@ -244,6 +255,10 @@ impl Monster {
             self.awake = self.sees(around.map, dx, dy) || around.trail.from(around.map, self.body.cell()).is_some();
             // Not at once: there must be time to see it.
             self.wait = self.reload / 2;
+        }
+        if around.repel && far < tuning::REPEL_REACH && self.moves() && self.family() != Family::Blob {
+            self.flee(around, (dx, dy));
+            return Vec::new();
         }
         match self.family() {
             Family::Walker | Family::Leaper => self.hunt(around, (dx, dy), seed),
@@ -288,6 +303,19 @@ impl Monster {
             around.nodes.iter().all(free)
                 && corners.iter().all(|(cx, cy)| around.map.enter(x + cx, y + cy, self.body.height, false).is_some())
         })
+    }
+
+    /// Away from somebody, as well as the walls allow.
+    fn flee(&mut self, around: &Around, (dx, dy): (i32, i32)) {
+        let pixels = self.pixels(self.speed.max(2));
+        let way = heading(-dx, -dy).unwrap_or(Dir8::N);
+        let goes = |m: &mut Monster, turn: &usize| m.go(around, Dir8::ALL[(way.index() + turn) % 8], pixels);
+        if pixels == 0 || [0, 1, 7, 2, 6].iter().any(|turn| goes(self, turn)) {
+            self.body.facing = way;
+            self.body.walking_ticks = self.body.walking_ticks.wrapping_add(1);
+        } else {
+            self.body.walking_ticks = 0;
+        }
     }
 
     fn hunt(&mut self, around: &Around, (dx, dy): (i32, i32), seed: &mut u32) -> Vec<Bullet> {
@@ -527,6 +555,7 @@ impl Monster {
                     through: Vec::new(),
                     inside: true,
                     lob: None,
+                    over: false,
                 };
                 if pattern.lobbed {
                     // Where they are now, or near it.

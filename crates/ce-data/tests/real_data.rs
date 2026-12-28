@@ -261,7 +261,8 @@ fn characters_grow_and_shop() {
         [g[0], g[10]].map(|g| [g.power, g.abilities, g.stamina, g.speed, g.wisdom])
     };
     assert_eq!(grown(0), [[0, 1, 30, 6, 1], [16, 2, 100, 8, 8]]);
-    assert_eq!(grown(3), [[0, 1, 20, 7, 2], [11, 4, 70, 10, 10]]);
+    assert_eq!(grown(3), [[0, 1, 20, 7, 2], [13, 4, 70, 10, 10]]);
+    assert_eq!([1, 2, 4, 5].map(|c| data.growth(c).unwrap()[10].power), [15, 12, 15, 11]);
     for c in 0..6 {
         let growth = data.growth(c).unwrap();
         let abilities = data.abilities(c).unwrap();

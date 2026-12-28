@@ -65,6 +65,8 @@ pub struct Bullet {
     pub(crate) inside: bool,
     /// Thrown over everything, for this many ticks in all; harmless until it lands.
     pub(crate) lob: Option<u8>,
+    /// Flies above the scenery.
+    pub(crate) over: bool,
 }
 
 impl Bullet {
@@ -81,7 +83,7 @@ impl Bullet {
         if self.lob.is_some() {
             return self.life > 0;
         }
-        let stopped = map.stops_shot(self.x, self.y, self.height);
+        let stopped = !self.over && map.stops_shot(self.x, self.y, self.height);
         self.inside &= stopped;
         self.life > 0 && (!stopped || self.inside)
     }
@@ -112,7 +114,7 @@ impl Bullet {
             .into_iter()
             .map(i64::from)
             .chain([self.by.map_or(-1, |i| i as i64), self.damage.into(), self.look.first.into(), self.inside.into()])
-            .chain([self.lob.map_or(-1, i64::from), self.pierces.into(), self.dir.index() as i64])
+            .chain([self.lob.map_or(-1, i64::from), self.pierces.into(), self.over.into(), self.dir.index() as i64])
             .chain(self.through.iter().map(|&i| i.into()))
     }
 }

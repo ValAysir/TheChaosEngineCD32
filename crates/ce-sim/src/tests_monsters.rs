@@ -4,7 +4,7 @@ use super::*;
 use ce_data::contents::Object;
 use ce_data::weapons::Shape;
 
-const FIRE: Input = Input { walk: None, aim: None, fire: true, lock: false };
+const FIRE: Input = Input { walk: None, aim: None, fire: true, lock: false, special: false, switch: false };
 const WIDE: &str = "........................................";
 
 /// A person at a cell of this map, facing east, and one object with its sprite over another cell.

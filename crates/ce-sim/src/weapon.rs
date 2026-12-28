@@ -2,7 +2,8 @@ use crate::bullet::{Look, Pictures, FINE};
 use crate::chance::pick;
 use crate::tuning::{BULLET_LIFE, BULLET_SPEED};
 use crate::{Actor, Bullet, Map};
-use ce_data::weapons::{Shape, Volley};
+use ce_data::weapons::Shape;
+pub(crate) use ce_data::weapons::Volley;
 
 /// For a player who has not been given a weapon.
 pub(crate) const PLAIN: Volley =
@@ -50,6 +51,7 @@ pub(crate) fn fire(volley: &Volley, body: &Actor, by: usize, map: &Map, seed: &m
                 through: Vec::new(),
                 inside: false,
                 lob: None,
+                over: false,
             }
         })
         .collect()

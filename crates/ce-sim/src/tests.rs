@@ -107,7 +107,7 @@ fn frame_numbers() {
     assert_eq!(w.players()[0].body.frame(true), 46);
 }
 
-const FIRE: Input = Input { walk: None, aim: None, fire: true, lock: false };
+const FIRE: Input = Input { walk: None, aim: None, fire: true, lock: false, special: false, switch: false };
 const LONG: &str = "..............................";
 
 fn run(w: &mut World, input: Input, ticks: u32) {
@@ -513,7 +513,7 @@ fn shoots_monster_on_a_line() {
         let input = partner::think(&facing_a_monster(&rows, dx, dy), 1);
         assert_eq!((input.aim, input.fire), (Some(dir), true), "{dx},{dy}");
     }
-    let out_of_range = partner::think(&facing_a_monster(&rows, 200, 0), 1);
+    let out_of_range = partner::think(&facing_a_monster(&rows, 210, 0), 1);
     assert!(!out_of_range.fire);
 }
 

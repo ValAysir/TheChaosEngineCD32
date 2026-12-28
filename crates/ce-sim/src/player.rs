@@ -21,6 +21,19 @@ pub struct Player {
     pub score: u32,
     /// Weapon power-ups collected.
     pub power: u8,
+    pub skill: u8,
+    pub speed: u8,
+    pub wisdom: u8,
+    /// Abilities, as in `Member`.
+    pub owned: u8,
+    pub chosen: u8,
+    pub money: u32,
+    /// The part of a pixel left over from the last step.
+    pub(crate) stride: u8,
+    /// Ticks for which the computer has wanted to shoot.
+    pub(crate) alert: u8,
+    /// Controls that were held on the last tick: ability, switch.
+    pub(crate) held: [bool; 2],
     /// Ticks for which it still shows that they were hurt.
     pub hurt: u8,
     /// Ticks until the player can be hurt again.
@@ -46,18 +59,39 @@ impl Player {
             special: member.special,
             score: member.score,
             power: member.power,
+            skill: member.skill,
+            speed: member.speed,
+            wisdom: member.wisdom,
+            owned: member.owned,
+            chosen: member.chosen,
+            money: member.money,
+            stride: 0,
+            alert: 0,
+            held: [true; 2],
             hurt: 0,
             immune: 0,
             reload: 0,
             firing: false,
-            out: false,
+            out: member.lives == 0,
             control,
             away: 0,
         }
     }
 
     pub(crate) fn member(&self) -> Member {
-        Member { stamina: self.most, lives: self.lives, special: self.special, score: self.score, power: self.power }
+        Member {
+            stamina: self.most,
+            lives: self.lives,
+            special: self.special,
+            score: self.score,
+            power: self.power,
+            skill: self.skill,
+            speed: self.speed,
+            wisdom: self.wisdom,
+            owned: self.owned,
+            chosen: self.chosen,
+            money: self.money,
+        }
     }
 
     /// Back in the game at this place, with everything but health as it was.
@@ -75,18 +109,16 @@ impl Player {
     }
 
     pub(crate) fn words(&self) -> impl Iterator<Item = i64> {
-        self.body.words().into_iter().chain([
+        self.body.words().into_iter().chain(self.member().words()).chain([
             self.health.into(),
-            self.most.into(),
-            self.lives.into(),
-            self.special.into(),
-            self.score.into(),
             self.immune.into(),
             self.reload.into(),
             self.firing.into(),
             self.out.into(),
             self.away.into(),
-            self.power.into(),
+            self.stride.into(),
+            self.alert.into(),
+            i64::from(self.held[0]) + 2 * i64::from(self.held[1]),
             self.hurt.into(),
             i64::from(self.control == Control::Partner),
         ])
