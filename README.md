@@ -3,9 +3,10 @@
 A new program for playing the Amiga CD32 version of The Chaos Engine.
 You supply your own game files; none are included here.
 
-So far (stage 2 of 6): one player can walk any level with walls and heights,
-aim and shoot with twin sticks, and fight monsters. There are no items, exits,
-sound, partner or menus yet.
+So far (stage 3 of 6): one or two players can walk any level with walls and
+heights, aim and shoot, and fight monsters, with a computer partner filling the
+second seat when only one person plays. There are no items, exits, sound or
+menus yet.
 
 ## Run
 
