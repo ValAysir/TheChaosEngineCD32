@@ -1,4 +1,4 @@
-use ce_data::{gfx, level::Level, rnc};
+use ce_data::{GameData, gfx, level::Level, rnc};
 use std::path::PathBuf;
 
 fn data_dir() -> PathBuf {
@@ -37,4 +37,16 @@ fn decodes_real_graphics_and_levels() {
     assert_eq!((e.width, e.height, e.id), (60, 120, 512));
     let p = Level::parse(&rnc::unpack(&read("P1CHAOS.CAS")).unwrap()).unwrap();
     assert_eq!((p.width, p.height, p.id), (70, 90, 1289));
+}
+
+#[test]
+#[ignore]
+fn every_level_fits_its_tileset() {
+    let data = GameData::open(&data_dir()).unwrap();
+    for letter in 'A'..='P' {
+        let level = data.level(letter).unwrap();
+        let tiles = data.tiles(letter).unwrap().len();
+        let max = level.cells.iter().map(|c| usize::from(c & 0x1FF)).max().unwrap();
+        assert!(max < tiles, "level {letter}: tile {max} of {tiles}");
+    }
 }
