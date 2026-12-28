@@ -123,7 +123,14 @@ impl World {
         let (cx, cy) = self.player.centre();
         let (dx, dy) = self.player.facing.step();
         let (x, y) = (cx + dx * tuning::MUZZLE, cy + dy * tuning::MUZZLE);
-        if !self.map.is_solid(x, y) {
+        // A monster closer than the muzzle would otherwise be shot straight past.
+        let close = (0..=tuning::MUZZLE).find_map(|d| {
+            self.monsters.iter().position(|m| m.is_hit(cx + dx * d, cy + dy * d))
+        });
+        if let Some(i) = close {
+            self.monsters[i].health -= 1;
+            self.monsters.retain(|m| m.health > 0);
+        } else if !self.map.is_solid(x, y) {
             self.bullets.push(Bullet { x, y, dir: self.player.facing, life: tuning::BULLET_LIFE });
         }
     }
@@ -426,6 +433,16 @@ mod tests {
             idle(&mut w, 19);
             assert_eq!(w.monsters().len(), usize::from(hits < 3), "after {hits}");
         }
+        assert!(w.bullets().is_empty());
+    }
+
+    #[test]
+    fn a_monster_on_top_of_the_player_can_be_shot() {
+        let mut w = shooter(&[LONG, LONG]);
+        let (x, y) = (w.player().x, w.player().y);
+        w.add_monster(x, y);
+        run(&mut w, FIRE, 1);
+        assert_eq!(w.monsters()[0].health, 2);
         assert!(w.bullets().is_empty());
     }
 
