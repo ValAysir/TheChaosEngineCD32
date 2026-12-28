@@ -52,6 +52,11 @@ pub fn records(section: &[u8]) -> Result<Vec<&[u8]>, DataError> {
 }
 
 impl Level {
+    /// A bare map with no other sections.
+    pub fn new(width: u16, height: u16, id: u16, cells: Vec<u16>) -> Level {
+        Level { width, height, id, cells, sections: Vec::new() }
+    }
+
     pub fn parse(data: &[u8]) -> Result<Level, DataError> {
         let table = data.get(..SECTIONS * 4).ok_or(DataError::BadLevel)?;
         let start = u32::from_be_bytes([table[0], table[1], table[2], table[3]]) as usize;

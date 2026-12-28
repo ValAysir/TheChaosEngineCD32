@@ -1,9 +1,9 @@
 //! Builds one 320x256 frame in memory.
 
-use crate::input::Dir8;
 use ce_data::gfx::{Sprite, Tile};
 use ce_data::level::Level;
 use ce_data::Palette;
+use ce_sim::Dir8;
 
 /// The original's visible area is not yet verified.
 pub const WIDTH: usize = 320;
@@ -70,7 +70,7 @@ mod tests {
     use super::*;
 
     fn level(width: u16, height: u16, tile: u16) -> Level {
-        Level { width, height, id: 0, cells: vec![tile; usize::from(width) * usize::from(height)] }
+        Level::new(width, height, 0, vec![tile; usize::from(width) * usize::from(height)])
     }
 
     #[test]

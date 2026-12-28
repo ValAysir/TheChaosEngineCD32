@@ -1,0 +1,68 @@
+use crate::tuning::BOX;
+use crate::{Dir8, Map};
+
+/// A character. `x`, `y` is the sprite's top-left in map pixels.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Actor {
+    pub x: i32,
+    pub y: i32,
+    pub height: u8,
+    pub facing: Dir8,
+    pub walking_ticks: u32,
+}
+
+impl Actor {
+    pub(crate) fn new(map: &Map, start: (i32, i32)) -> Actor {
+        let mut actor = Actor { x: start.0, y: start.1, height: 0, facing: Dir8::S, walking_ticks: 0 };
+        let (cx, cy) = actor.centre();
+        actor.height = map.at(cx, cy).map_or(0, |c| c.height);
+        actor
+    }
+
+    /// Centre of the collision box.
+    pub fn centre(&self) -> (i32, i32) {
+        (self.x + BOX.0 + BOX.2 / 2, self.y + BOX.1 + BOX.3 / 2)
+    }
+
+    /// Each axis moves on its own, a pixel at a time, so walls can be slid along.
+    pub(crate) fn walk(&mut self, map: &Map, dir: Dir8, pixels: i32) {
+        let (dx, dy) = dir.step();
+        for _ in 0..pixels {
+            self.nudge(map, dx, 0);
+            self.nudge(map, 0, dy);
+        }
+    }
+
+    /// Moves one pixel along one axis if the two leading corners allow it.
+    fn nudge(&mut self, map: &Map, dx: i32, dy: i32) {
+        if (dx, dy) == (0, 0) {
+            return;
+        }
+        let (left, top) = (self.x + BOX.0 + dx, self.y + BOX.1 + dy);
+        let (right, bottom) = (left + BOX.2 - 1, top + BOX.3 - 1);
+        let corners = if dx > 0 {
+            [(right, top), (right, bottom)]
+        } else if dx < 0 {
+            [(left, top), (left, bottom)]
+        } else if dy > 0 {
+            [(left, bottom), (right, bottom)]
+        } else {
+            [(left, top), (right, top)]
+        };
+        let mut height = self.height;
+        for (px, py) in corners {
+            match map.enter(px, py, self.height) {
+                Some(h) if h != self.height => height = h,
+                Some(_) => {}
+                None => return,
+            }
+        }
+        self.x += dx;
+        self.y += dy;
+        self.height = height;
+    }
+
+    pub(crate) fn words(&self) -> [i64; 5] {
+        [self.x.into(), self.y.into(), self.height.into(), self.facing.index() as i64, self.walking_ticks.into()]
+    }
+}

@@ -1,0 +1,7 @@
+[package]
+name = "ce-sim"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+ce-data = { path = "../ce-data" }

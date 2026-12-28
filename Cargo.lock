@@ -23,6 +23,7 @@ name = "ce-app"
 version = "0.1.0"
 dependencies = [
  "ce-data",
+ "ce-sim",
  "sdl3",
 ]
 
@@ -31,6 +32,13 @@ name = "ce-data"
 version = "0.1.0"
 dependencies = [
  "thiserror",
+]
+
+[[package]]
+name = "ce-sim"
+version = "0.1.0"
+dependencies = [
+ "ce-data",
 ]
 
 [[package]]

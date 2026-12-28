@@ -1,37 +1,9 @@
 //! Eight-way input, matching the eight directions the sprites have.
 
+use ce_sim::Dir8;
 use std::collections::BTreeMap;
 
 const DEAD_ZONE: f64 = 8000.0;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Dir8 {
-    E,
-    SE,
-    S,
-    SW,
-    W,
-    NW,
-    N,
-    NE,
-}
-
-impl Dir8 {
-    /// Unit step, y downwards.
-    pub fn step(self) -> (i32, i32) {
-        use Dir8::*;
-        match self {
-            E => (1, 0),
-            SE => (1, 1),
-            S => (0, 1),
-            SW => (-1, 1),
-            W => (-1, 0),
-            NW => (-1, -1),
-            N => (0, -1),
-            NE => (1, -1),
-        }
-    }
-}
 
 /// Stick position to direction, y downwards as SDL reports it.
 pub fn dir8(x: i16, y: i16) -> Option<Dir8> {

@@ -5,4 +5,5 @@ version.workspace = true
 
 [dependencies]
 ce-data = { path = "../ce-data" }
+ce-sim = { path = "../ce-sim" }
 sdl3 = { version = "0.24", features = ["build-from-source-static"] }
