@@ -66,5 +66,14 @@ pub const LOB_REACH: i32 = 14;
 pub const HURT_SHOWS: u8 = 4;
 /// What the coin of a small monster is worth, and of a large one.
 pub const COIN: (u8, u8) = (5, 10);
+/// Dens: how far outside the screen they work, ticks between opening, sending and closing,
+/// how many monsters from them may be about at once, and for how long those do no harm.
+pub const DEN_NEAR: i32 = 48;
+pub const DEN_GAP: u16 = 10;
+pub const MOST_SENT: usize = 24;
+pub const GRACE: u8 = 25;
+/// The last boss: ticks his arm points one way, and how many times over his health counts.
+pub const ARM_TICKS: u16 = 6;
+pub const BARON_ARMOUR: u8 = 8;
 /// Effects shown at once.
 pub const MOST_SIGHTS: usize = 120;

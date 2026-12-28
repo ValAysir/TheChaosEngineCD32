@@ -226,3 +226,27 @@ fn each_character_has_a_weapon() {
         assert!(strength(weapon.last().unwrap()) > strength(&weapon[0]) * 2);
     }
 }
+
+#[test]
+#[ignore]
+fn dens_know_what_they_send() {
+    let data = GameData::open(&data_dir()).unwrap();
+    let dens = |letter| {
+        let things = data.contents(letter).unwrap().things;
+        things.into_iter().filter_map(|t| t.den.map(|d| (t, d))).collect::<Vec<_>>()
+    };
+    assert_eq!((dens('A').len(), dens('K').len()), (24, 79));
+    let last = dens('P');
+    let (baron, den) = last.iter().find(|(_, d)| d.sends.kind == 41).unwrap();
+    assert_eq!((baron.x, baron.y, baron.wakes_on, den.count, den.sends.health), (34, 31, 16, Some(1), 128));
+    assert!(last.iter().any(|(_, d)| d.sends.kind == 35 && d.count.is_none()));
+    for letter in 'A'..='P' {
+        for (thing, den) in dens(letter) {
+            let kind = den.sends.kind;
+            // Nodes have their own pictures; copies of the players use theirs.
+            assert!(matches!(kind, NODE | 42) || data.sheet(letter, kind).unwrap().is_some(), "{letter} {thing:?}");
+        }
+    }
+    let shots = data.baron().unwrap().map(|o| (o.shot, o.reload, o.damage, o.shot_speed, o.shot_range));
+    assert_eq!(shots, [(38, 30, 12, 5, 9), (39, 60, 26, 6, 12), (33, 40, 26, 7, 12)]);
+}

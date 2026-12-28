@@ -12,7 +12,7 @@ pub mod rnc;
 pub mod weapons;
 
 pub use error::DataError;
-use contents::Contents;
+use contents::{Contents, Object};
 use gfx::{Image, Sprite, Tile};
 use level::Level;
 use monsters::Sheet;
@@ -45,11 +45,11 @@ const ARCHIVE_OBJECTS: usize = 7;
 const ARCHIVE_PICKUPS: usize = 23;
 const LEVEL_TABLE: &str = "LEVSDAT.BIN";
 /// Pictures of the monsters, so that a missing one is known at once and not levels later.
-const MONSTERS: [&str; 31] = [
+const MONSTERS: [&str; 32] = [
     "BEAST", "BEETLE", "BLOB", "COCOON", "COMPOST", "DHTURRET", "DUSTDEVL", "EMPLACMT", "ENGYBALL", "FIRE_MAN",
     "FROGGER", "GUARD", "GYRO_BIG", "HALFTRAK", "HAND", "KANGAROO", "LIZMAN", "LOBBER", "MACE", "MECHANIC",
     "MISSLINK", "RAT", "REVDOME", "ROBOT", "ROCKMAN", "SEWER", "SLUG", "SPIDER", "STEAMJET", "STONEWAT",
-    "THUMPER",
+    "THUMPER", "THEBARON",
 ];
 /// File stems of the six characters.
 pub const CHARACTERS: [&str; 6] = ["NAVVIE", "THUG", "MERCENRY", "GENTLMAN", "BRIGAND", "PREACHER"];
@@ -65,7 +65,7 @@ fn required_files() -> impl Iterator<Item = String> {
         .chain((1..=6).map(|n| format!("LEV{n}BAK.BIN")))
         .chain(CHARACTERS.iter().chain(&MONSTERS).map(|c| format!("{c}.BIN")))
         .chain([PROGRAM, ARCHIVE, LEVEL_TABLE, "NODES.BIN", "SP8X8.BIN", "PANEL.BIN", "GETREADY.BIN"].map(str::to_owned))
-        .chain(["EXPL1616.BIN", "EXPL3232.BIN", "EMPLGUN.BIN"].map(str::to_owned))
+        .chain(["EXPL1616.BIN", "EXPL3232.BIN", "EMPLGUN.BIN", "BARONGUN.BIN"].map(str::to_owned))
 }
 
 pub struct GameData {
@@ -157,6 +157,9 @@ impl GameData {
         let mut contents = contents::parse(&level, &self.file(LEVEL_TABLE)?, &placed, index)
             .map_err(|e| Self::named(&format!("{letter}1CHAOS.CAS"), e))?;
         contents.kinds = self.pickup_kinds(letter)?;
+        if letter == 'P' {
+            contents.baron = self.baron()?.to_vec();
+        }
         Ok(contents)
     }
 
@@ -274,6 +277,23 @@ impl GameData {
     /// Shells of the gun emplacements: three for each of eight directions.
     pub fn shells(&self) -> Result<Vec<Image>, DataError> {
         self.images("EMPLGUN.BIN", 16, 16)
+    }
+
+    /// The three shots of the last boss.
+    pub fn baron(&self) -> Result<[Object; 3], DataError> {
+        let settings = self.file(LEVEL_TABLE)?;
+        let at = long(&settings, 0x38)?;
+        let words: Vec<u16> = settings.get(at..at + 30).ok_or(DataError::BadSettings)?.chunks_exact(2).map(|b| u16::from_be_bytes([b[0], b[1]])).collect();
+        Ok(std::array::from_fn(|i| {
+            let shot = &words[i * 5..];
+            let small = |n: usize| shot[n].min(255) as u8;
+            Object { shot: small(0), reload: shot[1] * 2, damage: small(2), shot_speed: small(3), shot_range: small(4), ..Object::default() }
+        }))
+    }
+
+    /// Lightning of the last boss: four straight pieces, then sparks.
+    pub fn lightning(&self) -> Result<Vec<Image>, DataError> {
+        self.images("BARONGUN.BIN", 16, 16)
     }
 
     /// What a character fires, by power from the least.

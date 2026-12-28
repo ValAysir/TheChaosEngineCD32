@@ -33,7 +33,7 @@ fn strikes(w: &World, from: &Actor, dir: Dir8) -> Option<Shot> {
     let flight = (1..i32::from(tuning::BULLET_LIFE)).map(|n| tuning::MUZZLE + n * tuning::BULLET_SPEED);
     for (x, y) in close.chain(flight.map(|d| (cx + dx * d, cy + dy * d))) {
         let wall = w.map.stops_shot(x, y, from.height);
-        if let Some(i) = w.monsters.iter().position(|m| m.event != 0 && !(wall && m.moves()) && m.is_hit(x, y)) {
+        if let Some(i) = w.monsters.iter().position(|m| (m.event != 0 || m.kind == baron::BARON) && !(wall && m.moves()) && m.is_hit(x, y)) {
             return Some(Shot::Monster(i));
         }
         if wall {
@@ -97,6 +97,10 @@ fn choices(w: &World) -> Choices {
     Choices { treads, shots, doors }
 }
 
+fn struck_not(c: &Choices, i: usize) -> bool {
+    c.shots.iter().all(|(s, _)| *s != Shot::Monster(i))
+}
+
 /// Plays with choices made by `seed`. Careful people shoot all they can before moving on.
 fn plays_through(mut w: World, mut seed: u32, careful: bool) -> bool {
     let mut pick = |n: usize| {
@@ -105,7 +109,8 @@ fn plays_through(mut w: World, mut seed: u32, careful: bool) -> bool {
     };
     // Going round and round by teleporter is no progress.
     let mut rides = 0;
-    for _ in 0..400 {
+    for _ in 0..600 {
+        w.empty_dens();
         let here = w.players[0].body.cell();
         // Falling here must not mean coming back somewhere cut off from here.
         let mut fallen = w.clone();
@@ -113,9 +118,19 @@ fn plays_through(mut w: World, mut seed: u32, careful: bool) -> bool {
         fallen.go_back();
         let back = fallen.players[0].body.cell();
         assert!(back == here || w.map.walkable(BTreeSet::from([back])).contains(&here), "{back:?} to {here:?}");
+        if w.won {
+            return true;
+        }
         let mut c = choices(&w);
         if c.doors.iter().any(|(e, _)| e.level > w.scenery.letter) {
             return true;
+        }
+        // Those that dens send out come by themselves, if there is a way.
+        let area = w.map.walkable(BTreeSet::from([here]));
+        for (i, m) in w.monsters.iter().enumerate() {
+            if m.den.is_some() && m.event != 0 && m.can_be_hit() && area.contains(&m.body.cell()) && struck_not(&c, i) {
+                c.shots.push((Shot::Monster(i), w.players[0].body.clone()));
+            }
         }
         c.doors.retain(|(e, _)| e.level == w.scenery.letter && rides < 15);
         let others = if careful && !c.shots.is_empty() { 0 } else { c.treads.len() + c.doors.len() };
@@ -150,6 +165,8 @@ fn plays_through(mut w: World, mut seed: u32, careful: bool) -> bool {
             }
         }
         w.bury();
+        // The rest do not matter here.
+        w.monsters.retain(|m| m.den.is_none() || m.event != 0 || m.kind == baron::BARON);
     }
     false
 }
@@ -163,14 +180,15 @@ fn real_levels_can_be_played_through() {
     for letter in 'A'..='P' {
         let (level, contents) = (data.level(letter).unwrap(), data.contents(letter).unwrap());
         let world = || World::open(&level, letter, contents.clone(), 0);
-        let won = (0..8).position(|n| plays_through(world(), n * 7919 + 1, n % 2 == 0));
+        // G has many ways to shut oneself out; people go about it with more sense.
+        let tries = if letter == 'G' { 40 } else { 8 };
+        let won = (0..tries).position(|n| plays_through(world(), n * 7919 + 1, n % 2 == 0));
         println!("{letter}: {won:?}");
         if won.is_none() {
             never.push(letter);
         }
     }
-    // Their gates wait for monsters that dens send out, and for the last boss (stage 4c).
-    assert_eq!(never, ['O', 'P']);
+    assert_eq!(never, []);
 }
 
 /// What the monsters do to someone who walks and shoots like the computer's character,

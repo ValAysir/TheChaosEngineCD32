@@ -1,3 +1,4 @@
+use crate::baron::BARON;
 use crate::bullet::{Look, Pictures, FINE};
 use crate::chance::pick;
 use crate::node::clear_of;
@@ -15,6 +16,10 @@ const STEAM: u16 = 28;
 const FACE: u16 = 29;
 /// Fire that shoots up out of the floor, with nothing to be seen before.
 const FIRE: u16 = 39;
+/// Pipes that spray sparks across a doorway until something shuts them off.
+const PIPE: u16 = 8;
+/// Looks like one of the players.
+pub(crate) const COPY: u16 = 42;
 
 /// Ticks that something stands still to shoot, and to look at after shooting.
 const AIMING: u16 = 14;
@@ -39,12 +44,14 @@ enum Family {
     Bouncer,
     Blob,
     Steam,
+    Boss,
 }
 
 fn family(kind: u16) -> Family {
     match kind {
         FROG => Family::Leaper,
-        9 | THUMPER | 14 | 17 | FACE | 30 | FIRE | 40 | 41 => Family::Turret,
+        9 | THUMPER | 14 | 17 | FACE | 30 | FIRE | 40 | PIPE => Family::Turret,
+        BARON => Family::Boss,
         19 | 25 | 33 | 35 => Family::Bouncer,
         BLOB => Family::Blob,
         STEAM => Family::Steam,
@@ -58,6 +65,8 @@ fn origin(kind: u16) -> (i32, i32) {
         3 | 12 | THUMPER | 16 | 18 | 22 | STEAM | 34 | FIRE | 40 => (8, 16),
         BLOB => (8, 0),
         17 => (0, -16),
+        // As tall as a node, and it sprays from the foot.
+        PIPE => (8, -18),
         _ => (0, 0),
     }
 }
@@ -68,6 +77,8 @@ pub(crate) struct Around<'a> {
     pub nodes: &'a [Node],
     pub people: Vec<Actor>,
     pub trail: Trail,
+    /// The last boss's shots.
+    pub baron: &'a [Object],
     pub patrols: &'a [Vec<(i8, i8)>],
     /// The other monsters that move, by number.
     pub others: Vec<(u32, (i32, i32))>,
@@ -82,6 +93,12 @@ pub struct Monster {
     pub awake: bool,
     /// Ticks for which it still shows that it was hit.
     pub hurt: u8,
+    /// Ticks for which it does no harm yet, having only just come out.
+    pub(crate) young: u8,
+    /// The den it came from.
+    pub(crate) den: Option<usize>,
+    /// For the last boss: ticks until each of his shots.
+    pub(crate) waits: [u16; 3],
     pub(crate) id: u32,
     /// Raised when it dies; 0 for none.
     pub(crate) event: u16,
@@ -106,7 +123,7 @@ pub struct Monster {
     /// Ticks for which it goes on standing still.
     rest: u16,
     /// Ticks it has been doing what it does.
-    clock: u16,
+    pub(crate) clock: u16,
     /// Ticks for which it still goes by the trail instead of straight at someone.
     round: u8,
     drift: Dir8,
@@ -121,6 +138,9 @@ impl Monster {
             health: MONSTER_HEALTH,
             awake: false,
             hurt: 0,
+            young: 0,
+            den: None,
+            waits: [60, 90, 120],
             id: 0,
             event: 0,
             gone_on: 0,
@@ -147,16 +167,17 @@ impl Monster {
         let (dx, dy) = origin(object.kind);
         let mut monster = Monster {
             kind: object.kind,
-            health: object.health,
+            // Pipes have none of their own.
+            health: object.health.max(1),
             id,
             event: object.event.into(),
             gone_on: object.gone_on.into(),
-            damage: (object.damage.saturating_add(1) / tuning::DAMAGE_SHARE).max(1),
+            damage: share(object.damage),
             points: object.points,
             speed: object.speed.min(tuning::FASTEST),
             patrol: object.patrol,
             shot: object.shot,
-            reload: object.reload.max(tuning::SOONEST_RELOAD),
+            reload: object.reload.max(if object.kind == PIPE { 8 } else { tuning::SOONEST_RELOAD }),
             shot_speed: object.shot_speed,
             shot_range: object.shot_range,
             // So that a row of them does not do everything in step.
@@ -167,7 +188,7 @@ impl Monster {
         match monster.family() {
             Family::Turret if monster.patrol > 0 => monster.body.facing = Dir8::ALL[usize::from(monster.patrol - 1) % 8],
             Family::Steam => monster.shot = 0,
-            Family::Turret => {}
+            Family::Turret | Family::Boss => {}
             _ => map.settle(&mut monster.body),
         }
         monster
@@ -179,12 +200,24 @@ impl Monster {
 
     /// Whether changes of the scenery push it aside. Some are part of a wall.
     pub(crate) fn moves(&self) -> bool {
-        !matches!(self.family(), Family::Turret | Family::Steam)
+        !matches!(self.family(), Family::Turret | Family::Steam | Family::Boss)
     }
 
     /// Steam and hidden fire cannot be shot.
     pub fn can_be_hit(&self) -> bool {
-        !matches!(self.kind, STEAM | FIRE)
+        !matches!(self.kind, STEAM | FIRE | PIPE)
+    }
+
+    /// Has come out of a den: it knows where everyone is, unless it has a round to walk.
+    pub(crate) fn send_out(&mut self, grace: u8) {
+        self.young = grace;
+        self.wait = self.wait.max(grace.into());
+        self.awake = self.patrol == 0 || !self.moves();
+    }
+
+    /// Which of the players it looks like, if it is a copy of one.
+    pub fn copy_of(&self) -> Option<usize> {
+        (self.kind == COPY).then_some(self.id as usize % 2)
     }
 
     pub(crate) fn is_small(&self) -> bool {
@@ -193,6 +226,7 @@ impl Monster {
 
     pub(crate) fn act(&mut self, around: &Around, seed: &mut u32) -> Vec<Bullet> {
         self.hurt = self.hurt.saturating_sub(1);
+        self.young = self.young.saturating_sub(1);
         let (x, y) = self.body.centre();
         let offset = |p: &Actor| (p.centre().0 - x, p.centre().1 - y);
         let Some((dx, dy)) = around.people.iter().map(offset).min_by_key(|&(dx, dy)| dx * dx + dy * dy) else {
@@ -215,6 +249,9 @@ impl Monster {
             Family::Walker | Family::Leaper => self.hunt(around, (dx, dy), seed),
             Family::Turret => self.stand(around, (dx, dy), seed),
             Family::Bouncer => self.bounce(around, (dx, dy), seed),
+            Family::Boss => {
+                if self.young > 0 { Vec::new() } else { self.rule(around.baron, (dx, dy), seed) }
+            }
             Family::Blob => {
                 if self.awake || self.clock > BLOB_REST {
                     self.clock %= BLOB_REST + BLOB_LEAP;
@@ -384,6 +421,9 @@ impl Monster {
     }
 
     fn stand(&mut self, around: &Around, (dx, dy): (i32, i32), seed: &mut u32) -> Vec<Bullet> {
+        if self.kind == PIPE {
+            return if self.wait == 0 { self.shoot(self.body.facing, (dx, dy), seed) } else { Vec::new() };
+        }
         if !self.awake {
             return Vec::new();
         }
@@ -452,12 +492,22 @@ impl Monster {
 
     fn shoot(&mut self, way: Dir8, (dx, dy): (i32, i32), seed: &mut u32) -> Vec<Bullet> {
         self.wait = self.reload;
-        let pattern = pattern(self.shot);
+        let own = Object { shot: self.shot, shot_speed: self.shot_speed, shot_range: self.shot_range, ..Object::default() };
+        let mut shots = self.shoot_as(&own, way, (dx, dy), seed);
+        for shot in &mut shots {
+            shot.damage = self.damage;
+        }
+        shots
+    }
+
+    /// One shot, or several at once, of the type, speed, range and damage given.
+    pub(crate) fn shoot_as(&self, shot: &Object, way: Dir8, (dx, dy): (i32, i32), seed: &mut u32) -> Vec<Bullet> {
+        let pattern = pattern(shot.shot);
         let ways = if pattern.around { Dir8::ALL.to_vec() } else { vec![way] };
         let (x, y) = self.body.centre();
         // Its speed is in pixels for each of the original's steps, of two ticks.
-        let speed = (i32::from(self.shot_speed).clamp(4, 8) * FINE * tuning::SHOT_PACE.0) / (2 * tuning::SHOT_PACE.1);
-        let range = i32::from(self.shot_range).max(2) * 16 * FINE;
+        let speed = (i32::from(shot.shot_speed).clamp(4, 8) * FINE * tuning::SHOT_PACE.0) / (2 * tuning::SHOT_PACE.1);
+        let range = i32::from(shot.shot_range).max(2) * 16 * FINE;
         ways.into_iter()
             .map(|dir| {
                 let (sx, sy) = dir.step();
@@ -471,7 +521,7 @@ impl Monster {
                     life: (range / speed).clamp(10, 250) as u8,
                     age: 0,
                     by: None,
-                    damage: self.damage,
+                    damage: share(shot.damage),
                     look: pattern.look,
                     pierces: false,
                     through: Vec::new(),
@@ -511,7 +561,8 @@ impl Monster {
     pub(crate) fn touches(&self, other: &Actor) -> bool {
         let (dx, dy) = (other.x - self.body.x, other.y - self.body.y);
         match self.kind {
-            FIRE => false,
+            FIRE | PIPE => false,
+            BARON => dx.abs() < 20 && dy.abs() < 18 || self.arm_touches(other),
             STEAM => {
                 let length = 16 * self.steam().len() as i32;
                 self.blows() && dx.abs() < 14 && dy > -10 && dy < length
@@ -556,7 +607,9 @@ impl Monster {
         let clock = usize::from(self.clock);
         let image = match self.kind {
             STEAM => return self.steam().iter().enumerate().map(|(i, &n)| (n.into(), (x, y + 16 * i as i32))).collect(),
-            FIRE => return Vec::new(),
+            FIRE | PIPE => return Vec::new(),
+            COPY => 8 + 4 * d + step,
+            BARON => [0, 1, 2, 1, 3, 4, 5, 6][clock / 24 % 8],
             3 | 12 => 3 * d + [0, 1, 2, 1][step],
             FROG => match self.clock.checked_sub(SIT).filter(|_| self.awake && self.body.walking_ticks > 0) {
                 Some(t) => 5 * d + 1 + usize::from(t.min(LEAP) * 4 / LEAP).min(3),
@@ -580,7 +633,7 @@ impl Monster {
             35 => spin(17),
             25 => spin(20),
             40 => clock / 4 % 15,
-            30 | 41 => 0,
+            30 => 0,
             _ => 4 * d + step,
         };
         vec![(image, (x, y))]
@@ -594,13 +647,20 @@ impl Monster {
     pub(crate) fn words(&self) -> impl Iterator<Item = i64> {
         let own = [self.id.into(), i64::from(self.health), self.awake.into(), self.hurt.into(), self.half.into()];
         let doing = [self.along, self.wait, self.rest, self.clock, self.round.into()].map(i64::from);
+        let more = [self.young.into(), self.den.map_or(-1, |i| i as i64)];
+        let more = more.into_iter().chain(self.waits.map(i64::from));
         let hit = [self.hit_by.map_or(-1, |i| i as i64), self.drift.index() as i64];
-        self.body.words().into_iter().chain(own).chain(doing).chain(hit)
+        self.body.words().into_iter().chain(own).chain(doing).chain(more).chain(hit)
     }
 }
 
+/// Damage as it is here, from the original's.
+fn share(damage: u8) -> u8 {
+    (damage.saturating_add(1) / tuning::DAMAGE_SHARE).max(1)
+}
+
 /// The nearest of the eight directions to an offset.
-fn heading(dx: i32, dy: i32) -> Option<Dir8> {
+pub(crate) fn heading(dx: i32, dy: i32) -> Option<Dir8> {
     let (ax, ay) = (dx.abs(), dy.abs());
     // tan 22.5 degrees is about 5/12.
     let small = |a: i32, b: i32| a * 12 <= b * 5;
@@ -632,7 +692,15 @@ fn pattern(shot: u8) -> Pattern {
         25 => Look::new(Large, 77, 1),
         28 => Look::new(Large, 36, 1),
         29 => Look { tail: [Some(6), Some(7), None, None], gap: 6, ..Look::new(Small, 5, 1) },
-        34 => Look::new(Large, 44, 8),
+        1 | 27 => Look::new(Small, 1, 1),
+        31 => Look::new(Small, 143, 4),
+        33 => Look::new(Large, 44, 8),
+        34 => Look::new(Small, 147, 4),
+        35 => Look::new(Small, 151, 4),
+        36 => Look::new(Large, 32, 4),
+        37 => Look::new(Large, 77, 2),
+        38 => Look::new(Small, 5, 1),
+        39 => Look::turning(Shell, 0),
         _ => Look::new(Large, 61, 4),
     };
     Pattern { look, around: matches!(shot, 13 | 19 | 25), lobbed: matches!(shot, 16 | 28) }

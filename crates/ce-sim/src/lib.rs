@@ -1,8 +1,10 @@
 //! Game state and rules. Integers only, no clocks, no SDL: the same inputs give the same world.
 
 mod actor;
+mod baron;
 mod bullet;
 mod chance;
+mod den;
 mod dir;
 mod map;
 mod monster;
@@ -32,6 +34,8 @@ use ce_data::contents::{Contents, Exit, NODE};
 use ce_data::level::Level;
 use ce_data::pickups::{Effect, PickupKind};
 use ce_data::weapons::Volley;
+use baron::BARON;
+use den::DenState;
 use monster::Around;
 use scenery::{Scenery, Target};
 use std::collections::BTreeSet;
@@ -64,6 +68,9 @@ pub struct World {
     bullets: Vec<Bullet>,
     monsters: Vec<Monster>,
     coins: Vec<Coin>,
+    dens: Vec<DenState>,
+    /// For the next monster that comes out of one.
+    next_id: u32,
     /// Only to look at.
     sights: Vec<Sight>,
     /// What each player fires, by power.
@@ -79,6 +86,8 @@ pub struct World {
     finished: Option<Exit>,
     /// Nobody is left who could go on; nothing moves after that either.
     over: bool,
+    /// The last boss is dead; nothing moves after that.
+    won: bool,
     /// Where the fallen come back when nobody stands: the last token, or the start.
     back: Actor,
     /// For the view once nobody is left.
@@ -117,6 +126,8 @@ impl World {
             bullets: Vec::new(),
             monsters: Vec::new(),
             coins: Vec::new(),
+            dens: Vec::new(),
+            next_id: 0,
             sights: Vec::new(),
             weapons: Vec::new(),
             seed: 1,
@@ -126,6 +137,7 @@ impl World {
             scenery,
             finished: None,
             over: false,
+            won: false,
             back: body,
             last_fallen: 0,
             treasure: 0,
@@ -137,12 +149,18 @@ impl World {
     fn place_objects(&mut self) {
         let contents = self.scenery.contents.clone();
         self.nodes = contents.objects.iter().filter(|o| o.kind == NODE).map(Node::new).collect();
-        // Without health it is part of the machinery, not a monster.
-        for object in contents.objects.iter().filter(|o| o.kind != NODE && o.health > 0) {
+        // With neither health nor shots it is only there in name.
+        for object in contents.objects.iter().filter(|o| o.kind != NODE && (o.health > 0 || o.shot > 0)) {
             let monster = Monster::placed(&self.map, object, self.spawned.len() as u32);
             self.spawned.push(monster.clone());
             self.monsters.push(monster);
         }
+        self.fill_dens();
+    }
+
+    fn fill_dens(&mut self) {
+        self.dens = DenState::all(&self.scenery.contents, self.scenery.laid());
+        self.next_id = self.spawned.len() as u32;
     }
 
     /// What lies under a pickup.
@@ -166,6 +184,10 @@ impl World {
 
     pub fn game_over(&self) -> bool {
         self.over
+    }
+
+    pub fn won(&self) -> bool {
+        self.won
     }
 
     pub fn treasure(&self) -> u32 {
@@ -240,11 +262,11 @@ impl World {
             return;
         }
         let before = self.map.clone();
-        self.scenery.raise(&mut self.map, event);
+        let all = self.scenery.raise(&mut self.map, event);
         self.puffs(&before);
         self.changed();
         // Their own events still happen; see `bury`.
-        for monster in self.monsters.iter_mut().filter(|m| m.gone_on == event) {
+        for monster in self.monsters.iter_mut().filter(|m| all.contains(&m.gone_on)) {
             (monster.health, monster.hit_by) = (0, None);
         }
         self.reunite(by);
@@ -302,6 +324,17 @@ impl World {
         }
     }
 
+    /// Some machines start a node from afar when they break.
+    fn start_due_nodes(&mut self) {
+        while self.scenery.nodes_due > 0 {
+            self.scenery.nodes_due -= 1;
+            if let Some(i) = self.nodes.iter().position(|n| !n.active()) {
+                self.nodes[i].health = 1;
+                self.hit_node(i, None);
+            }
+        }
+    }
+
     fn score(&mut self, player: Option<usize>, points: u16) {
         if let Some(p) = player.and_then(|i| self.players.get_mut(i)) {
             p.score = p.score.saturating_add(points.into());
@@ -314,6 +347,7 @@ impl World {
             self.puffs(&before);
             self.raise(event);
             self.changed();
+            self.start_due_nodes();
         }
     }
 
@@ -337,6 +371,18 @@ impl World {
                 self.coins.push(Coin { x, y, value, ticks: self.scenery.contents.coin_ticks });
             }
             self.raise(dead.event);
+            if dead.kind == BARON {
+                self.win();
+            }
+        }
+    }
+
+    /// Everything dies with him.
+    fn win(&mut self) {
+        self.won = true;
+        self.bullets.clear();
+        for monster in std::mem::take(&mut self.monsters) {
+            self.show(SightKind::Blast, monster.body.centre());
         }
     }
 
@@ -562,7 +608,7 @@ impl World {
 
     /// One tick. `inputs[i]` drives player `i`; missing ones do nothing.
     pub fn step(&mut self, inputs: &[Input]) {
-        if self.finished.is_some() || self.over {
+        if self.finished.is_some() || self.over || self.won {
             // Explosions still come to an end.
             self.age_sights();
             return;
@@ -583,9 +629,13 @@ impl World {
         for node in self.nodes.iter_mut().filter(|n| n.active()) {
             node.age = node.age.saturating_add(1);
         }
+        self.tend_dens();
         self.stir_monsters();
         self.fly();
         self.bury();
+        if self.won {
+            return;
+        }
         for i in 0..self.players.len() {
             if self.players[i].standing() {
                 self.players[i].reload = self.players[i].reload.saturating_sub(1);
@@ -593,6 +643,9 @@ impl World {
                     self.shoot(i);
                 }
             }
+        }
+        if self.won {
+            return;
         }
         self.hurt();
         self.collect_coins();
@@ -616,6 +669,7 @@ impl World {
             map: &self.map,
             nodes: &self.nodes,
             trail: Trail::new(&self.map, &self.nodes, people.iter()),
+            baron: &self.scenery.contents.baron,
             patrols: &self.scenery.contents.patrols,
             others: self.monsters.iter().filter(|m| m.moves()).map(|m| (m.id, (m.body.x, m.body.y))).collect(),
             people,
@@ -674,7 +728,7 @@ impl World {
             m.health > 0 && !(wall && m.moves()) && !b.through.contains(&m.id) && m.is_hit(b.x, b.y)
         });
         if let Some(monster) = hit {
-            monster.health = monster.health.saturating_sub(b.damage);
+            monster.health = monster.health.saturating_sub((b.damage / monster.armour()).max(1));
             (monster.hit_by, monster.hurt, monster.awake) = (Some(by), tuning::HURT_SHOWS, true);
             b.through.push(monster.id);
             self.show(SightKind::Hit, (b.x, b.y));
@@ -748,7 +802,7 @@ impl World {
             if player.immune > 0 {
                 continue;
             }
-            if let Some(monster) = self.monsters.iter_mut().find(|m| m.touches(&player.body)) {
+            if let Some(monster) = self.monsters.iter_mut().find(|m| m.young == 0 && m.touches(&player.body)) {
                 monster.pause();
                 let damage = monster.damage;
                 self.harm(i, damage);
@@ -860,11 +914,13 @@ impl World {
     /// Starts the level again, for when the way on has been lost. It costs nothing:
     /// everyone has what they came in with.
     pub fn start_again(&mut self) {
-        (self.over, self.finished) = (false, None);
+        (self.over, self.won, self.finished) = (false, false, None);
         self.treasure = self.brought.treasure;
         if !self.scenery.contents.starts.is_empty() {
             self.map = self.scenery.reset();
         }
+        // Some may have come out of dens.
+        self.nodes.truncate(self.scenery.contents.objects.iter().filter(|o| o.kind == NODE).count());
         for (node, object) in self.nodes.iter_mut().zip(self.scenery.contents.objects.iter().filter(|o| o.kind == NODE)) {
             *node = Node::new(object);
         }
@@ -878,6 +934,7 @@ impl World {
             first = player.body.clone();
         }
         self.monsters.clone_from(&self.spawned);
+        self.fill_dens();
         self.bullets.clear();
         self.coins.clear();
         self.sights.clear();
@@ -887,7 +944,7 @@ impl World {
 
     /// Equal worlds give equal numbers; used to spot diverging games.
     pub fn checksum(&self) -> u64 {
-        let own = [self.last_fallen as i64, self.players.len() as i64, self.bullets.len() as i64, self.treasure.into(), self.over.into(), self.seed.into()]
+        let own = [self.last_fallen as i64, self.players.len() as i64, self.bullets.len() as i64, self.treasure.into(), self.over.into(), self.seed.into(), self.next_id.into(), self.won.into()]
             .into_iter()
             .chain(self.back.words())
             .chain(self.brought.words());
@@ -899,7 +956,7 @@ impl World {
         let monsters = self.monsters.iter().flat_map(Monster::words);
         let nodes = self.nodes.iter().flat_map(Node::words);
         let finished = self.finished.map_or([0; 2], |e| [i64::from(u32::from(e.level)), e.entrance.into()]);
-        let level = nodes.chain(self.scenery.words()).chain(finished).chain(self.map.words());
+        let level = nodes.chain(self.scenery.words()).chain(finished).chain(self.map.words()).chain(self.dens.iter().flat_map(DenState::words));
         // FNV-1a.
         own.chain(players).chain(bullets).chain(monsters).chain(level).fold(0xcbf2_9ce4_8422_2325, |h, v| {
             (h ^ v as u64).wrapping_mul(0x0100_0000_01b3)
@@ -920,6 +977,8 @@ fn cells_under(body: &Actor, (dx, dy): (i32, i32)) -> BTreeSet<(i32, i32)> {
 pub(crate) mod test_maps;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_dens;
 #[cfg(test)]
 mod tests_level;
 #[cfg(test)]

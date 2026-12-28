@@ -26,6 +26,8 @@ pub(crate) struct Scenery {
     wear: Vec<u16>,
     /// By thing: the shooting it can still take.
     strength: Vec<u16>,
+    /// Nodes that broken things have started, for the world to see to.
+    pub nodes_due: u8,
     /// How often each entrance has been used.
     pub visits: Vec<u8>,
     pub first_entrance: usize,
@@ -47,6 +49,7 @@ impl Scenery {
             done: vec![false; contents.changes.len()],
             wear: vec![0; contents.changes.len()],
             strength: vec![0; contents.things.len()],
+            nodes_due: 0,
             visits: vec![0; contents.starts.len()],
             contents: Arc::new(contents),
             laid: Arc::new(laid),
@@ -61,6 +64,7 @@ impl Scenery {
     /// Back to how the level begins; returns that map.
     pub fn reset(&mut self) -> Map {
         self.fired.clear();
+        self.nodes_due = 0;
         self.done.fill(false);
         self.visits.fill(0);
         self.arrive(self.first_entrance);
@@ -161,6 +165,7 @@ impl Scenery {
     fn shatter(&mut self, map: &mut Map, i: usize) -> u16 {
         self.strength[i] = 0;
         let thing = self.contents.things[i];
+        self.nodes_due += u8::from(thing.starts_node);
         match thing.broken {
             Broken::AsItWas => {}
             Broken::Stamp(n) => self.stamp(map, thing.x, thing.y, n, false),
@@ -179,18 +184,35 @@ impl Scenery {
         self.draw(map, &change, change.stamp >= 0);
     }
 
+    /// Whether this thing is whole, and awake.
+    pub fn is_awake(&self, i: usize) -> bool {
+        let wakes_on = self.contents.things[i].wakes_on;
+        self.strength[i] > 0 && (wakes_on == 0 || self.fired.contains(&wakes_on))
+    }
+
+    /// A den that has sent out its last can no longer be shot either.
+    pub fn retire(&mut self, i: usize) {
+        self.strength[i] = 0;
+    }
+
+    /// The map with pickups, before anything is drawn over it.
+    pub fn laid(&self) -> &Map {
+        &self.laid
+    }
+
     /// Whether raising this would do nothing; 0 stands for no event.
     pub fn has_happened(&self, event: u16) -> bool {
         event == 0 || self.fired.contains(&event)
     }
 
-    /// Makes an event happen, once, with everything that follows from it.
-    pub fn raise(&mut self, map: &mut Map, event: u16) {
-        let mut todo = vec![event];
+    /// Makes an event happen, once, with everything that follows from it; gives all of them.
+    pub fn raise(&mut self, map: &mut Map, event: u16) -> Vec<u16> {
+        let (mut todo, mut all) = (vec![event], Vec::new());
         while let Some(event) = todo.pop() {
             if event == 0 || !self.fired.insert(event) {
                 continue;
             }
+            all.push(event);
             for i in self.not_done(|when| when == When::Event(event)) {
                 self.make(map, i);
             }
@@ -208,6 +230,7 @@ impl Scenery {
                 }
             }
         }
+        all
     }
 
     /// Opens every exit that needs no more than this many nodes.

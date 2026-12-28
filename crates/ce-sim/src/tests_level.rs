@@ -433,7 +433,7 @@ fn a_dying_monster_raises_its_event() {
 /// A switch in one cell; its stamp is a wall that can be shot.
 fn switch(x: u16, y: u16, event: u16, wakes_on: u16) -> Thing {
     let (idle, awake, broken) = (Some(3), None, Broken::Bare);
-    Thing { x, y, strength: 3, idle, awake, broken, event, wakes_on, breaks_on: 0 }
+    Thing { x, y, strength: 3, idle, awake, broken, event, wakes_on, breaks_on: 0, den: None, starts_node: false }
 }
 
 fn with_switches(things: Vec<Thing>) -> World {

@@ -19,6 +19,11 @@ impl Actor {
         actor
     }
 
+    /// With its box in line with a cell.
+    pub(crate) fn on_cell(map: &Map, x: i32, y: i32) -> Actor {
+        Actor::new(map, (x * 16 - BOX.0, y * 16 - BOX.1))
+    }
+
     /// Which of the character's sprites to show.
     pub fn frame(&self, firing: bool) -> usize {
         let d = self.facing.index();
