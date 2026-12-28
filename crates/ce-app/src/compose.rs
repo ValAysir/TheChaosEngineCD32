@@ -24,30 +24,39 @@ pub fn camera(level: &Level, pos: (i32, i32)) -> (i32, i32) {
     )
 }
 
-/// `pos` is the sprite's top-left in map pixels. `out` is WIDTH * HEIGHT of 0x00RRGGBB.
+/// A sprite to draw, its top-left in map pixels.
+pub struct Drawn<'a> {
+    pub sprite: &'a Sprite,
+    pub pos: (i32, i32),
+    pub palette: &'a Palette,
+}
+
+/// The view follows `view`. `out` is WIDTH * HEIGHT of 0x00RRGGBB.
 pub fn frame(
     level: &Level,
     tiles: &[Tile],
-    sprite: &Sprite,
-    pos: (i32, i32),
     tile_pal: &Palette,
-    sprite_pal: &Palette,
+    view: (i32, i32),
+    sprites: &mut [Drawn],
     out: &mut [u32],
 ) {
-    let (cx, cy) = camera(level, pos);
+    let (cx, cy) = camera(level, view);
     for (i, pixel) in out.iter_mut().enumerate().take(WIDTH * HEIGHT) {
-        let (x, y) = ((i % WIDTH) as i32, (i / WIDTH) as i32);
-        let (mx, my) = (x + cx, y + cy);
+        let (mx, my) = ((i % WIDTH) as i32 + cx, (i / WIDTH) as i32 + cy);
         let tile = level
             .tile_at((mx / TILE) as u16, (my / TILE) as u16)
             .and_then(|n| tiles.get(usize::from(n)));
         *pixel = tile.map_or(0, |t| tile_pal.0[usize::from(t.0[((my % TILE) * TILE + mx % TILE) as usize] & 15)]);
-
-        let (sx, sy) = (mx - pos.0, my - pos.1);
-        if (0..SPRITE).contains(&sx) && (0..SPRITE).contains(&sy) {
-            let colour = sprite.0[(sy * SPRITE + sx) as usize] & 15;
-            if colour != 0 {
-                *pixel = sprite_pal.0[usize::from(colour)];
+    }
+    // Lower on the screen is nearer, so draw it later.
+    sprites.sort_by_key(|d| d.pos.1);
+    for drawn in sprites.iter() {
+        let (left, top) = (drawn.pos.0 - cx, drawn.pos.1 - cy);
+        for (i, &value) in drawn.sprite.0.iter().enumerate() {
+            let (x, y) = (left + i as i32 % SPRITE, top + i as i32 / SPRITE);
+            let colour = value & 15;
+            if colour != 0 && (0..WIDTH as i32).contains(&x) && (0..HEIGHT as i32).contains(&y) {
+                out[y as usize * WIDTH + x as usize] = drawn.palette.0[usize::from(colour)];
             }
         }
     }
@@ -92,10 +101,25 @@ mod tests {
         let tile_pal = Palette(std::array::from_fn(|i| 100 + i as u32));
         let sprite_pal = Palette(std::array::from_fn(|i| 200 + i as u32));
         let mut out = vec![0; WIDTH * HEIGHT];
-        frame(&l, &tiles, &sprite, (10, 20), &tile_pal, &sprite_pal, &mut out);
+        let drawn = Drawn { sprite: &sprite, pos: (10, 20), palette: &sprite_pal };
+        frame(&l, &tiles, &tile_pal, (10, 20), &mut [drawn], &mut out);
         assert_eq!(out[20 * WIDTH + 10], 202);
         assert_eq!(out[20 * WIDTH + 11], 101);
         assert_eq!(out[WIDTH * HEIGHT - 1], 101);
+    }
+
+    #[test]
+    fn lower_sprites_cover_higher_ones() {
+        let l = level(20, 16, 0);
+        let (a, b) = (Sprite([1; 1024]), Sprite([2; 1024]));
+        let pal = Palette(std::array::from_fn(|i| i as u32));
+        let mut out = vec![0; WIDTH * HEIGHT];
+        let mut both = [
+            Drawn { sprite: &a, pos: (0, 10), palette: &pal },
+            Drawn { sprite: &b, pos: (0, 0), palette: &pal },
+        ];
+        frame(&l, &[], &pal, (0, 0), &mut both, &mut out);
+        assert_eq!((out[0], out[20 * WIDTH]), (2, 1));
     }
 
     #[test]
@@ -113,7 +137,9 @@ mod tests {
         let l = level(2, 2, 400);
         let sprite = Sprite([3; 1024]);
         let mut out = vec![7; WIDTH * HEIGHT];
-        frame(&l, &[], &sprite, (-16, -16), &Palette::grey(), &Palette::grey(), &mut out);
+        let grey = Palette::grey();
+        let drawn = Drawn { sprite: &sprite, pos: (-16, -16), palette: &grey };
+        frame(&l, &[], &grey, (-16, -16), &mut [drawn], &mut out);
         assert_eq!(out[0], 0x33_3333);
         assert_eq!(out[WIDTH * HEIGHT - 1], 0);
     }

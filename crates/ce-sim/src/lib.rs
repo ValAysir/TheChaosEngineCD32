@@ -4,12 +4,14 @@ mod actor;
 mod bullet;
 mod dir;
 mod map;
+mod monster;
 pub mod tuning;
 
 pub use actor::Actor;
 pub use bullet::Bullet;
 pub use dir::Dir8;
 pub use map::Map;
+pub use monster::Monster;
 
 /// One player's controls for one tick.
 #[derive(Debug, Clone, Copy, Default)]
@@ -28,13 +30,23 @@ pub struct World {
     bullets: Vec<Bullet>,
     /// Ticks until the next shot is allowed.
     reload: u8,
+    monsters: Vec<Monster>,
+    /// Everything as first placed, for starting the level again.
+    start: (i32, i32),
+    spawned: Vec<Monster>,
+    health: u8,
+    /// Ticks until the player can be hurt again.
+    immune: u8,
+    deaths: u32,
 }
 
 impl World {
     /// `start` is the player's sprite top-left.
     pub fn new(map: Map, start: (i32, i32)) -> World {
         let player = Actor::new(&map, start);
-        World { map, player, firing: false, bullets: Vec::new(), reload: 0 }
+        let health = tuning::PLAYER_HEALTH;
+        let (bullets, monsters, spawned) = (Vec::new(), Vec::new(), Vec::new());
+        World { map, player, firing: false, bullets, reload: 0, monsters, start, spawned, health, immune: 0, deaths: 0 }
     }
 
     pub fn map(&self) -> &Map {
@@ -61,11 +73,34 @@ impl World {
             }
             None => self.player.walking_ticks = 0,
         }
-        let map = &self.map;
-        self.bullets.retain_mut(|b| b.advance(map));
+        for monster in &mut self.monsters {
+            monster.advance(&self.map, &self.player);
+        }
+        let (map, monsters) = (&self.map, &mut self.monsters);
+        self.bullets.retain_mut(|b| {
+            if !b.advance(map) {
+                return false;
+            }
+            match monsters.iter_mut().find(|m| m.health > 0 && m.is_hit(b.x, b.y)) {
+                Some(m) => {
+                    m.health -= 1;
+                    false
+                }
+                None => true,
+            }
+        });
+        self.monsters.retain(|m| m.health > 0);
         self.reload = self.reload.saturating_sub(1);
         if self.firing && self.reload == 0 {
             self.shoot();
+        }
+        self.immune = self.immune.saturating_sub(1);
+        if self.immune == 0 && self.monsters.iter().any(|m| m.touches(&self.player)) {
+            self.immune = tuning::IMMUNITY;
+            self.health -= 1;
+            if self.health == 0 {
+                self.restart();
+            }
         }
     }
 
@@ -93,12 +128,49 @@ impl World {
         }
     }
 
+    /// Places a monster with its sprite top-left at `x`, `y`.
+    pub fn add_monster(&mut self, x: i32, y: i32) {
+        let monster = Monster::new(&self.map, x, y);
+        self.spawned.push(monster.clone());
+        self.monsters.push(monster);
+    }
+
+    pub fn monsters(&self) -> &[Monster] {
+        &self.monsters
+    }
+
+    pub fn health(&self) -> u8 {
+        self.health
+    }
+
+    pub fn deaths(&self) -> u32 {
+        self.deaths
+    }
+
+    fn restart(&mut self) {
+        self.player = Actor::new(&self.map, self.start);
+        self.monsters.clone_from(&self.spawned);
+        self.bullets.clear();
+        self.health = tuning::PLAYER_HEALTH;
+        self.immune = 0;
+        self.reload = 0;
+        self.deaths += 1;
+    }
+
     /// Equal worlds give equal numbers; used to spot diverging games.
     pub fn checksum(&self) -> u64 {
         // FNV-1a.
         let bullets = self.bullets.iter().flat_map(|b| [b.x.into(), b.y.into(), b.dir.index() as i64, b.life.into()]);
-        let own = [i64::from(self.firing), self.reload.into(), self.bullets.len() as i64];
-        self.player.words().into_iter().chain(own).chain(bullets).fold(0xcbf2_9ce4_8422_2325, |h, v| {
+        let own = [
+            i64::from(self.firing),
+            self.reload.into(),
+            self.health.into(),
+            self.immune.into(),
+            self.deaths.into(),
+            self.bullets.len() as i64,
+        ];
+        let monsters = self.monsters.iter().flat_map(Monster::words);
+        self.player.words().into_iter().chain(own).chain(bullets).chain(monsters).fold(0xcbf2_9ce4_8422_2325, |h, v| {
             (h ^ v as u64).wrapping_mul(0x0100_0000_01b3)
         })
     }
@@ -316,6 +388,76 @@ mod tests {
         run(&mut w, Input::default(), 39);
         assert_eq!(w.bullets().len(), 1);
         run(&mut w, Input::default(), 1);
+        assert!(w.bullets().is_empty());
+    }
+
+    fn idle(w: &mut World, ticks: u32) {
+        run(w, Input::default(), ticks);
+    }
+
+    #[test]
+    fn sleeps_until_near() {
+        let mut w = World::new(map(&[LONG, LONG]), at_cell(0, 0));
+        w.add_monster(at_cell(20, 0).0, at_cell(20, 0).1);
+        idle(&mut w, 10);
+        assert_eq!(w.monsters()[0].body.x, at_cell(20, 0).0);
+        w.add_monster(at_cell(8, 0).0, at_cell(8, 0).1);
+        idle(&mut w, 10);
+        assert_eq!(w.monsters()[1].body.x, at_cell(8, 0).0 - 10);
+        assert_eq!(w.monsters()[1].body.facing, Dir8::W);
+    }
+
+    #[test]
+    fn does_not_walk_through_walls() {
+        let mut w = World::new(map(&["..#....", "..#....", "..#...."]), at_cell(0, 0));
+        let (x, y) = at_cell(5, 0);
+        w.add_monster(x, y);
+        idle(&mut w, 200);
+        assert_eq!(w.monsters()[0].body.x + tuning::BOX.0, 48);
+    }
+
+    #[test]
+    fn three_hits_kill() {
+        let mut w = shooter(&[LONG, LONG]);
+        let (x, y) = at_cell(8, 0);
+        w.add_monster(x, y);
+        for hits in 1..=3 {
+            run(&mut w, FIRE, 1);
+            idle(&mut w, 19);
+            assert_eq!(w.monsters().len(), usize::from(hits < 3), "after {hits}");
+        }
+        assert!(w.bullets().is_empty());
+    }
+
+    #[test]
+    fn touch_hurts_once_per_immunity() {
+        let mut w = World::new(map(&[LONG, LONG]), at_cell(2, 0));
+        let (x, y) = at_cell(2, 0);
+        w.add_monster(x, y);
+        idle(&mut w, 1);
+        assert_eq!(w.health(), 19);
+        idle(&mut w, 24);
+        assert_eq!(w.health(), 19);
+        idle(&mut w, 1);
+        assert_eq!(w.health(), 18);
+    }
+
+    #[test]
+    fn death_resets_level() {
+        let mut w = World::new(map(&[LONG, LONG]), at_cell(2, 0));
+        let (x, y) = at_cell(4, 0);
+        w.add_monster(x, y);
+        let fresh = w.clone();
+        // 20 touches, 25 ticks apart, then the reset.
+        idle(&mut w, 600);
+        assert!(w.deaths() >= 1);
+        let mut w = fresh;
+        while w.deaths() == 0 {
+            idle(&mut w, 1);
+        }
+        assert_eq!(w.health(), 20);
+        assert_eq!(w.player().x, at_cell(2, 0).0);
+        assert_eq!(w.monsters()[0].body.x, x);
         assert!(w.bullets().is_empty());
     }
 

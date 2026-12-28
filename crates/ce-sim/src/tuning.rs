@@ -14,3 +14,10 @@ pub const RELOAD: u8 = 10;
 pub const FLASH: u8 = 3;
 /// How far in front of the box centre a bullet starts.
 pub const MUZZLE: i32 = 12;
+/// Monsters: pixels per tick, hits to kill, and how close wakes one.
+pub const MONSTER_SPEED: i32 = 1;
+pub const MONSTER_HEALTH: u8 = 3;
+pub const WAKE_DISTANCE: i32 = 160;
+/// Player health, and ticks of safety after a touch.
+pub const PLAYER_HEALTH: u8 = 20;
+pub const IMMUNITY: u8 = 25;

@@ -4,8 +4,9 @@ mod scale;
 
 use ce_data::gfx::{Sprite, Tile};
 use ce_data::level::Level;
+use ce_data::spawn::Spawn;
 use ce_data::{GameData, Palette, CHARACTERS};
-use compose::{HEIGHT, WIDTH};
+use compose::{Drawn, HEIGHT, WIDTH};
 use ce_sim::tuning::BOX;
 use ce_sim::{Input, Map, World};
 use input::{dir8, Pads};
@@ -30,6 +31,10 @@ struct Scene {
     level: Level,
     tiles: Vec<Tile>,
     sprites: Vec<Sprite>,
+    monster: Vec<Sprite>,
+    monster_pal: Palette,
+    spawns: Vec<Spawn>,
+    start: Option<(u16, u16)>,
     tile_pal: Palette,
     sprite_pal: Palette,
 }
@@ -42,21 +47,40 @@ impl Scene {
             return Err(format!("{name}.BIN holds no sprites").into());
         }
         let level = data.level(letter as char)?;
+        let (monster, monster_pal) = data.monster(letter as char)?;
+        if monster.is_empty() {
+            return Err("the monster file holds no sprites".into());
+        }
+        let spawns = data.spawns(letter as char)?;
+        let start = data.start(letter as char);
         let tiles = data.tiles(letter as char)?;
         let tile_pal = data.tile_palette(letter as char)?;
         let sprite_pal = data.sprite_palette(letter as char, character)?;
-        Ok(Scene { letter, character, level, tiles, sprites, tile_pal, sprite_pal })
+        Ok(Scene { letter, character, level, tiles, sprites, monster, monster_pal, spawns, start, tile_pal, sprite_pal })
     }
 
-    /// A new world with the player on the floor nearest the middle of the map.
+    /// A new world: the player at the start, monsters where the level puts them.
     fn world(&self) -> World {
         let (w, h) = (i32::from(self.level.width), i32::from(self.level.height));
-        let (x, y) = (0..h)
-            .flat_map(|y| (0..w).map(move |x| (x, y)))
-            .filter(|&(x, y)| self.level.cell(x as u16, y as u16).is_some_and(|c| c.kind == 0))
-            .min_by_key(|&(x, y)| (x - w / 2).pow(2) + (y - h / 2).pow(2))
-            .unwrap_or((w / 2, h / 2));
-        World::new(Map::from_level(&self.level), (x * 16 - BOX.0, y * 16 - BOX.1))
+        let open = |x: u16, y: u16| self.level.cell(x, y).is_some_and(|c| c.kind == 0);
+        let (x, y) = self.start.map_or_else(
+            || {
+                (0..h)
+                    .flat_map(|y| (0..w).map(move |x| (x, y)))
+                    .filter(|&(x, y)| open(x as u16, y as u16))
+                    .min_by_key(|&(x, y)| (x - w / 2).pow(2) + (y - h / 2).pow(2))
+                    .unwrap_or((w / 2, h / 2))
+            },
+            |(x, y)| (i32::from(x), i32::from(y)),
+        );
+        let place = |x: i32, y: i32| (x * 16 - BOX.0, y * 16 - BOX.1);
+        let mut world = World::new(Map::from_level(&self.level), place(x, y));
+        // Spots under rocks are closed to walkers, so nothing is put there yet.
+        for spawn in self.spawns.iter().filter(|s| open(s.x, s.y)) {
+            let (x, y) = place(spawn.x.into(), spawn.y.into());
+            world.add_monster(x, y);
+        }
+        world
     }
 }
 
@@ -84,6 +108,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let data = GameData::open(&data_dir()?)?;
     let mut scene = Scene::load(&data, b'A', 0)?;
     let mut world = scene.world();
+    let mut shown_health = 0;
 
     let sdl = sdl3::init()?;
     let video = sdl.video()?;
@@ -199,7 +224,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let index = player.frame(world.flash() && player.walking_ticks == 0);
         let sprite = scene.sprites.get(index).unwrap_or(&scene.sprites[0]);
         let pos = (player.x, player.y);
-        compose::frame(&scene.level, &scene.tiles, sprite, pos, &scene.tile_pal, &scene.sprite_pal, &mut frame);
+        let mut drawn: Vec<Drawn> = world
+            .monsters()
+            .iter()
+            .map(|m| Drawn {
+                sprite: scene.monster.get(m.frame()).unwrap_or(&scene.monster[0]),
+                pos: (m.body.x, m.body.y),
+                palette: &scene.monster_pal,
+            })
+            .collect();
+        drawn.push(Drawn { sprite, pos, palette: &scene.sprite_pal });
+        compose::frame(&scene.level, &scene.tiles, &scene.tile_pal, pos, &mut drawn, &mut frame);
         for bullet in world.bullets() {
             compose::dot(&scene.level, pos, (bullet.x, bullet.y), &mut frame);
         }
@@ -215,6 +250,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             canvas.copy(&texture, None, Some(dst))?;
         }
         canvas.present();
+        if world.health() != shown_health {
+            shown_health = world.health();
+            canvas.window_mut().set_title(&format!("Chaos Engine - health {shown_health}"))?;
+        }
         // A minimised window may not wait for vsync; do not spin.
         if !vsync || now.elapsed() < Duration::from_millis(2) {
             std::thread::sleep(Duration::from_millis(4));

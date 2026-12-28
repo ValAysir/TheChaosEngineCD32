@@ -28,6 +28,10 @@ Or set `CHAOS_DATA` to that folder and leave `--data` off.
 Bullets are drawn as plain dots for now: the original bullet graphics
 (`SP8X8.BIN`) are not decoded yet.
 
+On level A you can fight the lizard men. Health is shown in the window title;
+at zero the level starts again. The start position is chosen by hand, only one
+kind of monster is used, and other levels borrow it.
+
 ## Building
 
 Needs Rust 1.85 or newer, CMake and a C compiler (SDL3 is built from source).
