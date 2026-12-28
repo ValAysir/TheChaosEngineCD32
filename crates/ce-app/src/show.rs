@@ -1,13 +1,15 @@
 //! The story before the game and the ending after it.
 
 use crate::compose::{set, HEIGHT, WIDTH};
+use crate::sound::Now;
 use crate::text::{wrap, Small};
 use ce_data::gfx::Image;
 use ce_data::story::{Ending, Picture, Scene};
 
 const FADE: u32 = 15;
-/// For each scene: how long it stays, ticks for each frame, and whether it begins again.
-const PACE: [(u32, u32, bool); 6] = [(420, 1, false), (400, 6, true), (300, 10, false), (420, 5, true), (620, 4, false), (360, 1, false)];
+/// For each scene: how long it stays, hundredths of a tick for each frame, and whether it begins
+/// again. From the program's own list, which goes by the voice that tells the story.
+const PACE: [(u32, u32, bool); 6] = [(399, 100, false), (417, 710, true), (177, 585, false), (427, 623, true), (798, 553, false), (360, 100, false)];
 /// The second one stands in a corner of its picture.
 const SHIFTS: [(i32, i32); 6] = [(0, 0), (81, 34), (0, 0), (0, 0), (0, 0), (0, 0)];
 /// Lines of a picture, and where the texts below begin.
@@ -19,24 +21,35 @@ pub struct Story {
     scenes: Vec<Scene>,
     at: usize,
     ticks: u32,
+    /// How long the last scene stays.
+    last: u32,
     /// The frame that shows, once it has been drawn.
     image: Option<Image>,
 }
 
 impl Story {
-    pub fn new(scenes: Vec<Scene>) -> Story {
-        Story { scenes, at: 0, ticks: 0, image: None }
+    /// `narration` is how long it is told, if it is: the last picture stays until then.
+    pub fn new(scenes: Vec<Scene>, narration: Option<u32>) -> Story {
+        let before: u32 = PACE[..PACE.len() - 1].iter().map(|p| p.0).sum();
+        let own = PACE[PACE.len() - 1].0;
+        let last = narration.map_or(own, |n| n.saturating_sub(before).clamp(own, own * 6));
+        Story { scenes, at: 0, ticks: 0, last, image: None }
+    }
+
+    fn stay(&self) -> u32 {
+        if self.at + 1 >= PACE.len() { self.last } else { PACE[self.at].0 }
     }
 
     /// Whether it goes on.
     pub fn tick(&mut self) -> bool {
+        let stay = self.stay();
         let Some(scene) = self.scenes.get_mut(self.at) else {
             return false;
         };
-        let (stay, each, again) = PACE[self.at.min(PACE.len() - 1)];
+        let (_, each, again) = PACE[self.at.min(PACE.len() - 1)];
         self.ticks += 1;
         if let Picture::Moving(film) = &mut scene.picture {
-            if self.ticks % each == 0 || self.image.is_none() {
+            if self.ticks * 100 / each != (self.ticks - 1) * 100 / each || self.image.is_none() {
                 match film.advance() {
                     Ok(true) => self.image = Some(film.image()),
                     Ok(false) if again => film.rewind(),
@@ -56,7 +69,7 @@ impl Story {
         let Some(scene) = self.scenes.get(self.at) else {
             return;
         };
-        let stay = PACE[self.at.min(PACE.len() - 1)].0;
+        let stay = self.stay();
         let light = self.ticks.min(stay.saturating_sub(self.ticks)).min(FADE);
         let image = match &scene.picture {
             Picture::Still(image) => Some(image),
@@ -107,6 +120,17 @@ pub struct Finale {
 impl Finale {
     pub fn new(ending: Ending) -> Finale {
         Finale { ending, ticks: 0 }
+    }
+
+    /// What he is doing: speaking, going, or gone.
+    pub fn part(&self) -> Now {
+        if self.ticks < self.speaking() {
+            Now::Speech
+        } else if self.ticks < self.speaking() + self.going() {
+            Now::Going
+        } else {
+            Now::Credits
+        }
     }
 
     fn speaking(&self) -> u32 {
@@ -180,7 +204,18 @@ mod tests {
     #[test]
     fn a_story_ends_and_draws_all_the_way() {
         let mut out = vec![0; WIDTH * HEIGHT];
-        let mut story = Story::new((0..8).map(|n| scene(if n % 2 == 0 { 224 } else { 400 })).collect());
+        let scenes = |count: usize| (0..count).map(|n| scene(if n % 2 == 0 { 224 } else { 400 })).collect::<Vec<_>>();
+        let length = |mut story: Story| {
+            let mut ticks = 1;
+            while story.tick() {
+                ticks += 1;
+            }
+            ticks
+        };
+        assert_eq!(length(Story::new(scenes(6), None)), 2578);
+        assert_eq!(length(Story::new(scenes(6), Some(3386))), 3386);
+        assert_eq!(length(Story::new(scenes(6), Some(5))), 2578);
+        let mut story = Story::new(scenes(8), None);
         let mut ticks = 0;
         while story.tick() {
             ticks += 1;
@@ -190,6 +225,6 @@ mod tests {
         }
         story.draw(&Small(Vec::new()), &mut out);
         assert!((2000..4000).contains(&ticks), "{ticks}");
-        assert!(!Story::new(Vec::new()).tick());
+        assert!(!Story::new(Vec::new(), None).tick());
     }
 }

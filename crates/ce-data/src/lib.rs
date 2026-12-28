@@ -237,6 +237,12 @@ impl GameData {
         sounds::music(self.program()?, world)
     }
 
+    /// The zone whose music a level begins with.
+    pub fn first_zone(&self, letter: char) -> Result<u8, DataError> {
+        check_letter(letter)?;
+        sounds::first_zone(self.program()?, letter as usize - 'A' as usize)
+    }
+
     pub fn bar(&self, world: usize) -> Result<u32, DataError> {
         sounds::bar(self.program()?, world)
     }

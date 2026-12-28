@@ -4,11 +4,12 @@ use crate::compose::{HEIGHT, WIDTH};
 use crate::input::Orders;
 use crate::menu::{Choice, Line, List};
 use crate::panel;
-use crate::save::{Options, Place, Save, Slots, SLOTS};
+use crate::save::{Options, Place, Save, Slots, LOUDEST, SLOTS};
 use crate::scene::{Scene, WHITE};
 use crate::screens::{self, NAMES};
 use crate::seats::{Device, Seats};
 use crate::show::{Finale, Story};
+use crate::sound::{Now, Sound};
 use crate::text::{self, Small};
 use ce_data::contents::Exit;
 use ce_data::shop::{Art, Prices};
@@ -41,7 +42,7 @@ const CONTROLS: [(&str, &str); 11] = [
     ("HIS NEXT", "HOLD R1, X / HOLD D, S"),
     ("PAUSE", "START / P"),
     ("SECOND PLAYER", "HIS START / ENTER"),
-    ("FULL SCREEN", "F11"),
+    ("FULL SCREEN / MUTE", "F11 / M"),
 ];
 
 /// What controllers and keyboard ask for besides moving and firing.
@@ -56,6 +57,7 @@ pub enum Key {
     /// A controller has gone.
     Lost(u32),
     FullScreen,
+    Mute,
     /// For testing: other levels, and the end of this one.
     Skip(i32),
     Finish,
@@ -129,6 +131,10 @@ pub struct Game {
     reports: Vec<Vec<String>>,
     slots: Slots,
     saves: [Place; SLOTS],
+    sound: Sound,
+    muted: bool,
+    /// How many times a level has begun.
+    visits: u32,
     slot: usize,
     pub options: Options,
     pub seats: Seats,
@@ -144,7 +150,7 @@ pub struct Game {
 }
 
 impl Game {
-    pub fn new(data: GameData, slots: Slots) -> Result<Game, Error> {
+    pub fn new(data: GameData, slots: Slots, sound: Sound) -> Result<Game, Error> {
         let kit = |c: usize| -> Result<Kit, Error> {
             Ok(Kit { stamina: data.stamina(c)?, growth: data.growth(c)?, abilities: data.abilities(c)?, weapon: data.weapon(c)? })
         };
@@ -163,6 +169,9 @@ impl Game {
             reports: reports?,
             saves: slots.read(),
             slots,
+            sound,
+            muted: false,
+            visits: 0,
             slot: 0,
             options,
             seats: Seats::default(),
@@ -175,8 +184,10 @@ impl Game {
             data,
         };
         if options.story {
-            game.go(Stage::Story(Box::new(Story::new(game.data.story()?))));
+            let story = Story::new(game.data.story()?, game.sound.narration());
+            game.go(Stage::Story(Box::new(story)));
         }
+        game.sound.volumes(options, false);
         Ok(game)
     }
 
@@ -204,7 +215,15 @@ impl Game {
             Page::Options => {
                 let on = |on: bool| if on { "ON" } else { "OFF" };
                 let (full, story) = (on(self.options.full_screen), on(self.options.story));
-                [format!("FULL SCREEN {full}"), format!("STORY {story}"), "CONTROLS".into(), "BACK".into()].map(Line::new).to_vec()
+                let volume = |what: &str, n: u8| Line::new(format!("{what} {n}")).with("LEFT AND RIGHT CHANGE IT");
+                vec![
+                    Line::new(format!("FULL SCREEN {full}")),
+                    volume("MUSIC", self.options.music),
+                    volume("EFFECTS", self.options.effects),
+                    Line::new(format!("STORY {story}")),
+                    Line::new("CONTROLS"),
+                    Line::new("BACK"),
+                ]
             }
             Page::Controls => vec![Line::new("BACK")],
         };
@@ -229,6 +248,11 @@ impl Game {
                 if matches!(self.stage, Stage::Menu(Page::Options, _)) {
                     self.page(Page::Options);
                 }
+            }
+            Key::Mute => {
+                self.muted = !self.muted;
+                self.sound.volumes(self.options, self.muted);
+                self.say(if self.muted { "SOUND OFF" } else { "SOUND ON" });
             }
             Key::Start(device, first) => self.start(device, first),
             Key::Lost(id) => {
@@ -367,9 +391,12 @@ impl Game {
             }
             Stage::Menu(page, list) => {
                 let page = *page;
-                match list.step(&both).or(list.confirm().filter(|_| confirm)) {
+                let choice = list.step(&both).or(list.confirm().filter(|_| confirm));
+                let (line, side) = (list.cursor, list.sideways());
+                match choice {
                     Some(Choice::Pick(n)) => self.picked(page, n)?,
                     Some(Choice::Back) => self.press(Key::Escape),
+                    None if page == Page::Options && side != 0 => self.louder(line, side),
                     None => {}
                 }
             }
@@ -385,7 +412,54 @@ impl Game {
             }
             Stage::Play(_) => self.play(inputs, ask, &both, confirm)?,
         }
+        self.sound.hush(matches!(&self.stage, Stage::Play(p) if p.pause.is_some()));
+        self.sound.follow(&self.data, self.now());
         Ok(())
+    }
+
+    /// What the music goes by.
+    fn now(&self) -> Now {
+        match &self.stage {
+            Stage::Story(_) => Now::Story,
+            Stage::Title | Stage::Menu(..) => Now::Title,
+            Stage::Hire(_) => Now::Shop,
+            Stage::Finale(finale) => finale.part(),
+            Stage::Play(play) if play.between.is_some() => Now::Shop,
+            Stage::Play(play) if play.world.won() => Now::Silence,
+            Stage::Play(play) => {
+                let (x, y) = play.world.view();
+                let (x, y) = (x + tuning::VIEW.0 / 2, y + tuning::VIEW.1 / 2);
+                Now::Level { letter: play.scene.letter, visit: self.visits, x, y }
+            }
+        }
+    }
+
+    /// Changes the volume on this line of the options, if it is one.
+    fn louder(&mut self, line: usize, by: i32) {
+        let volume = match line {
+            1 => &mut self.options.music,
+            2 => &mut self.options.effects,
+            _ => return,
+        };
+        let new = (i32::from(*volume) + by).clamp(0, LOUDEST.into()) as u8;
+        if std::mem::replace(volume, new) == new {
+            return;
+        }
+        self.muted = false;
+        self.sound.volumes(self.options, false);
+        if line == 2 {
+            self.sound.sample(&self.data);
+        }
+        self.set_options();
+        self.options_at(line);
+    }
+
+    /// The page of options as it is now, on the same line.
+    fn options_at(&mut self, line: usize) {
+        self.page(Page::Options);
+        if let Stage::Menu(_, list) = &mut self.stage {
+            list.cursor = line;
+        }
     }
 
     fn picked(&mut self, page: Page, n: usize) -> Result<(), Error> {
@@ -411,15 +485,17 @@ impl Game {
                 }
             }
             (Page::Options, 0) => self.press(Key::FullScreen),
-            (Page::Options, 1) => {
+            (Page::Options, 1 | 2) => {
+                // One up, and from the loudest round to nothing.
+                let now = if n == 1 { self.options.music } else { self.options.effects };
+                self.louder(n, if now == LOUDEST { -i32::from(LOUDEST) } else { 1 });
+            }
+            (Page::Options, 3) => {
                 self.options.story = !self.options.story;
                 self.set_options();
-                self.page(Page::Options);
-                if let Stage::Menu(_, list) = &mut self.stage {
-                    list.cursor = 1;
-                }
+                self.options_at(3);
             }
-            (Page::Options, 2) => self.page(Page::Controls),
+            (Page::Options, 4) => self.page(Page::Controls),
             (Page::Options | Page::Controls, _) => self.back(page),
         }
         Ok(())
@@ -454,6 +530,7 @@ impl Game {
         let mut world = scene.world(save.entrance.into(), save.party);
         world.set_control(1, self.control());
         println!("level {}", save.level);
+        self.visits += 1;
         let (orders, order) = Default::default();
         let play = Play { scene, world, between: None, ready: READY_TICKS, over: 0, pause: None, orders, order, muted: [false; 3], saved };
         self.go(Stage::Play(Box::new(play)));
@@ -504,6 +581,7 @@ impl Game {
                     play.resume();
                     if again {
                         play.world.start_again();
+                        self.visits += 1;
                         (play.ready, play.over) = (READY_TICKS, 0);
                     }
                 }
@@ -543,7 +621,9 @@ impl Game {
             partner::obey(&play.world, 1, &mut inputs[1], &mut play.order);
         }
         play.world.step(&inputs);
+        self.sound.hear(play.world.noises(), play.scene.characters);
         if let Some(exit) = play.world.finished() {
+            self.sound.leave(play.scene.letter, exit.level);
             play.between = Some((Interlude::after(&play.world, play.scene.letter as char, self.prices), exit));
         }
         Ok(())
@@ -689,6 +769,11 @@ impl Game {
         let it = &p.between.as_ref()?.0;
         let ce_sim::interlude::Phase::Shop(i) = it.phase() else { return None };
         Some((i, it.member(0).money))
+    }
+
+    /// What the sound was told since the last time.
+    pub fn said(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.sound.said)
     }
 
     pub fn lost(&self) -> bool {

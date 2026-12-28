@@ -42,6 +42,8 @@ pub struct List {
     ticks: u32,
     last: Input,
     holding: u32,
+    /// The same for left and right.
+    aside: u32,
     /// Whether the stick has been let go since this came up.
     free: bool,
     settle: u32,
@@ -52,7 +54,7 @@ impl List {
         let cursor = lines.iter().position(|l| l.open).unwrap_or(0);
         // What is held as it comes up does not count.
         let last = Input { fire: true, special: true, ..Input::default() };
-        List { lines, cursor, ticks: 0, last, holding: 0, free: false, settle: SETTLE }
+        List { lines, cursor, ticks: 0, last, holding: 0, aside: 0, free: false, settle: SETTLE }
     }
 
     pub fn at(mut self, cursor: usize) -> List {
@@ -70,9 +72,18 @@ impl List {
         self.lines.get(self.cursor).filter(|l| l.open).map(|_| Choice::Pick(self.cursor))
     }
 
+    /// Left or right, as often as a held direction repeats; for lines that have a value.
+    pub fn sideways(&self) -> i32 {
+        let (x, y) = self.last.walk.or(self.last.aim).map_or((0, 0), |d| d.step());
+        let now = self.aside == 0 || self.aside >= REPEAT.0 && (self.aside - REPEAT.0) % REPEAT.1 == 0;
+        if self.ticks > self.settle && y == 0 && now { x } else { 0 }
+    }
+
     pub fn step(&mut self, input: &Input) -> Option<Choice> {
         self.ticks += 1;
         let last = std::mem::replace(&mut self.last, *input);
+        let side = |i: &Input| i.walk.or(i.aim).map_or(0, |d| d.step().0);
+        self.aside = if side(input) == side(&last) { self.aside + 1 } else { 0 };
         let way = |i: &Input| i.walk.or(i.aim).map_or(0, |d| d.step().1);
         self.holding = if way(input) == way(&last) { self.holding + 1 } else { 0 };
         self.free |= way(input) == 0;
@@ -130,6 +141,26 @@ mod tests {
             assert_eq!(l.step(&Input { special: true, ..FIRE }), None);
         }
         assert_eq!(press(&mut l, FIRE), Some(Choice::Pick(0)));
+    }
+
+    #[test]
+    fn left_and_right_repeat() {
+        let mut l = list(&[true, true]);
+        let east = Input { walk: Some(Dir8::E), ..Input::default() };
+        press(&mut l, east);
+        let mut count = l.sideways();
+        for _ in 0..REPEAT.0 + REPEAT.1 {
+            l.step(&east);
+            count += l.sideways();
+        }
+        assert_eq!((count, l.cursor), (3, 0));
+        l.step(&Input { walk: Some(Dir8::NW), ..Input::default() });
+        assert_eq!(l.sideways(), 0);
+        l.step(&Input { walk: Some(Dir8::W), ..Input::default() });
+        assert_eq!(l.sideways(), 0, "it was left already");
+        l.step(&Input::default());
+        l.step(&Input { walk: Some(Dir8::W), ..Input::default() });
+        assert_eq!(l.sideways(), -1);
     }
 
     #[test]

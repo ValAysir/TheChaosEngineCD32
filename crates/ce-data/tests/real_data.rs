@@ -397,7 +397,7 @@ fn every_part_of_every_level_has_its_music() {
                 zones.insert(level.zone(x, y));
             }
         }
-        println!("{letter} {zones:?}");
+        assert!((1..=15).contains(&data.first_zone(letter).unwrap()), "{letter}");
         assert!(zones.iter().any(|&z| z > 0));
         for zone in zones.into_iter().filter(|&z| z > 0) {
             let music = music[usize::from(zone) - 1];

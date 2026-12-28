@@ -3,6 +3,8 @@
 use crate::game::{Game, Key};
 use crate::save::Slots;
 use crate::seats::Device;
+use crate::sound::Sound;
+use ce_data::disc::Disc;
 use ce_data::GameData;
 use ce_sim::{Dir8, Input};
 use std::path::PathBuf;
@@ -27,7 +29,9 @@ impl Player {
 
     fn open(dir: &std::path::Path) -> Game {
         let data = std::env::var_os("CHAOS_DATA").expect("set CHAOS_DATA");
-        Game::new(GameData::open(std::path::Path::new(&data)).unwrap(), Slots(Some(dir.to_owned()))).unwrap()
+        let disc = std::env::var_os("CHAOS_DISC").and_then(|d| Disc::open(std::path::Path::new(&d)));
+        let (sound, _) = Sound::new(disc);
+        Game::new(GameData::open(std::path::Path::new(&data)).unwrap(), Slots(Some(dir.to_owned())), sound).unwrap()
     }
 
     fn wait(&mut self, ticks: u32) {
@@ -163,8 +167,9 @@ fn every_menu_page_can_be_left() {
         p.press(FIRE);
         assert_eq!(p.at(), "menu Options");
         p.shot("f_options");
-        p.press(DOWN);
-        p.press(DOWN);
+        for _ in 0..4 {
+            p.press(DOWN);
+        }
         p.press(FIRE);
         assert_eq!(p.at(), "menu Controls");
         p.shot("f_controls");
@@ -411,4 +416,128 @@ fn start_and_enter_answer_the_front_screens() {
 fn skipping_for_a_test_leaves_the_save_alone() {
     let p = Player::playing("skip");
     assert!(std::fs::read_to_string(p.dir.join("save1.txt")).unwrap().contains("level A"));
+}
+
+impl Player {
+    /// Orders for music and effects since the last time, without the volumes.
+    fn said(&mut self) -> Vec<String> {
+        self.game.said().into_iter().filter(|s| !s.starts_with("volumes")).collect()
+    }
+}
+
+#[test]
+#[ignore]
+fn music_goes_with_what_is_shown() {
+    if std::env::var_os("CHAOS_DISC").is_none() {
+        println!("CHAOS_DISC is not set");
+        return;
+    }
+    let mut p = Player::new("music");
+    p.wait(100);
+    assert_eq!(p.said(), ["quiet", "song None Now", "track Some(2)"]);
+    // Skipped, the voice stops with it.
+    p.press(FIRE);
+    assert_eq!(p.said(), ["quiet", "song None Now", "track Some(4)"]);
+    p.press(FIRE);
+    p.press(DOWN);
+    p.press(FIRE);
+    p.press(BACK);
+    assert_eq!((p.at().as_str(), p.said().len()), ("menu Main", 0));
+    p.press(FIRE);
+    assert_eq!(p.at(), "hire");
+    p.wait(1);
+    assert_eq!(p.said(), ["song None Now", "track Some(3)"]);
+    p.hire();
+    p.wait(1);
+    let level = p.said();
+    assert_eq!(level[0], "quiet");
+    assert!(level[1].starts_with("song Some(") && level[1].ends_with("Rising(64)") && level[2].starts_with("track"), "{level:?}");
+    p.wait(60);
+    p.said();
+    // Paused, and gone on with.
+    p.game.press(Key::Pause);
+    p.wait(2);
+    p.game.press(Key::Pause);
+    p.wait(2);
+    assert_eq!(p.said(), ["hush true", "hush false"]);
+    // From the pause to the start of the level again.
+    p.game.press(Key::Pause);
+    p.press(DOWN);
+    p.press(FIRE);
+    p.wait(1);
+    assert_eq!(p.said()[..4], [vec!["hush true".to_owned()], vec!["hush false".to_owned()], level[..2].to_vec()].concat());
+    p.game.press(Key::Finish);
+    p.wait(2);
+    assert_eq!(p.said(), ["song None Now", "track Some(3)"]);
+    p.wait(60);
+    p.press(FIRE);
+    assert_eq!(p.at(), "level B");
+    assert!(p.said().iter().any(|s| s.ends_with("Rising(64)")));
+    p.wait(60);
+    p.said();
+    p.game.win();
+    p.wait(200);
+    assert_eq!(p.at(), "ending");
+    assert_eq!(p.said(), ["quiet", "song None Now", "track None", "quiet", "track None", "song Some(20) Now"]);
+    p.wait(2000);
+    assert_eq!(p.said(), ["quiet", "song Some(19) Now", "quiet", "song Some(20) Now"]);
+}
+
+#[test]
+#[ignore]
+fn effects_and_music_of_a_level() {
+    let mut p = Player::new("effects");
+    p.press(FIRE);
+    p.press(FIRE);
+    p.press(FIRE);
+    p.hire();
+    p.wait(60);
+    p.said();
+    let mut all = Vec::new();
+    for t in 0..3000u32 {
+        let way = Dir8::ALL[(t / 90 * 3 % 8) as usize];
+        p.game.tick(&[Input { walk: Some(way), fire: true, ..NOTHING }, NOTHING], false).unwrap();
+        all.extend(p.said());
+        if p.at() != "level A" {
+            break;
+        }
+    }
+    let count = |what: &str| all.iter().filter(|s| *s == what).count();
+    assert!(count("effect 31") > 3 && count("effect 2") + count("effect 4") > 0, "{all:?}");
+    // Each world's own sounds load, and every part of every level finds its music.
+    for _ in 1..16 {
+        p.game.press(Key::Skip(1));
+        p.wait(60);
+        let said = p.said();
+        assert!(said.iter().any(|s| s.starts_with("song Some(") && s.ends_with("Rising(64)")), "{} {said:?}", p.at());
+    }
+}
+
+#[test]
+#[ignore]
+fn volumes_change_on_the_page_of_options() {
+    let mut p = Player::new("volumes");
+    p.game.press(Key::Escape);
+    p.press(FIRE);
+    p.press(DOWN);
+    p.press(FIRE);
+    p.press(DOWN);
+    p.shot("f_volumes");
+    let (east, west) = (Input { walk: Some(Dir8::E), ..NOTHING }, Input { walk: Some(Dir8::W), ..NOTHING });
+    p.game.said();
+    for _ in 0..4 {
+        p.press(east);
+    }
+    assert_eq!((p.game.options.music, p.game.options.effects), (10, 8));
+    assert_eq!(p.game.said(), ["volumes 0.81 0.64", "volumes 1.00 0.64"]);
+    p.press(FIRE);
+    assert_eq!(p.game.options.music, 0);
+    p.press(DOWN);
+    p.press(west);
+    assert_eq!(p.game.options.effects, 7);
+    assert_eq!(p.game.said().last().unwrap(), "effect 36");
+    p.game.press(Key::Mute);
+    assert_eq!(p.game.said(), ["volumes 0.00 0.00"]);
+    let kept = Player::open(&p.dir).options;
+    assert_eq!((kept.music, kept.effects), (0, 7));
 }

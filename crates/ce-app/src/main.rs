@@ -3,6 +3,7 @@ mod effects;
 mod game;
 mod input;
 mod menu;
+mod mixer;
 mod panel;
 mod save;
 mod scale;
@@ -10,24 +11,30 @@ mod scene;
 mod screens;
 mod seats;
 mod show;
+mod sound;
 mod text;
 #[cfg(test)]
 mod tests_game;
 
+use ce_data::disc::Disc;
 use ce_data::GameData;
 use ce_sim::Input;
 use compose::{HEIGHT, WIDTH};
 use game::{Game, Key};
 use input::{dir8, Pads};
+use mixer::{Mixer, Order, RATE};
 use save::Slots;
+use sdl3::audio::{AudioCallback, AudioFormat, AudioSpec, AudioStream, AudioStreamWithCallback};
 use sdl3::event::Event;
 use sdl3::gamepad::{Axis, Button};
 use sdl3::keyboard::{Keycode, Scancode};
 use sdl3::pixels::{Color, PixelFormat};
 use sdl3::render::{FRect, ScaleMode};
 use seats::Device;
+use sound::Sound;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 /// PAL update rate.
@@ -60,13 +67,44 @@ fn saves_dir() -> Option<PathBuf> {
     std::env::var_os("CHAOS_SAVES").map(PathBuf::from).or_else(usual)
 }
 
+struct Speaker {
+    mixer: Mixer,
+    out: Vec<f32>,
+}
+
+impl AudioCallback<f32> for Speaker {
+    fn callback(&mut self, stream: &mut AudioStream, requested: i32) {
+        self.out.resize(requested.max(0) as usize, 0.0);
+        self.mixer.fill(&mut self.out);
+        let _ = stream.put_data_f32(&self.out);
+    }
+}
+
+fn speaker(sdl: &sdl3::Sdl, orders: Receiver<Order>) -> Result<(sdl3::AudioSubsystem, AudioStreamWithCallback<Speaker>), sdl3::Error> {
+    let audio = sdl.audio()?;
+    let spec = AudioSpec { freq: Some(RATE as i32), channels: Some(2), format: Some(AudioFormat::f32_sys()) };
+    let stream = audio.open_playback_stream(&spec, Speaker { mixer: Mixer::new(orders), out: Vec::new() })?;
+    stream.resume()?;
+    Ok((audio, stream))
+}
+
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Read the data before opening a window, so a bad folder fails with just a message.
-    let mut game = Game::new(GameData::open(&data_dir()?)?, Slots(saves_dir()))?;
+    let folder = data_dir()?;
+    let data = GameData::open(&folder)?;
+    let disc = Disc::find(&folder);
+    match &disc {
+        Some(disc) => println!("music from {}", disc.path().display()),
+        None => println!("no image of the disc (.chd or .cue) in or beside the data folder: no music from it"),
+    }
+    let (sound, orders) = Sound::new(disc);
+    let mut game = Game::new(data, Slots(saves_dir()), sound)?;
 
     let sdl = sdl3::init()?;
     let video = sdl.video()?;
     let gamepads = sdl.gamepad()?;
+    // It plays for as long as this is there.
+    let _speaker = speaker(&sdl, orders).map_err(|e| println!("no sound: {e}"));
     let desktop = video.get_primary_display().and_then(|d| d.get_usable_bounds());
     let zoom = desktop.map_or(3, |r| scale::initial_scale(r.width(), r.height()));
     // High pixel density: otherwise a scaled desktop stretches, and so blurs, the picture.
@@ -117,6 +155,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     Keycode::LeftBracket => game.press(Key::Skip(-1)),
                     Keycode::RightBracket => game.press(Key::Skip(1)),
                     Keycode::F2 => game.press(Key::Finish),
+                    Keycode::M => game.press(Key::Mute),
                     Keycode::F11 => game.press(Key::FullScreen),
                     _ => {}
                 },

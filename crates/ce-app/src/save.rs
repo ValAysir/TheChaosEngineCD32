@@ -7,6 +7,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 pub const SLOTS: usize = 3;
+/// Volumes at first, and at most.
+const LOUD: u8 = 8;
+pub const LOUDEST: u8 = 10;
 const VERSION: &str = "chaos-engine-save 1";
 
 /// The start of a level.
@@ -22,11 +25,14 @@ pub struct Save {
 pub struct Options {
     pub full_screen: bool,
     pub story: bool,
+    /// Volumes, 0 to 10.
+    pub music: u8,
+    pub effects: u8,
 }
 
 impl Default for Options {
     fn default() -> Options {
-        Options { full_screen: false, story: true }
+        Options { full_screen: false, story: true, music: LOUD, effects: LOUD }
     }
 }
 
@@ -139,12 +145,17 @@ impl Slots {
     pub fn options(&self) -> Options {
         let text = self.path("options.txt").and_then(|p| fs::read_to_string(p).ok()).unwrap_or_default();
         let has = |line: &str| text.lines().any(|l| l == line);
-        Options { full_screen: has("full_screen on"), story: !has("story off") }
+        let volume = |name: &str| {
+            let word = text.lines().find_map(|l| l.strip_prefix(name)?.strip_prefix(' '));
+            word.and_then(|w| w.parse().ok()).map_or(LOUD, |n: u8| n.min(LOUDEST))
+        };
+        Options { full_screen: has("full_screen on"), story: !has("story off"), music: volume("music"), effects: volume("effects") }
     }
 
     pub fn set_options(&self, o: Options) -> io::Result<()> {
         let word = |on: bool| if on { "on" } else { "off" };
-        self.put("options.txt", &format!("full_screen {}\nstory {}\n", word(o.full_screen), word(o.story)))
+        let text = format!("full_screen {}\nstory {}\nmusic {}\neffects {}\n", word(o.full_screen), word(o.story), o.music, o.effects);
+        self.put("options.txt", &text)
     }
 
     /// Whole or not at all: first beside the old one, then in its place.
@@ -240,8 +251,15 @@ mod tests {
     fn options_are_kept() {
         let (_t, slots) = Temp::new("options");
         assert_eq!(slots.options(), Options::default());
-        let o = Options { full_screen: true, story: false };
+        let o = Options { full_screen: true, story: false, music: 0, effects: 10 };
         slots.set_options(o).unwrap();
         assert_eq!(slots.options(), o);
+        // From before there was sound, and by somebody's own hand.
+        let old = |text: &str| {
+            slots.put("options.txt", text).unwrap();
+            slots.options()
+        };
+        assert_eq!(old("full_screen on\nstory off\n"), Options { music: 8, effects: 8, ..o });
+        assert_eq!(old("music 99\neffects -3\nmusical 1\n"), Options { music: 10, ..Options::default() });
     }
 }

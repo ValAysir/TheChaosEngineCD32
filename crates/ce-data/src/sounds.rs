@@ -97,6 +97,11 @@ pub(crate) fn music(program: &[u8], world: usize) -> Result<Vec<Music>, DataErro
     Ok((0..15).map(|zone| Music { song: some(row[zone]), track: some(row[16 + zone]) }).collect())
 }
 
+/// The zone whose music `level` (0 for A) begins with, wherever people come in.
+pub(crate) fn first_zone(program: &[u8], level: usize) -> Result<u8, DataError> {
+    program.get(MUSIC + 4 * 32 + level).copied().ok_or(DataError::BadSounds)
+}
+
 /// Ticks of a bar in `world`: a new song waits for the next.
 pub(crate) fn bar(program: &[u8], world: usize) -> Result<u32, DataError> {
     word(program, BARS + world * 2).map(u32::from)
