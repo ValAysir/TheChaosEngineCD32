@@ -392,3 +392,35 @@ fn shots_leave_the_gun_not_the_boots() {
         assert_eq!((b.y - y, b.rise()), (dir.step().1 * tuning::MUZZLE, 7), "{dir:?}");
     }
 }
+
+/// How far a charging monster gets in so many ticks, hit every so often.
+fn charged(every: u32, ticks: u32) -> i32 {
+    let mut w = meeting(&[WIDE; 24], (4, 10), (34, 10), Object { health: 255, ..walker(5) });
+    w.monsters[0].awake = true;
+    let start = w.monsters[0].body.x;
+    for t in 0..ticks {
+        if every > 0 && t % every == 0 {
+            
+            w.monsters[0].struck(0, 0);
+        }
+        w.step(&[STILL]);
+    }
+    start - w.monsters[0].body.x
+}
+
+#[test]
+fn a_hit_makes_it_stagger_for_a_moment() {
+    let free = charged(0, 12);
+    let hit = charged(1000, 12);
+    assert!(hit <= free * 3 / 4 && hit > 0, "{hit} of {free}");
+    // Only for a moment.
+    assert!(charged(0, 60) - charged(1000, 60) <= free - hit + 1);
+}
+
+#[test]
+fn it_cannot_be_held_off_for_ever() {
+    // One gun, and three at once: slower, but still coming.
+    let free = charged(0, 120);
+    let (one, many) = (charged(10, 120), charged(3, 120));
+    assert!(one < free * 9 / 10 && many <= one && many > free * 6 / 10, "{one} {many} of {free}");
+}

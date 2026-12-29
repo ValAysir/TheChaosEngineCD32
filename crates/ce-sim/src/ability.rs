@@ -353,8 +353,7 @@ impl World {
 
     fn wound(&mut self, damage: u8, by: usize, who: impl Fn(&crate::Monster) -> bool) {
         for m in self.monsters.iter_mut().filter(|m| m.health > 0 && m.can_be_hit() && who(m)) {
-            m.health = m.health.saturating_sub(damage.into());
-            (m.hit_by, m.hurt, m.awake) = (Some(by), tuning::HURT_SHOWS, true);
+            m.struck(by, damage);
         }
     }
 

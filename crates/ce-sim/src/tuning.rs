@@ -97,6 +97,10 @@ pub const EAGER: (u16, u16) = (3, 4);
 pub const LOB_REACH: i32 = 14;
 /// Ticks for which something hit shows it.
 pub const HURT_SHOWS: u8 = 4;
+/// Ticks for which something hit staggers at a quarter of its pace, and from that until it can again:
+/// many guns do not hold it off for ever.
+pub const STAGGER: u8 = 7;
+pub const STAGGER_AGAIN: u8 = 18;
 /// What the coin of a small monster is worth, and of a large one.
 pub const COIN: (u8, u8) = (5, 10);
 /// Dens: how far outside the screen they work, ticks between opening, sending and closing,

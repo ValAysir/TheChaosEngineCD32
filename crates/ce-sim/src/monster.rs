@@ -107,6 +107,8 @@ pub struct Monster {
     pub awake: bool,
     /// Ticks for which it still shows that it was hit.
     pub hurt: u8,
+    /// Ticks until it can stagger again; it does so for the first few of them.
+    reels: u8,
     /// Ticks for which it does no harm yet, having only just come out.
     pub(crate) young: u8,
     /// The den it came from.
@@ -154,6 +156,7 @@ impl Monster {
             health: MONSTER_HEALTH,
             awake: false,
             hurt: 0,
+            reels: 0,
             young: 0,
             den: None,
             waits: [60, 90, 120],
@@ -268,6 +271,7 @@ impl Monster {
 
     pub(crate) fn act(&mut self, around: &Around, seed: &mut u32) -> Vec<Bullet> {
         self.hurt = self.hurt.saturating_sub(1);
+        self.reels = self.reels.saturating_sub(1);
         self.young = self.young.saturating_sub(1);
         let (x, y) = self.body.centre();
         let offset = |p: &Actor| (p.centre().0 - x, p.centre().1 - y);
@@ -511,7 +515,12 @@ impl Monster {
         }
     }
 
-    fn pixels(&mut self, speed: u8) -> i32 {
+    fn pixels(&mut self, mut speed: u8) -> i32 {
+        if self.reels > tuning::STAGGER_AGAIN - tuning::STAGGER {
+            speed = speed.div_ceil(4);
+            // Its feet drag, too.
+            self.body.walking_ticks = self.body.walking_ticks.saturating_sub(1);
+        }
         let owed = self.half + speed;
         self.half = owed % 2;
         i32::from(owed / 2)
@@ -733,6 +742,15 @@ impl Monster {
         (self.moves() || !self.can_be_hit()) && dx.abs() < near && dy > -near && dy < near + down
     }
 
+    /// Player `by` has hit it.
+    pub(crate) fn struck(&mut self, by: usize, damage: u8) {
+        self.health = self.health.saturating_sub(damage.into());
+        (self.hit_by, self.hurt, self.awake) = (Some(by), tuning::HURT_SHOWS, true);
+        if self.reels == 0 {
+            self.reels = tuning::STAGGER_AGAIN;
+        }
+    }
+
     /// Having hurt someone it stops for a moment.
     pub(crate) fn pause(&mut self) {
         self.rest = self.rest.max(tuning::PAUSE);
@@ -805,7 +823,7 @@ impl Monster {
     }
 
     pub(crate) fn words(&self) -> impl Iterator<Item = i64> {
-        let own = [self.id.into(), i64::from(self.health), self.awake.into(), self.hurt.into(), self.half.into()];
+        let own = [self.id.into(), i64::from(self.health), self.awake.into(), self.hurt.into(), self.reels.into(), self.half.into()];
         let doing = [self.along, self.wait, self.rest, self.clock, self.round.into(), self.seeks.into()].map(i64::from);
         let more = [self.young.into(), self.den.map_or(-1, |i| i as i64)];
         let more = more.into_iter().chain(self.waits.map(i64::from));

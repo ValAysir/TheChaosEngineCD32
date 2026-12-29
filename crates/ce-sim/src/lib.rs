@@ -939,8 +939,7 @@ impl World {
             m.health > 0 && !(wall && m.moves()) && !b.through.contains(&m.id) && m.is_hit(b.x, b.y)
         });
         if let Some(monster) = hit {
-            monster.health = monster.health.saturating_sub(b.damage.into());
-            (monster.hit_by, monster.hurt, monster.awake) = (Some(by), tuning::HURT_SHOWS, true);
+            monster.struck(by, b.damage);
             b.through.push(monster.id);
             self.noise(Noise::Struck);
             self.show(SightKind::Hit, (b.x, b.y - b.rise()));
