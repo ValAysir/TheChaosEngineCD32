@@ -479,7 +479,13 @@ impl Game {
             Stage::Run(live) => live.run().controls().len(),
             _ => 2,
         };
-        if matches!(self.stage, Stage::Menu(Page::Online, _)) && device != Device::Keyboard && self.seats.toggle(device, first, count).is_some() {
+        let may_join = match &self.stage {
+            Stage::Menu(page, _) => *page == Page::Online,
+            // His controller may have dropped out while they wait.
+            Stage::Lobby(lobby) => !lobby.news().1,
+            _ => false,
+        };
+        if may_join && device != Device::Keyboard && self.seats.toggle(device, first, count).is_some() {
             return self.online_again();
         }
         let playing = matches!(&self.stage, Stage::Run(live) if live.run().play().is_some());
@@ -498,7 +504,9 @@ impl Game {
                 // The others hear of it, too: it is said once it is so.
                 return;
             }
-            self.say(format!("PLAYER {} HAS {}", who + 1, if there { "JOINED" } else { "LEFT" }));
+            // The first one here need not be player 1 after an online game.
+            let me = if let Stage::Run(live) = &self.stage { live.me } else { 0 };
+            self.say(format!("PLAYER {} HAS {}", (who + me) % count + 1, if there { "JOINED" } else { "LEFT" }));
         } else {
             self.confirm = true;
         }
@@ -1265,6 +1273,10 @@ impl Game {
     fn play(&self) -> &run::Play {
         let Stage::Run(live) = &self.stage else { panic!("not playing") };
         live.run().play().expect("not playing")
+    }
+
+    pub fn noted(&self) -> Option<String> {
+        self.note.as_ref().map(|n| n.0.clone())
     }
 
     /// The line of the menu that is pointed at.

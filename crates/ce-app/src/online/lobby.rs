@@ -90,18 +90,21 @@ impl Deal {
     }
 }
 
-/// Which character is whose: as many people as there are characters, the host's first. `there`: the
-/// other machines, and how many people sit at each.
+/// Which character is whose: one for each machine, the host's first, and what is left over for those
+/// who are second at one. `there`: the other machines, and how many people sit at each.
 fn settle(count: usize, host: usize, there: &[(usize, usize)]) -> Vec<Option<Seat>> {
     let mut homes = vec![None; count];
-    if host == 1 && there.iter().all(|t| t.1 == 1) {
-        // Everybody has the number of his place, even if somebody before him has gone.
-        for seat in std::iter::once(0).chain(there.iter().map(|t| t.0)).filter(|&s| s < count) {
-            homes[seat] = Some(seat as Seat);
-        }
-    } else {
-        let all = std::iter::once((0, host)).chain(there.iter().copied()).flat_map(|(seat, people)| std::iter::repeat_n(seat as Seat, people));
-        homes.iter_mut().zip(all).for_each(|(h, seat)| *h = Some(seat));
+    let all: Vec<(usize, usize)> = std::iter::once((0, host)).chain(there.iter().copied()).take(count).collect();
+    let mut left = count - all.len();
+    let mut next = 0;
+    // Where nobody has two, everybody has the number of his place, even if somebody before him has gone.
+    let single = left == 0 || all.iter().all(|a| a.1 == 1);
+    for (seat, people) in all {
+        let his = 1 + left.min(people - 1);
+        left -= his - 1;
+        let from = if single && seat < count { seat } else { next };
+        homes[from..from + his].fill(Some(seat as Seat));
+        next = from + his;
     }
     homes
 }
@@ -400,8 +403,10 @@ mod tests {
             (3, 2, &[(1, 1)], &[a, a, b]),
             (3, 1, &[(1, 2)], &[a, b, b]),
             (3, 1, &[(2, 2)], &[a, c, c]),
-            // Too many of them.
-            (3, 1, &[(1, 2), (2, 1)], &[a, b, b]),
+            // Too many of them: one at each machine comes first.
+            (3, 1, &[(1, 2), (2, 1)], &[a, b, c]),
+            (3, 2, &[(1, 1), (2, 1)], &[a, b, c]),
+            (2, 2, &[(1, 1)], &[a, b]),
             (3, 1, &[(1, 1), (2, 2)], &[a, b, c]),
             (3, 2, &[(1, 2)], &[a, a, b]),
             (2, 1, &[(1, 2)], &[a, b]),

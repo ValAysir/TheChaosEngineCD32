@@ -726,7 +726,80 @@ fn two_here_and_one_online() {
         let before = places(&t.games[two]);
         t.second(two, Input { walk: Some(Dir8::S), ..NOTHING }, 20);
         assert_ne!(places(&t.games[two])[second], before[second]);
+        // From now on he is told of here, with the number that he has.
+        t.games[two].press(SECOND);
+        assert_eq!(t.games[two].noted(), Some(format!("PLAYER {} HAS LEFT", second + 1)));
     }
+}
+
+#[test]
+#[ignore]
+fn a_controller_that_drops_out_while_waiting_comes_back() {
+    use ce_sim::Control::Human;
+    for two in 0..2 {
+        let mut t = Two::new(&format!("drop{two}"));
+        t.page(two);
+        t.games[two].press(SECOND);
+        // A host by himself, who has three characters, waits for more; so does the guest of one.
+        if two == 0 {
+            t.wait(20);
+            t.point(0, "HOST NEW GAME");
+            t.press(0, FIRE);
+        } else {
+            t.games[1].press(Key::Lost(2));
+            t.page(0);
+            t.press(0, FIRE);
+            t.press(0, DOWN);
+            t.press(0, FIRE);
+        }
+        let start = Instant::now();
+        while t.games[0].code().is_none() {
+            t.wait(1);
+            assert!(start.elapsed() < Duration::from_secs(5), "{:?}", t.at());
+        }
+        let code = t.games[0].code().unwrap();
+        if two == 0 {
+            t.games[0].press(Key::Lost(2));
+            t.wait(5);
+            t.games[0].press(SECOND);
+            t.join(1, &code);
+        } else {
+            t.join(1, &code);
+            t.until(["lobby WAITING FOR ANOTHER PLAYER", "lobby WAITING FOR THE HOST TO BEGIN"]);
+            t.games[1].press(SECOND);
+        }
+        t.until(["hire", "hire"]);
+        assert!(t.games.iter().all(|g| g.controls() == [Human; 3]), "{two}");
+    }
+}
+
+#[test]
+#[ignore]
+fn a_pair_and_a_single_friend_who_come_together_all_play() {
+    use ce_sim::Control::Human;
+    let mut t = Two::of("crowd", 3);
+    t.page(1);
+    t.games[1].press(SECOND);
+    t.page(2);
+    t.page(0);
+    t.press(0, FIRE);
+    t.press(0, DOWN);
+    t.press(0, FIRE);
+    let start = Instant::now();
+    while t.games[0].code().is_none() {
+        t.wait(1);
+        assert!(start.elapsed() < Duration::from_secs(5));
+    }
+    let code = t.games[0].code().unwrap();
+    for who in [1, 2] {
+        t.point(who, "JOIN GAME");
+        t.press(who, FIRE);
+        t.games[who].paste(&code);
+    }
+    t.games[1].press(Key::Start(Device::Keyboard, None));
+    t.games[2].press(Key::Start(Device::Keyboard, None));
+    t.until(["hire"; 3]);
+    assert!(t.games.iter().all(|g| g.controls() == [Human; 3] && !g.seats.any()));
 }
 
 #[test]
