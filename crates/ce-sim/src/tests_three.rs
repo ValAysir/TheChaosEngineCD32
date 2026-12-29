@@ -331,3 +331,91 @@ fn three_people_always_find_together_again() {
         }
     }
 }
+
+/// How far apart two are, along the longer side.
+fn apart(w: &World, a: usize, b: usize) -> i32 {
+    offset(w, a, b).0.abs().max(offset(w, a, b).1.abs())
+}
+
+#[test]
+fn partners_keep_apart_in_a_fight() {
+    let mut w = field([Human, Partner, Partner]);
+    put(&mut w, 1, 42, 42);
+    put(&mut w, 2, 42, 42);
+    // Something that is seen and cannot be killed.
+    let (x, y) = (w.players()[0].body.x + 90, w.players()[0].body.y - 37);
+    w.add_monster(x, y);
+    let mut close = 0;
+    for t in 0..1500 {
+        (w.monsters[0].health, w.monsters[0].body.x, w.monsters[0].body.y) = (100, x, y);
+        w.players.iter_mut().for_each(|p| p.health = p.most);
+        let inputs = thinking(&w, [NOTHING; 3]);
+        w.step(&inputs);
+        close += u32::from(t > 100 && apart(&w, 1, 2) < 10);
+    }
+    assert!(close < 30, "{close}");
+}
+
+#[test]
+fn partners_come_to_rest() {
+    let mut seed = 3u32;
+    for n in 0..500 {
+        let mut w = field([Human, Partner, Partner]);
+        let lead = w.players()[0].body.clone();
+        for i in 1..3 {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            let part = |shift: u32| (seed >> shift & 63) as i32 - 32;
+            (w.players[i].body.x, w.players[i].body.y) = (lead.x + part(8), lead.y + part(18));
+        }
+        for _ in 0..200 {
+            let inputs = thinking(&w, [NOTHING; 3]);
+            w.step(&inputs);
+        }
+        let inputs = thinking(&w, [NOTHING; 3]);
+        assert!(inputs.iter().all(|i| i.walk.is_none()), "{n}: {:?} {:?}", offset(&w, 1, 0), offset(&w, 2, 0));
+    }
+}
+
+#[test]
+fn a_third_person_joins_inside_the_picture() {
+    for below in [90, 195] {
+        let mut w = field([Human, Human, Partner]);
+        let first = w.players()[0].body.clone();
+        (w.players[1].body.x, w.players[1].body.y) = (first.x, first.y - 200);
+        (w.players[2].body.x, w.players[2].body.y) = (first.x, first.y + below);
+        w.set_control(2, Human);
+        let (_, vy) = w.view_of(tuning::ROOM);
+        for p in w.players() {
+            assert!((0..=tuning::ROOM.1 - 32).contains(&(p.body.y - vy)), "{below}: {}", p.body.y - vy);
+        }
+    }
+}
+
+#[test]
+fn whoever_is_shown_pays() {
+    let mut it = between([Human, Partner, Partner], 0, |p| {
+        p.members[2].lives = 0;
+        p.members.iter_mut().for_each(|m| m.money = 300);
+    });
+    press(&mut it, 0, FIRE);
+    assert_eq!((it.phase(), it.payer(2)), (Phase::Revive(2), Some(0)));
+    press(&mut it, 0, FIRE);
+    assert_eq!([0, 1, 2].map(|i| it.member(i).money), [100, 300, 0]);
+    // Those who have fallen as well pay last.
+    let mut it = between([Human, Partner, Partner], 0, |p| {
+        (p.members[1].lives, p.members[2].lives) = (0, 0);
+        (p.members[0].money, p.members[1].money, p.members[2].money) = (200, 0, 900);
+    });
+    press(&mut it, 0, FIRE);
+    assert_eq!(it.payer(1), Some(0));
+    press(&mut it, 0, FIRE);
+    assert_eq!([0, 1, 2].map(|i| it.member(i).money), [0, 0, 600]);
+}
+
+#[test]
+fn power_goes_to_a_partner_who_is_there() {
+    let mut w = field([Human, Partner, Partner]);
+    w.players[0].special = tuning::MOST_SPECIAL;
+    (w.players[1].lives, w.players[1].out) = (0, true);
+    assert_eq!(w.special_store(0), Some(2));
+}

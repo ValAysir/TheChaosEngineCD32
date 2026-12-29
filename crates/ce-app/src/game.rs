@@ -928,7 +928,7 @@ impl Game {
             }
         };
         let between = play.between.as_ref().map(|(it, _)| it);
-        scene.draw(&play.world, &self.art, &self.three, between, self.ticks, size, out);
+        scene.draw(&play.world, &self.art, &self.three, between, play.ordered(), self.ticks, size, out);
         out.page();
         if let Some(list) = &play.pause {
             screens::dim(out);

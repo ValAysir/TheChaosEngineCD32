@@ -214,7 +214,8 @@ impl Scene {
     }
 
     /// The whole picture except for signs over it; a level is shown in this size.
-    pub fn draw(&self, world: &World, art: &Art, three: &Three, between: Option<&Interlude>, ticks: u32, size: (usize, usize), frame: &mut Frame) {
+    /// `ordered`: who does what the computer is told.
+    pub fn draw(&self, world: &World, art: &Art, three: &Three, between: Option<&Interlude>, ordered: Option<usize>, ticks: u32, size: (usize, usize), frame: &mut Frame) {
         if let Some(it) = between {
             screens::draw(art, three, it, &self.characters, frame);
             return;
@@ -231,8 +232,7 @@ impl Scene {
         }
         // Which of two an order would go to; with one there is no question.
         let computers = world.players().iter().filter(|p| p.control == Control::Partner && p.standing()).count();
-        let person = world.players().iter().position(|p| p.control == Control::Human).unwrap_or(0);
-        let ordered = world.ordered(person).filter(|_| computers > 1);
+        let ordered = ordered.filter(|_| computers > 1);
         let who: Vec<Status> = world
             .players()
             .iter()

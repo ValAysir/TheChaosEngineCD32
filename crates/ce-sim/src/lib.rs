@@ -568,7 +568,11 @@ impl World {
     /// Who keeps special power that person `i` finds: they do, or a computer partner if they are full.
     fn special_store(&self, i: usize) -> Option<usize> {
         let room = |p: &Player| p.special < tuning::MOST_SPECIAL;
-        let spare = || self.players.iter().position(|p| p.control == Control::Partner && room(p));
+        let spare = || {
+            let has = |p: &Player| p.control == Control::Partner && room(p);
+            // Rather one who is still in the game.
+            self.players.iter().position(|p| has(p) && p.lives > 0).or_else(|| self.players.iter().position(has))
+        };
         if room(&self.players[i]) { Some(i) } else { spare() }
     }
 
@@ -937,10 +941,15 @@ impl World {
         let Some(other) = self.anchor(Some(i)).filter(|p| p.control == Control::Human) else {
             return;
         };
-        let there = (other.body.x, other.body.y);
-        if !view::keeps_together(there, here, there) {
-            self.players[i].body = self.beside(&other.body, i);
+        // Within a screen of every person, not only of that one.
+        let people = || self.players.iter().enumerate().filter(|&(j, p)| j != i && p.standing() && p.control == Control::Human);
+        let fits = |at: (i32, i32)| people().map(|(_, p)| (p.body.x, p.body.y)).all(|there| view::keeps_together(there, at, there));
+        if fits(here) {
+            return;
         }
+        let beside = self.beside(&other.body, i);
+        let near = if fits((beside.x, beside.y)) || people().count() < 2 { beside } else { other.body.clone() };
+        self.players[i].body = near;
     }
 
     /// The first person still playing, else anyone still playing; to appear beside.

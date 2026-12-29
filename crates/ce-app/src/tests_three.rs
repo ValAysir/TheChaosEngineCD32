@@ -139,3 +139,35 @@ fn three_go_through_the_whole_game() {
         assert_eq!(one, play().0, "the same presses, the same run");
     }
 }
+
+/// Two computer characters look like two, on every level, with everything there going for them.
+#[test]
+#[ignore]
+fn two_partners_are_seen_as_two() {
+    use Control::{Human, Partner};
+    let (levels, stock) = real();
+    let mut run = Run::hire([Human, Partner, Partner], false, stock);
+    hired(&mut run, 3, &levels);
+    let (mut close, mut all, mut longest, mut now) = (0, 0, (0, 'A'), 0);
+    for level in 0..16 {
+        for t in 0..3000usize {
+            let walk = Some(Dir8::ALL[(t / 90 * 3 + level) % 8]).filter(|_| t / 90 % 2 == 0);
+            run.step(&[Press { input: Input { walk, ..NONE.input }, ..NONE }, NONE, NONE], &levels);
+            let Some(play) = run.play().filter(|p| p.between.is_none() && p.pause.is_none()) else {
+                break;
+            };
+            let [_, a, b] = play.world.players() else { panic!() };
+            if a.standing() && b.standing() {
+                all += 1;
+                // Passing each other is no harm.
+                let one = (a.body.x - b.body.x).abs().max((a.body.y - b.body.y).abs()) < 8;
+                now = if one { now + 1 } else { 0 };
+                longest = longest.max((now, play.start.level));
+                close += u32::from(one);
+            }
+        }
+        run.skip(1, &levels);
+    }
+    println!("{close} of {all}, longest {longest:?}");
+    assert!(all > 15_000 && close * 30 < all && longest.0 < 300, "{close} of {all}, {longest:?}");
+}

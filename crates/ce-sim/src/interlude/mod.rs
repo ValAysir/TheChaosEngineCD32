@@ -293,11 +293,17 @@ impl Interlude {
         all >= self.prices.life.into()
     }
 
+    /// Who pays for character `i`, after what he has himself: of those who go on, whoever has most.
+    pub fn payer(&self, i: usize) -> Option<usize> {
+        let m = |n: usize| &self.party.members[n];
+        (0..self.count()).filter(|&n| n != i).max_by_key(|&n| (m(n).lives > 0, m(n).money, self.count() - n))
+    }
+
     pub fn life_price(&self) -> u16 {
         self.prices.life
     }
 
-    /// Buys a life with their own money first, then with that of whoever has most.
+    /// Buys a life with their own money first, then with that of whoever pays, then with anybody's.
     fn revive(&mut self, i: usize) {
         if !self.can_revive(i) {
             return;
@@ -306,12 +312,10 @@ impl Interlude {
         let own = self.party.members[i].money.min(price);
         self.party.members[i].money -= own;
         let mut open = price - own;
-        while open > 0 {
-            let Some(richest) = self.party.members.iter_mut().max_by_key(|m| m.money) else {
-                break;
-            };
-            let part = richest.money.min(open);
-            richest.money -= part;
+        let last = (0..self.count()).filter(|&n| Some(n) != self.payer(i));
+        for n in self.payer(i).into_iter().chain(last).collect::<Vec<_>>() {
+            let part = self.party.members[n].money.min(open);
+            self.party.members[n].money -= part;
             open -= part;
         }
         self.party.members[i].lives = 1;

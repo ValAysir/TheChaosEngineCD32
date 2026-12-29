@@ -99,23 +99,40 @@ pub fn think(world: &World, player: usize) -> Input {
             let mut trial = me.body.clone();
             trial.walk_while(world.map(), step, WALK_SPEED, |from, to| clear_of(world.nodes(), from, to));
             let (nx, ny) = (leader.body.x - trial.x, leader.body.y - trial.y);
+            // Not onto the place of somebody who was there first.
+            let taken = others.iter().filter(|o| o.0 < player).any(|&(_, (x, y))| {
+                let after = (x - (trial.x - me.body.x), y - (trial.y - me.body.y));
+                after.0.abs().max(after.1.abs()) < APART
+            });
             // Only if it can move that way, and never further out than the tether.
             let moved = (trial.x, trial.y) != (me.body.x, me.body.y);
-            (moved && nx * nx + ny * ny <= TETHER * TETHER).then_some(step)
+            (moved && !taken && nx * nx + ny * ny <= TETHER * TETHER).then_some(step)
         });
-        // Three get in each other's way: out of another one's shoes, whichever way there is room.
-        let lead = Some((dx, dy)).filter(|_| players.len() > 2);
-        let close = others.iter().filter(|o| o.0 < player).map(|o| o.1).chain(lead).find(|&(x, y)| x.abs().max(y.abs()) < APART);
-        if let Some((x, y)) = close.filter(|_| input.walk.is_none() && targets.is_empty()) {
-            let away = Dir8::toward(-x, -y).unwrap_or(Dir8::W);
-            input.walk = (0..8).map(|n| Dir8::ALL[(away.index() + TURNS[n]) % 8]).find(|&dir| {
-                let mut trial = me.body.clone();
-                trial.walk_while(world.map(), dir, APART, |from, to| clear_of(world.nodes(), from, to));
-                (trial.x - me.body.x).abs().max((trial.y - me.body.y).abs()) >= APART / 2
-            });
+        if let Some(dir) = room_of_its_own(world, player, (dx, dy), &others) {
+            input.walk = Some(dir);
         }
     }
     input
+}
+
+/// Three get in each other's way. The way out of the shoes of the person or of the computer's
+/// other character, to where nobody stands; nothing if there is room already, or none at all.
+fn room_of_its_own(world: &World, player: usize, lead: (i32, i32), others: &[(usize, (i32, i32))]) -> Option<Dir8> {
+    if world.players().len() < 3 {
+        return None;
+    }
+    let near = |(x, y): (i32, i32)| x.abs().max(y.abs()) < APART;
+    // Of the two the second one moves.
+    let ahead = others.iter().filter(|o| o.0 < player).map(|o| o.1);
+    let (x, y) = ahead.chain([lead]).find(|&o| near(o))?;
+    let me = &world.players()[player].body;
+    let away = Dir8::toward(-x, -y).unwrap_or(Dir8::W);
+    (0..8).map(|n| Dir8::ALL[(away.index() + TURNS[n]) % 8]).find(|&dir| {
+        let mut trial = me.clone();
+        trial.walk_while(world.map(), dir, APART, |from, to| clear_of(world.nodes(), from, to));
+        let (tx, ty) = (trial.x - me.x, trial.y - me.y);
+        others.iter().map(|o| o.1).chain([lead]).all(|(x, y)| !near((x - tx, y - ty)))
+    })
 }
 
 /// Adds what a person has told the computer to do. An order waits until it counts as a new press.

@@ -226,3 +226,44 @@ fn a_level_that_cannot_be_read_ends_it() {
     run.finish();
     run.skip(1, &Made);
 }
+
+/// Three characters on a level, one person.
+struct Wide;
+
+impl Levels for Wide {
+    fn world(&self, start: &Start) -> Option<World> {
+        let row = ".".repeat(80);
+        let mut world = World::open(&level(&vec![row.as_str(); 80]), start.level, contents((640, 640)), 0);
+        world.add_player(Control::Partner);
+        world.add_player(Control::Partner);
+        world.set_party(start.party);
+        Some(world)
+    }
+}
+
+#[test]
+fn an_order_stays_with_the_one_it_was_meant_for() {
+    let controls = [Control::Human, Control::Partner, Control::Partner];
+    let start = Start { level: 'A', entrance: 0, characters: [0, 1, 2].into(), party: Party::new([60; 3], 3) };
+    let mut run = Run::resume(start, controls, false, stock(), &Wide);
+    let go = |run: &mut Run, press: Press, ticks: u32| (0..ticks).for_each(|_| run.step(&[press, NONE, NONE], &Wide));
+    go(&mut run, NONE, 80);
+    let first = run.play().unwrap().ordered().unwrap();
+    let hold = Press { ask: true, ..NONE };
+    go(&mut run, hold, 5);
+    go(&mut run, Press { input: Input { switch: true, ..NONE.input }, ..hold }, 5);
+    // Now the other one comes nearer.
+    let mut there = |i: usize, by: i32| {
+        let Stage::Play(play) = run.stage_mut() else { panic!() };
+        let lead = play.world.players[0].body.clone();
+        play.world.players[i].body.x = lead.x + by;
+        play.world.players[i].body.y = lead.y;
+    };
+    there(first, 60);
+    there(3 - first, 20);
+    go(&mut run, NONE, 10);
+    assert_eq!(run.play().unwrap().ordered(), Some(first), "the tap that follows is for him, too");
+    go(&mut run, NONE, 150);
+    let after = run.play().unwrap();
+    assert_eq!(after.ordered(), after.world.ordered(0));
+}

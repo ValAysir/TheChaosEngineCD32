@@ -252,9 +252,7 @@ impl Page<'_> {
     fn revive(&mut self, it: &Interlude, i: usize, characters: &[usize]) {
         let art = self.art;
         self.put(&art.dead, 0, 0);
-        // Whoever has most of the money, of those who go on.
-        let payer = (0..it.count()).filter(|&n| n != i && it.member(n).lives > 0).max_by_key(|&n| (it.member(n).money, usize::MAX - n));
-        let payer = payer.unwrap_or(i);
+        let payer = it.payer(i).unwrap_or(i);
         self.character(it.member(payer), it.kit(payer), characters[payer]);
         self.number(it.member(payer).skill.into(), 2, 8, 12);
         self.number(it.member(payer).money, 6, 18, 125);

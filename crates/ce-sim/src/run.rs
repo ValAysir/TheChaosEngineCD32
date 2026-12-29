@@ -14,6 +14,8 @@ const READY_TICKS: u32 = 50;
 const WON_TICKS: u32 = 150;
 /// Two people who both press pause mean the same.
 const TOGETHER: u32 = 25;
+/// Ticks after an order in which another one is for the same character.
+const STAYS: u8 = 100;
 /// Money for each on skipping a level.
 const GIFT: u32 = 500;
 /// Lines of the pause menu.
@@ -92,6 +94,8 @@ pub struct Play {
     order: Input,
     /// Which of the computer's characters does it.
     ordered: Option<usize>,
+    /// Ticks for which he stays the one, whoever comes nearer.
+    stays: u8,
     /// Buttons of all players, and the one for the computer, that were held as a menu closed:
     /// they count again once they have been let go.
     muted: Vec<bool>,
@@ -118,6 +122,11 @@ pub struct Run {
 }
 
 impl Play {
+    /// Which of the computer's characters does what people tell it.
+    pub fn ordered(&self) -> Option<usize> {
+        self.ordered
+    }
+
     fn resume(&mut self) {
         (self.pause, self.order) = (None, Input::default());
         self.muted.fill(true);
@@ -184,6 +193,11 @@ impl Run {
 
     pub fn stage(&self) -> &Stage {
         &self.stage
+    }
+
+    #[cfg(test)]
+    pub(crate) fn stage_mut(&mut self) -> &mut Stage {
+        &mut self.stage
     }
 
     pub fn play(&self) -> Option<&Play> {
@@ -322,6 +336,7 @@ impl Run {
             orders: vec![Orders::default(); if count > 2 { count } else { 1 }],
             order: Input::default(),
             ordered: None,
+            stays: 0,
             muted: vec![false; count + 1],
         }));
     }
@@ -418,8 +433,10 @@ impl Run {
             }
             return;
         }
-        // An order goes to one of them, and he keeps it until it is done.
-        if !play.order.special && !play.order.switch || !play.ordered.is_some_and(|i| play.world.obeys(i)) {
+        // An order goes to one of them, and so does the next one if it comes soon.
+        let busy = play.order.special || play.order.switch || asks.iter().any(|&a| a);
+        play.stays = if busy { STAYS } else { play.stays.saturating_sub(1) };
+        if play.stays == 0 || !play.ordered.is_some_and(|i| play.world.obeys(i)) {
             play.ordered = play.world.ordered(people().next().unwrap_or(0));
         }
         for i in (0..controls.len()).filter(|&i| controls[i] == Control::Partner) {
@@ -488,7 +505,7 @@ impl Run {
                 p.orders.iter().for_each(|o| o.hash(&mut h));
                 (p.order, &p.muted).hash(&mut h);
                 if self.controls.len() > 2 {
-                    p.ordered.hash(&mut h);
+                    (p.ordered, p.stays).hash(&mut h);
                 }
             }
             Stage::Over(end) => (2u8, end).hash(&mut h),
