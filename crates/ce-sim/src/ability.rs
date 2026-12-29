@@ -2,7 +2,7 @@
 
 use crate::baron::BARON;
 use crate::bullet::{Look, Pictures, FINE};
-use crate::tuning::{self, VIEW};
+use crate::tuning::{self, SEEN};
 use crate::{Actor, Bullet, Control, Dir8, Effect, Noise, SightKind, World};
 use crate::weapon;
 use ce_data::shop::Ability;
@@ -345,7 +345,7 @@ impl World {
         self.flash = tuning::FLASH_TICKS;
         self.wound(tuning::DYNAMITE_DAMAGE, by, |m| {
             let (x, y) = m.body.centre();
-            m.kind != BARON && (vx..vx + VIEW.0).contains(&x) && (vy..vy + VIEW.1).contains(&y)
+            m.kind != BARON && (vx..vx + SEEN.0).contains(&x) && (vy..vy + SEEN.1).contains(&y)
         });
     }
 

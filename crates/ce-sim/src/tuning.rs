@@ -37,9 +37,12 @@ pub const IMMUNITY: u8 = 25;
 pub const MAX_PLAYERS: usize = 3;
 pub const BESIDE: i32 = 20;
 pub const RETURN_GRACE: u8 = 100;
-/// The shared screen above the status panel, and the furthest two people may be apart on it.
-pub const VIEW: (i32, i32) = (320, 232);
-pub const MAX_APART: (i32, i32) = (288, 200);
+/// What counts as the screen: the same on every machine, whatever a window shows of it. Windows
+/// show at least `ROOM` around the middle of it, and the furthest two people may be apart is so
+/// that both are always in there.
+pub const SEEN: (i32, i32) = (480, 270);
+pub const ROOM: (i32, i32) = (424, 240);
+pub const MAX_APART: (i32, i32) = (392, 200);
 /// The partner starts after the player beyond the far distance and stops inside the near one.
 pub const FOLLOW_FAR: i32 = 64;
 pub const FOLLOW_NEAR: i32 = 40;
@@ -64,8 +67,8 @@ pub const FASTEST: u8 = 5;
 pub const SOONEST_RELOAD: u16 = 24;
 /// Monsters' shots go this much faster than in the original.
 pub const SHOT_PACE: (i32, i32) = (5, 4);
-/// Monsters further off than this do nothing at all.
-pub const STIRS: i32 = 260;
+/// Monsters further off than this do nothing at all: nobody on the screen is.
+pub const STIRS: i32 = 480;
 /// How far monsters keep from each other, and how long one stops after hurting someone.
 pub const ELBOW_ROOM: i32 = 14;
 pub const PAUSE: u16 = 20;

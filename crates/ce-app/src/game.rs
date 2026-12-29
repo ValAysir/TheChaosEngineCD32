@@ -1,11 +1,12 @@
 //! The whole game from the story to the credits, without any window: controls in, pictures out.
 
-use crate::compose::{HEIGHT, WIDTH};
+use crate::compose::{Frame, LOW, WIDTH};
+use crate::hud;
 use crate::online::entry::{Done, Entry, What};
 use crate::online::lobby::{Lobby, Same, Step};
 use crate::online::session::{Link, GIVE_UP};
 use crate::online::together::{Parted, Together};
-use crate::panel;
+use crate::scale::{self, Fit, Shape};
 use crate::save::{Options, Place, Save, Slots, LOUDEST, SLOTS};
 use crate::scene::{Library, Scene, WHITE};
 use crate::screens::{self, NAMES};
@@ -18,13 +19,15 @@ use ce_data::story::{Menu, Painting};
 use ce_data::{GameData, CHARACTERS};
 use ce_sim::menu::{Choice, Line, List};
 use ce_sim::run::{self, End};
-use ce_sim::{tuning, Control, Hire, Input, Kit, Noise, Press, Run, Stock};
+use ce_sim::{Control, Hire, Input, Kit, Noise, Press, Run, Stock};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
 type Error = Box<dyn std::error::Error>;
 
+/// The part of a level that the original shows at once.
+const OLD_VIEW: (i32, i32) = (320, 232);
 /// How long the ending shows before a button ends it.
 const SEEN_TICKS: u32 = 50;
 /// Ticks in which leaving has to be asked for twice.
@@ -33,7 +36,7 @@ const PEOPLE: [Control; 2] = [Control::Human; 2];
 /// How long a note stays.
 const NOTE_TICKS: u32 = 200;
 const PALE: u32 = 0xF0_D8_A0;
-const CONTROLS: [(&str, &str); 11] = [
+const CONTROLS: [(&str, &str); 12] = [
     ("WALK", "LEFT STICK / ARROWS"),
     ("TURN", "RIGHT STICK"),
     ("FIRE", "R2 OR A / Z"),
@@ -42,9 +45,10 @@ const CONTROLS: [(&str, &str); 11] = [
     ("NEXT ABILITY", "X / S"),
     ("PARTNER'S", "TAP R1 / TAP D"),
     ("HIS NEXT", "HOLD R1, X / HOLD D, S"),
+    ("ABOUT HIM", "HOLD X / S IN HIRING"),
     ("PAUSE", "START / P"),
     ("SECOND PLAYER", "HIS START / ENTER"),
-    ("FULL SCREEN / MUTE", "F11 / M"),
+    ("WINDOW, MUTE", "F11, M"),
 ];
 
 /// What controllers and keyboard ask for besides moving and firing.
@@ -158,6 +162,8 @@ pub struct Game {
     note: Option<(String, u32)>,
     /// What everyone held on the last tick, for the screens that any button ends.
     held: bool,
+    /// Somebody wants to read about the character they point at.
+    about: bool,
     /// Start or Enter was pressed, which chooses in menus.
     confirm: bool,
     /// Where to find other players, and what of that is kept: not one from the command line.
@@ -203,6 +209,7 @@ impl Game {
             ticks: 0,
             note: None,
             held: true,
+            about: false,
             confirm: false,
             library: Library::new(data.clone()),
             data,
@@ -245,6 +252,11 @@ impl Game {
                     volume("MUSIC", self.options.music),
                     volume("EFFECTS", self.options.effects),
                     Line::new(format!("STORY {story}")),
+                    Line::new(match self.options.shape {
+                        Shape::Auto => "LEVELS FIT WINDOW",
+                        Shape::Wide => "LEVELS 16 BY 9",
+                        Shape::Tall => "LEVELS 16 BY 10",
+                    }),
                     Line::new("CONTROLS"),
                     Line::new("BACK"),
                 ]
@@ -452,6 +464,7 @@ impl Game {
             *left -= 1;
             self.note.take_if(|(_, left)| *left == 0);
         }
+        self.about = inputs.iter().any(|i| i.switch);
         let any = inputs.iter().any(|i| i.fire || i.special || i.switch);
         let pressed = !std::mem::replace(&mut self.held, any) && any && self.ticks > 10 || confirm;
         // Either person may answer a menu.
@@ -705,8 +718,9 @@ impl Game {
             Stage::Run(live) => match live.run().play() {
                 Some(play) if play.between.is_none() && play.world.won() => Now::Silence,
                 Some(play) if play.between.is_none() => {
-                    let (x, y) = play.world.view();
-                    let (x, y) = (x + tuning::VIEW.0 / 2, y + tuning::VIEW.1 / 2);
+                    // The original goes by the middle of its screen.
+                    let (x, y) = play.world.view_of(OLD_VIEW);
+                    let (x, y) = (x + OLD_VIEW.0 / 2, y + OLD_VIEW.1 / 2);
                     Now::Level { letter: play.start.level as u8, visit: self.visits, x, y }
                 }
                 _ => Now::Shop,
@@ -795,7 +809,12 @@ impl Game {
                 self.set_options();
                 self.options_at(3);
             }
-            (Page::Options, 4) => self.page(Page::Controls),
+            (Page::Options, 4) => {
+                self.options.shape = self.options.shape.next();
+                self.set_options();
+                self.options_at(4);
+            }
+            (Page::Options, 5) => self.page(Page::Controls),
             (Page::Options | Page::Controls | Page::Online, _) => self.back(page),
         }
         Ok(())
@@ -810,29 +829,37 @@ impl Game {
         self.go(Stage::Run(Box::new(Live::new(Core::Here(run), 0, false))));
     }
 
-    pub fn draw(&self, out: &mut [u32]) {
+    /// Draws what shows in a window of this size, and says how large.
+    pub fn draw(&self, window: (u32, u32), out: &mut Frame) -> Fit {
+        let level = scale::level(window, self.options.shape);
+        self.show(level.size, out);
+        out.whole();
+        let shown = (out.width, out.height);
+        if shown == level.size { level } else { scale::page(window, shown) }
+    }
+
+    fn show(&self, size: (usize, usize), out: &mut Frame) {
         match &self.stage {
             Stage::Story(story) => story.draw(&self.small, out),
             Stage::Finale(finale) => finale.draw(&self.small, out),
             Stage::Title => {
-                screens::painting(&self.title, (0, 20), out);
+                screens::painting(&self.title, out);
                 if self.ticks / 25 % 2 == 1 {
-                    self.small.centred("PRESS FIRE OR START", 232, PALE, out);
+                    self.small.centred("PRESS FIRE OR START", 188, PALE, out);
                 }
             }
             Stage::Menu(page, list) => {
-                out.fill(0);
-                screens::painting(&self.menu.back, (0, 28), out);
+                screens::painting(&self.menu.back, out);
                 let top = if *page == Page::Controls {
                     screens::dim(out);
-                    self.small.draw("CONTROLLER / KEYBOARD", (136, 14), 0x90_D0_F0, out);
+                    self.small.draw("CONTROLLER / KEYBOARD", (120, 6), 0x90_D0_F0, out);
                     for (n, (what, how)) in CONTROLS.iter().enumerate() {
-                        self.small.draw(what, (24, 36 + 14 * n as i32), 0xFF_FFFF, out);
-                        self.small.draw(how, (136, 36 + 14 * n as i32), PALE, out);
+                        self.small.draw(what, (8, 20 + 12 * n as i32), 0xFF_FFFF, out);
+                        self.small.draw(how, (120, 20 + 12 * n as i32), PALE, out);
                     }
-                    208
+                    174
                 } else {
-                    128 - 13 * list.lines.len() as i32
+                    100 - pace(list) * list.lines.len() as i32 / 2
                 };
                 let heading = match page {
                     Page::Replace => "NO FREE PLACE. WHICH GAME MAY GO?",
@@ -840,19 +867,20 @@ impl Game {
                     Page::Online => "TWO PLAYERS, EACH AT HOME",
                     _ => "",
                 };
-                self.small.centred(heading, 48, PALE, out);
+                self.small.centred(heading, 20, PALE, out);
                 self.list(list, top, out);
             }
-            Stage::Run(live) => self.draw_run(live, out),
+            Stage::Run(live) => self.draw_run(live, size, out),
             Stage::Entry(entry) => self.draw_entry(entry, out),
             Stage::Lobby(lobby) => self.draw_lobby(lobby, out),
         }
         if let Some((text, _)) = &self.note {
+            out.top();
             self.small.centred(text, 4, 0xFF_6040, out);
         }
     }
 
-    fn draw_run(&self, live: &Live, out: &mut [u32]) {
+    fn draw_run(&self, live: &Live, size: (usize, usize), out: &mut Frame) {
         let (play, scene) = match (live.run().stage(), &live.scene) {
             (run::Stage::Hire(hire), _) => {
                 self.draw_hire(hire, live.together().map(Together::me), out);
@@ -860,16 +888,17 @@ impl Game {
             }
             (run::Stage::Play(play), Some(scene)) => (play, scene),
             _ => {
-                out.fill(0);
-                return self.small.centred("ONE MOMENT", 120, PALE, out);
+                out.clear((WIDTH, LOW));
+                return self.small.centred("ONE MOMENT", 96, PALE, out);
             }
         };
         let between = play.between.as_ref().map(|(it, _)| it);
-        scene.draw(&play.world, &self.art, between, self.ticks, out);
+        scene.draw(&play.world, &self.art, between, self.ticks, size, out);
+        out.page();
         if let Some(list) = &play.pause {
             screens::dim(out);
             if play.world.game_over() {
-                panel::sign_at(&panel::game_over(), &WHITE, 40, out);
+                hud::sign_at(&hud::game_over(), &WHITE, 40, out);
             }
             let mut list = list.clone();
             for line in list.lines.iter_mut().filter(|l| l.text == run::LEAVE) {
@@ -889,9 +918,9 @@ impl Game {
             self.list(&list, 90, out);
         } else if between.is_none() {
             if play.world.game_over() {
-                panel::sign(&panel::game_over(), &WHITE, out);
+                hud::sign(&hud::game_over(), &WHITE, out);
             } else if play.ready > 0 {
-                panel::sign(&scene.signs[0], &scene.signs_pal, out);
+                hud::sign(&scene.signs[0], &scene.signs_pal, out);
                 if live.together().is_some() {
                     let who = NAMES[play.start.characters[live.me]];
                     self.small.centred(&format!("YOU ARE PLAYER {}, THE {who}", live.me + 1), 150, 0xFF_FFFF, out);
@@ -902,10 +931,11 @@ impl Game {
     }
 
     /// What there is to say about the line to the other machine.
-    fn draw_link(&self, live: &Live, out: &mut [u32]) {
+    fn draw_link(&self, live: &Live, out: &mut Frame) {
         let Some(together) = live.together() else {
             return;
         };
+        out.page();
         let other = 2 - live.me;
         match together.link() {
             Link::Starting => self.small.centred("STARTING", 120, PALE, out),
@@ -915,15 +945,15 @@ impl Game {
                 let left = GIVE_UP.saturating_sub(silent).as_secs();
                 self.small.centred(&format!("THE COMPUTER TAKES OVER IN {left}"), 126, PALE, out);
             }
-            Link::Good if together.poor() => self.small.centred("SLOW LINE", 14, 0xFF_6040, out),
+            Link::Good if together.poor() => self.small.centred("SLOW LINE", 30, 0xFF_6040, out),
             Link::Good => {}
         }
     }
 
-    fn draw_entry(&self, entry: &Entry, out: &mut [u32]) {
-        out.fill(0);
-        screens::painting(&self.menu.back, (0, 28), out);
+    fn draw_entry(&self, entry: &Entry, out: &mut Frame) {
+        screens::painting(&self.menu.back, out);
         screens::dim(out);
+        out.page();
         let blink = self.ticks / 12 % 2 == 0;
         match entry.what {
             What::Code => {
@@ -954,10 +984,10 @@ impl Game {
         }
     }
 
-    fn draw_lobby(&self, lobby: &Lobby, out: &mut [u32]) {
-        out.fill(0);
-        screens::painting(&self.menu.back, (0, 28), out);
+    fn draw_lobby(&self, lobby: &Lobby, out: &mut Frame) {
+        screens::painting(&self.menu.back, out);
         screens::dim(out);
+        out.page();
         let (news, over) = lobby.news();
         if let Some(code) = lobby.code() {
             self.small.centred("TELL YOUR FRIEND THIS CODE", 70, PALE, out);
@@ -969,17 +999,17 @@ impl Game {
         self.small.centred(if over { "ANY BUTTON: BACK" } else { "ESC OR B: BACK" }, 184, PALE, out);
     }
 
-    fn list(&self, list: &List, top: i32, out: &mut [u32]) {
+    fn list(&self, list: &List, top: i32, out: &mut Frame) {
         for (n, line) in list.lines.iter().enumerate() {
-            text::big(&self.menu, &line.text, top + 26 * n as i32, n == list.cursor, !line.open, out);
+            text::big(&self.menu, &line.text, top + pace(list) * n as i32, n == list.cursor, !line.open, out);
         }
         if let Some(line) = list.lines.get(list.cursor) {
-            self.small.centred(&line.detail, top + 26 * list.lines.len() as i32 + 8, PALE, out);
+            self.small.centred(&line.detail, top + pace(list) * list.lines.len() as i32 + 6, PALE, out);
         }
     }
 
     /// `me`: which player sits here, if the other one is elsewhere.
-    fn draw_hire(&self, hire: &Hire, me: Option<usize>, out: &mut [u32]) {
+    fn draw_hire(&self, hire: &Hire, me: Option<usize>, out: &mut Frame) {
         screens::hire(&self.art, &self.hire, hire, &self.stock.kits, self.stock.lives, out);
         let full = hire.picks().len() == 2;
         let ask = match (hire.picks().len(), hire.driver()) {
@@ -990,12 +1020,22 @@ impl Game {
             (1, _) => "NOW CHOOSE THE COMPUTER'S CHARACTER",
             _ => "FIRE TO BEGIN, B OR ESC TO GO BACK",
         };
-        self.small.centred(ask, 203, 0xFF_FFFF, out);
-        let report = self.reports.get(hire.cursor()).filter(|_| !full).map(|r| r.join(" ")).unwrap_or_default();
-        for (n, line) in text::wrap(&report, 39).iter().enumerate() {
-            self.small.centred(line, 213 + 9 * n as i32, PALE, out);
+        let mine = me.is_none_or(|me| me == hire.driver());
+        let hint = !full && mine && self.ticks / 125 % 3 == 2;
+        self.small.centred(if hint { "HOLD X TO READ ABOUT HIM" } else { ask }, 191, 0xFF_FFFF, out);
+        if let Some(report) = self.reports.get(hire.cursor()).filter(|_| self.about && !full) {
+            screens::dim(out);
+            screens::dim(out);
+            for (n, line) in text::wrap(&report.join(" "), 37).iter().enumerate() {
+                self.small.centred(line, 60 + 12 * n as i32, 0xFF_FFFF, out);
+            }
         }
     }
+}
+
+/// Lines from one choice to the next: closer together where there are many.
+fn pace(list: &List) -> i32 {
+    if list.lines.len() > 6 { 22 } else { 26 }
 }
 
 fn slot_line(n: usize, place: &Place) -> Line {
@@ -1008,11 +1048,6 @@ fn slot_line(n: usize, place: &Place) -> Line {
         Place::Empty => Line::new(format!("{} EMPTY", n + 1)).open(false),
         Place::Strange => Line::new(format!("{} UNREADABLE", n + 1)).with("THIS SAVE CANNOT BE READ").open(false),
     }
-}
-
-/// A blank picture of the right size.
-pub fn blank() -> Vec<u32> {
-    vec![0; WIDTH * HEIGHT]
 }
 
 #[cfg(test)]

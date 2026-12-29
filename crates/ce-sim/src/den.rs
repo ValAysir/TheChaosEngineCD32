@@ -2,7 +2,7 @@
 
 use crate::monster::Monster;
 use crate::trail::Trail;
-use crate::tuning::{DEN_GAP, DEN_NEAR, GRACE, MOST_SENT, VIEW};
+use crate::tuning::{DEN_GAP, DEN_NEAR, GRACE, MOST_SENT, SEEN};
 use crate::{Actor, Control, Map, Node, SightKind, World};
 use ce_data::contents::{Broken, Contents, Den, NODE};
 
@@ -124,7 +124,7 @@ impl World {
                 continue;
             };
             let (x, y) = (i32::from(thing.x) * 16, i32::from(thing.y) * 16);
-            let near = (vx - DEN_NEAR..vx + VIEW.0).contains(&x) && (vy - DEN_NEAR..vy + VIEW.1).contains(&y);
+            let near = (vx - DEN_NEAR..vx + SEEN.0).contains(&x) && (vy - DEN_NEAR..vy + SEEN.1).contains(&y);
             if !self.scenery.is_awake(state.thing) {
                 self.clear_broken(i);
                 continue;
@@ -185,7 +185,7 @@ impl World {
             return false;
         }
         let (vx, vy) = self.view();
-        let near = |m: &&Monster| (m.body.x - vx - 160).abs() < 400 && (m.body.y - vy - 116).abs() < 400;
+        let near = |m: &&Monster| (m.body.x - vx - SEEN.0 / 2).abs() < 480 && (m.body.y - vy - SEEN.1 / 2).abs() < 400;
         let sent = self.monsters.iter().filter(|m| m.den.is_some()).filter(near).count();
         // Those on their way out count as well.
         let sent = sent + self.dens.iter().filter(|d| d.phase == Phase::Opening).count();

@@ -1,6 +1,6 @@
 //! Letters on the screen.
 
-use crate::compose::{set, WIDTH};
+use crate::compose::{set, Frame, WIDTH};
 use ce_data::gfx::Image;
 use ce_data::story::Menu;
 
@@ -49,7 +49,7 @@ impl Small {
     }
 
     /// With a shadow, so that it shows on anything.
-    pub fn draw(&self, text: &str, (left, top): (i32, i32), colour: u32, out: &mut [u32]) {
+    pub fn draw(&self, text: &str, (left, top): (i32, i32), colour: u32, out: &mut Frame) {
         for (n, letter) in (0..).zip(text.chars()) {
             for (x, y) in (0..64).map(|i| (i % 8, i / 8)).filter(|&(x, y)| self.dot(letter, x, y)) {
                 set(out, left + n * SMALL + x + 1, top + y + 1, 0);
@@ -60,7 +60,7 @@ impl Small {
         }
     }
 
-    pub fn centred(&self, text: &str, top: i32, colour: u32, out: &mut [u32]) {
+    pub fn centred(&self, text: &str, top: i32, colour: u32, out: &mut Frame) {
         self.draw(text, ((WIDTH as i32 - text.chars().count() as i32 * SMALL) / 2, top), colour, out);
     }
 }
@@ -81,7 +81,7 @@ pub fn wrap(words: &str, most: usize) -> Vec<String> {
 }
 
 /// In the menu's letters, in the middle; `dark` for what cannot be chosen.
-pub fn big(menu: &Menu, text: &str, top: i32, lit: bool, dark: bool, out: &mut [u32]) {
+pub fn big(menu: &Menu, text: &str, top: i32, lit: bool, dark: bool, out: &mut Frame) {
     let left = (WIDTH as i32 - text.chars().count() as i32 * BIG) / 2;
     for (n, letter) in (0..).zip(text.chars()) {
         let index = match letter {
@@ -112,10 +112,10 @@ mod tests {
 
     #[test]
     fn unknown_signs_leave_a_gap() {
-        let mut out = vec![7; WIDTH * crate::compose::HEIGHT];
+        let mut out = Frame::new(20, 20);
         Small(Vec::new()).draw("A~é", (0, 0), 1, &mut out);
-        assert!(out.iter().all(|&p| p == 7));
+        assert!(out.pixels.iter().all(|&p| p == 0));
         Small(Vec::new()).draw("1", (-3, -3), 1, &mut out);
-        assert!(out.contains(&1));
+        assert!(out.pixels.contains(&1));
     }
 }

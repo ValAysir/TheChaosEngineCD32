@@ -1,12 +1,17 @@
-use crate::tuning::{MAX_APART, VIEW};
+use crate::tuning::{MAX_APART, SEEN};
 use crate::{Control, Player, World};
 
 /// Half a sprite, to aim at its middle.
 const MIDDLE: i32 = 16;
 
 impl World {
-    /// Top-left of the shared screen, in map pixels.
+    /// Top-left of what counts as the screen, in map pixels.
     pub fn view(&self) -> (i32, i32) {
+        self.view_of(SEEN)
+    }
+
+    /// Top-left of a picture of this size: everybody is in the middle, unless the map ends there.
+    pub fn view_of(&self, size: (i32, i32)) -> (i32, i32) {
         let standing = |control| self.players().iter().filter(move |p| p.standing() && p.control == control);
         let mut focus: Vec<&Player> = standing(Control::Human).collect();
         if focus.is_empty() {
@@ -22,7 +27,7 @@ impl World {
             let high = focus.iter().map(|p| at(p)).max().unwrap_or(0);
             ((low + high) / 2 + MIDDLE - view / 2).clamp(0, (map - view).max(0))
         };
-        (along(|p| p.body.x, VIEW.0, map_w), along(|p| p.body.y, VIEW.1, map_h))
+        (along(|p| p.body.x, size.0, map_w), along(|p| p.body.y, size.1, map_h))
     }
 }
 

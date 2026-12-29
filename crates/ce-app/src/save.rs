@@ -1,5 +1,6 @@
 //! What is kept between one evening and the next, as plain text.
 
+use crate::scale::Shape;
 use ce_data::CHARACTERS;
 use ce_sim::{tuning, Member, Party};
 use std::fs;
@@ -28,11 +29,15 @@ pub struct Options {
     /// Volumes, 0 to 10.
     pub music: u8,
     pub effects: u8,
+    /// Of a level on the screen.
+    pub shape: Shape,
 }
+
+const SHAPES: [(Shape, &str); 3] = [(Shape::Auto, "auto"), (Shape::Wide, "16:9"), (Shape::Tall, "16:10")];
 
 impl Default for Options {
     fn default() -> Options {
-        Options { full_screen: false, story: true, music: LOUD, effects: LOUD }
+        Options { full_screen: false, story: true, music: LOUD, effects: LOUD, shape: Shape::Auto }
     }
 }
 
@@ -148,7 +153,8 @@ impl Slots {
             let word = text.lines().find_map(|l| l.strip_prefix(name)?.strip_prefix(' '));
             word.and_then(|w| w.parse().ok()).map_or(LOUD, |n: u8| n.min(LOUDEST))
         };
-        Options { full_screen: has("full_screen on"), story: !has("story off"), music: volume("music"), effects: volume("effects") }
+        let shape = SHAPES.iter().find(|(_, name)| has(&format!("shape {name}"))).map_or(Shape::Auto, |s| s.0);
+        Options { full_screen: has("full_screen on"), story: !has("story off"), music: volume("music"), effects: volume("effects"), shape }
     }
 
     /// Where to find other players: a name or address, perhaps with a port.
@@ -159,7 +165,8 @@ impl Slots {
 
     pub fn set_options(&self, o: Options, server: &str) -> io::Result<()> {
         let word = |on: bool| if on { "on" } else { "off" };
-        let text = format!("full_screen {}\nstory {}\nmusic {}\neffects {}\nserver {server}\n", word(o.full_screen), word(o.story), o.music, o.effects);
+        let shape = SHAPES.iter().find(|s| s.0 == o.shape).map_or("auto", |s| s.1);
+        let text = format!("full_screen {}\nstory {}\nmusic {}\neffects {}\nshape {shape}\nserver {server}\n", word(o.full_screen), word(o.story), o.music, o.effects);
         self.put("options.txt", &text)
     }
 
@@ -256,7 +263,7 @@ mod tests {
     fn options_are_kept() {
         let (_t, slots) = Temp::new("options");
         assert_eq!(slots.options(), Options::default());
-        let o = Options { full_screen: true, story: false, music: 0, effects: 10 };
+        let o = Options { full_screen: true, story: false, music: 0, effects: 10, shape: Shape::Tall };
         slots.set_options(o, "PLAY.EXAMPLE.COM:99").unwrap();
         assert_eq!((slots.options(), slots.server().as_str()), (o, "PLAY.EXAMPLE.COM:99"));
         // From before there was sound, and by somebody's own hand.
@@ -264,7 +271,7 @@ mod tests {
             slots.put("options.txt", text).unwrap();
             slots.options()
         };
-        assert_eq!(old("full_screen on\nstory off\n"), Options { music: 8, effects: 8, ..o });
+        assert_eq!(old("full_screen on\nstory off\n"), Options { music: 8, effects: 8, shape: Shape::Auto, ..o });
         assert_eq!(old("music 99\neffects -3\nmusical 1\n"), Options { music: 10, ..Options::default() });
     }
 }

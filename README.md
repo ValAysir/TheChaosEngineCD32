@@ -35,6 +35,7 @@ Saves and options are small text files in your own application data folder
 | Pause menu | Start on player 1's controller, or Back | P, Esc or R |
 | Skip to another level | | `[` `]` |
 | End this level, as if you had left it | | F2 |
+| Read about the character you point at, in hiring | hold X | hold S |
 | Full screen | | F11 |
 | Sound off and on | | M |
 | Menus: choose, go back | A or Start, B | Z or Enter, Esc |
@@ -43,8 +44,13 @@ A new game takes the first free of three places; with none free it asks which on
 replace. Every level is saved as it starts, and "Continue" goes on from there. Alone you
 hire both characters; a second player can press Start on the hiring screen and pick their own.
 
+The picture keeps the original's pixels: every one is a square of whole pixels of your screen.
+A level fills the window, wide or not; menus and shops are as large as fits. Under Options you
+can give levels the shape 16:9 or 16:10 instead. In every window people can walk equally far
+apart, so machines of any shape play together.
+
 Shoot a node until it opens up. The left of the
-two numbers in the middle of the panel is how many are still needed before the next exit opens; walk into the open doorway to leave. Some
+two numbers at the top of the screen is how many are still needed before the next exit opens; walk into the open doorway to leave. Some
 doorways lead to another part of the same level. Keys and hidden trigger spots
 change the scenery, and some blocks are switches to shoot. Some ways close behind you, as in
 the original: if you are cut off from what you still need, start the level again from the pause menu.
@@ -57,7 +63,7 @@ coming back costs a life. Playing alone, you go straight back to the last token,
 or the start; if you have no lives, you take one of the computer's. When nobody has a life left, you can try the level again with what you had as it began. Starting
 the level again costs nothing.
 
-The window on the panel shows your special ability; each use takes one of the six
+The picture beside your score shows your special ability; each use takes one of the six
 marks of special power beside it. One that could do nothing is not used up. Abilities that
 lie on the floor go off as soon as you touch them; a molotov is thrown the way you face. The map shows nodes in yellow, exits in
 green and people in white; any button closes it. The computer uses its own ability only

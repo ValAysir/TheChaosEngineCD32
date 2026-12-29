@@ -1,6 +1,6 @@
 //! The screens between levels, and the map of a whole level.
 
-use crate::compose::{set, HEIGHT, WIDTH};
+use crate::compose::{set, Frame, LOW, WIDTH};
 use ce_data::contents::{Contents, When};
 use ce_data::gfx::{Image, Tile};
 use ce_data::shop::{Ability, Art};
@@ -9,22 +9,20 @@ use ce_data::Palette;
 use ce_sim::interlude::{Item, Phase, Refusal};
 use ce_sim::{Hire, Interlude, Kit, Member, World};
 
-/// The pictures are 200 lines high; they sit in the middle.
-const TOP: i32 = (HEIGHT as i32 - 200) / 2;
 /// Letters and digits are this wide, whatever their pictures are.
 const GLYPH: i32 = 8;
 /// Ticks for which the bonus screen counts up.
 const COUNTING: u32 = 40;
 
 /// Draws one of these screens; `characters` are the numbers of the two that are played.
-pub fn draw(art: &Art, it: &Interlude, characters: [usize; 2], out: &mut [u32]) {
-    out.fill(0);
+pub fn draw(art: &Art, it: &Interlude, characters: [usize; 2], out: &mut Frame) {
+    out.clear((WIDTH, LOW));
     let colours = match it.phase() {
         Phase::Bonus | Phase::Done => &art.bonus_colours,
         Phase::Revive(_) => &art.dead_colours,
         Phase::Shop(_) => &art.shop_colours,
     };
-    let mut page = Page { top: TOP, art, colours, out };
+    let mut page = Page { art, colours, out };
     match it.phase() {
         Phase::Bonus | Phase::Done => page.bonus(it, characters),
         Phase::Revive(i) => page.revive(it, i, characters),
@@ -33,17 +31,15 @@ pub fn draw(art: &Art, it: &Interlude, characters: [usize; 2], out: &mut [u32]) 
 }
 
 struct Page<'a> {
-    /// Line of the screen where it begins.
-    top: i32,
     art: &'a Art,
     colours: &'a [u32],
-    out: &'a mut [u32],
+    out: &'a mut Frame,
 }
 
 impl Page<'_> {
     /// Colour 0 is see-through.
     fn put(&mut self, image: &Image, x: i32, y: i32) {
-        stamp(image, self.colours, (x, self.top + y), self.out);
+        stamp(image, self.colours, (x, y), self.out);
     }
 
     /// `count` digits with zeros in front; too large a number shows as all nines.
@@ -81,7 +77,7 @@ impl Page<'_> {
             let from = if bar == 2 { 4 + column % 24 } else { column };
             for line in 0..8 {
                 let colour = bars[bar].pixels[line * bars[bar].width + from];
-                set(self.out, x + column as i32, self.top + y + line as i32, self.colours[usize::from(colour)]);
+                set(self.out, x + column as i32, y + line as i32, self.colours[usize::from(colour)]);
             }
         }
     }
@@ -212,17 +208,21 @@ impl Page<'_> {
         // Lamps by "yes" and "no".
         let x = if it.yes() { 165 } else { 301 };
         for (dx, dy) in (0..36).map(|n| (n % 6, n / 6)).filter(|&(x, y)| !(matches!(x, 0 | 5) && matches!(y, 0 | 5))) {
-            set(self.out, x + 5 + dx, self.top + 172 + dy, 0x00_C8_00);
+            set(self.out, x + 5 + dx, 172 + dy, 0x00_C8_00);
         }
     }
 }
 
+/// Lines of the picture around the map of a level.
+const ABOVE: i32 = 18;
+const BELOW: i32 = 42;
+
 pub const NAMES: [&str; 6] = ["NAVVIE", "THUG", "MERCENARY", "GENTLEMAN", "BRIGAND", "PREACHER"];
 
-/// The hiring screen, at the top, so that there is room below it.
-pub fn hire(art: &Art, back: &Painting, it: &Hire, kits: &[Kit; 6], lives: u8, out: &mut [u32]) {
-    out.fill(0);
-    let mut page = Page { top: 0, art, colours: &back.colours, out };
+/// The hiring screen.
+pub fn hire(art: &Art, back: &Painting, it: &Hire, kits: &[Kit; 6], lives: u8, out: &mut Frame) {
+    out.clear((WIDTH, LOW));
+    let mut page = Page { art, colours: &back.colours, out };
     page.put(&back.image, 0, 0);
     let full = it.picks().len() == 2;
     let shown = if full { it.picks()[1] } else { it.cursor() };
@@ -243,34 +243,33 @@ pub fn hire(art: &Art, back: &Painting, it: &Hire, kits: &[Kit; 6], lives: u8, o
     }
 }
 
-/// A whole picture at a place, on black.
-pub fn painting(p: &Painting, at: (i32, i32), out: &mut [u32]) {
-    out.fill(0);
-    stamp(&p.image, &p.colours, at, out);
+/// A page that is one picture.
+pub fn painting(p: &Painting, out: &mut Frame) {
+    out.clear((WIDTH, LOW));
+    stamp(&p.image, &p.colours, (0, 0), out);
 }
 
 /// Darkens everything, for something to be read over it.
-pub fn dim(out: &mut [u32]) {
-    out.iter_mut().for_each(|p| *p = *p >> 1 & 0x7F_7F7F);
+pub fn dim(out: &mut Frame) {
+    out.pixels.iter_mut().for_each(|p| *p = *p >> 1 & 0x7F_7F7F);
 }
 
-fn stamp(image: &Image, colours: &[u32], (left, top): (i32, i32), out: &mut [u32]) {
+fn stamp(image: &Image, colours: &[u32], (left, top): (i32, i32), out: &mut Frame) {
     for (i, &value) in image.pixels.iter().enumerate().filter(|&(_, &value)| value != 0) {
         let (x, y) = (left + (i % image.width) as i32, top + (i / image.width) as i32);
         set(out, x, y, colours[usize::from(value) % colours.len()]);
     }
 }
 
-/// The whole level, made to fit above the panel: what each cell looks like on average.
-pub fn map(world: &World, contents: &Contents, tiles: &[Tile], palette: &Palette, blink: bool, out: &mut [u32]) {
-    out.fill(0);
+/// The whole level, made to fit between what floats above and below it: what each cell looks like on average.
+pub fn map(world: &World, contents: &Contents, tiles: &[Tile], palette: &Palette, blink: bool, out: &mut Frame) {
     let (width, height) = world.map().pixel_size();
-    let room = (WIDTH as i32, HEIGHT as i32 - 24);
+    let room = (out.width as i32, out.height as i32 - ABOVE - BELOW);
     // As large as fits, whatever part of a cell a dot then stands for.
     let (long, short) = if width * room.1 > height * room.0 { (width, room.0) } else { (height, room.1) };
     let (long, short) = (long.max(1), short.min(long.max(1)));
     let (across, down) = (width * short / long, height * short / long);
-    let (left, top) = ((room.0 - across) / 2, (room.1 - down) / 2);
+    let (left, top) = ((room.0 - across) / 2, ABOVE + (room.1 - down) / 2);
     let at = |x: i32, y: i32| {
         let tile = world.map().cell(x / 16, y / 16).and_then(|c| tiles.get(usize::from(c & 0x1FF)));
         tile.map_or(0, |t| palette.0[usize::from(t.0[(y % 16 * 16 + x % 16) as usize] & 15)])
@@ -320,8 +319,8 @@ pub fn tint(palette: &Palette, towards: u32) -> Palette {
 }
 
 /// Lights up the whole picture.
-pub fn flash(left: u8, out: &mut [u32]) {
-    for pixel in out.iter_mut().filter(|_| left > 0) {
+pub fn flash(left: u8, out: &mut Frame) {
+    for pixel in out.pixels.iter_mut().filter(|_| left > 0) {
         *pixel = if left > 5 { 0xFF_FFFF } else { tint(&Palette([*pixel; 16]), 0xFF_FFFF).0[0] };
     }
 }
@@ -343,12 +342,12 @@ mod tests {
 
     #[test]
     fn flash_fades() {
-        let mut out = [0u32; 2];
+        let mut out = Frame::new(2, 1);
         flash(0, &mut out);
-        assert_eq!(out, [0; 2]);
+        assert_eq!(out.pixels, [0; 2]);
         flash(3, &mut out);
-        assert_eq!(out, [0x7F_7F7F; 2]);
+        assert_eq!(out.pixels, [0x7F_7F7F; 2]);
         flash(9, &mut out);
-        assert_eq!(out, [0xFF_FFFF; 2]);
+        assert_eq!(out.pixels, [0xFF_FFFF; 2]);
     }
 }

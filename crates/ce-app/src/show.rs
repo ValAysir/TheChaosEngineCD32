@@ -1,6 +1,6 @@
 //! The story before the game and the ending after it.
 
-use crate::compose::{set, HEIGHT, WIDTH};
+use crate::compose::{set, Frame, HEIGHT, WIDTH};
 use crate::sound::Now;
 use crate::text::{wrap, Small};
 use ce_data::gfx::Image;
@@ -64,8 +64,8 @@ impl Story {
         self.at < self.scenes.len()
     }
 
-    pub fn draw(&self, small: &Small, out: &mut [u32]) {
-        out.fill(0);
+    pub fn draw(&self, small: &Small, out: &mut Frame) {
+        out.clear((WIDTH, HEIGHT));
         let Some(scene) = self.scenes.get(self.at) else {
             return;
         };
@@ -94,9 +94,9 @@ impl Story {
     }
 }
 
-fn dim(light: u32, full: u32, out: &mut [u32]) {
+fn dim(light: u32, full: u32, out: &mut Frame) {
     if light < full {
-        for pixel in out.iter_mut() {
+        for pixel in out.pixels.iter_mut() {
             let part = |shift: u32| (*pixel >> shift & 0xFF) * light / full << shift;
             *pixel = part(16) | part(8) | part(0);
         }
@@ -148,8 +148,8 @@ impl Finale {
         self.ticks < self.speaking() + self.going() + credits
     }
 
-    pub fn draw(&self, small: &Small, out: &mut [u32]) {
-        out.fill(0);
+    pub fn draw(&self, small: &Small, out: &mut Frame) {
+        out.clear((WIDTH, HEIGHT));
         let e = &self.ending;
         let mut put = |image: Option<&Image>, left: i32, top: i32| {
             let Some(image) = image else {
@@ -203,7 +203,7 @@ mod tests {
 
     #[test]
     fn a_story_ends_and_draws_all_the_way() {
-        let mut out = vec![0; WIDTH * HEIGHT];
+        let mut out = Frame::new(WIDTH, HEIGHT);
         let scenes = |count: usize| (0..count).map(|n| scene(if n % 2 == 0 { 224 } else { 400 })).collect::<Vec<_>>();
         let length = |mut story: Story| {
             let mut ticks = 1;

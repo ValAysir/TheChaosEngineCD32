@@ -1,7 +1,9 @@
 //! The whole flow, on the real data.
 
+use crate::compose::Frame;
 use crate::game::{Game, Key};
 use crate::save::Slots;
+use crate::scale::Shape;
 use crate::seats::Device;
 use crate::sound::Sound;
 use ce_data::disc::Disc;
@@ -14,17 +16,20 @@ const NOTHING: Input = Input { fire: false, ..FIRE };
 const BACK: Input = Input { special: true, ..NOTHING };
 const DOWN: Input = Input { walk: Some(Dir8::S), ..NOTHING };
 
+/// A Steam Deck's screen.
+const DECK: (u32, u32) = (1280, 800);
+
 struct Player {
     game: Game,
     dir: PathBuf,
-    frame: Vec<u32>,
+    frame: Frame,
 }
 
 impl Player {
     fn new(tag: &str) -> Player {
         let dir = std::env::temp_dir().join(format!("ce-flow-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        Player { game: Player::open(&dir), dir, frame: crate::game::blank() }
+        Player { game: Player::open(&dir), dir, frame: Frame::new(1, 1) }
     }
 
     fn open(dir: &std::path::Path) -> Game {
@@ -38,7 +43,7 @@ impl Player {
         for t in 0..ticks {
             self.game.tick(&[NOTHING; 2], false).unwrap();
             if t % 20 == 0 {
-                self.game.draw(&mut self.frame);
+                self.game.draw(DECK, &mut self.frame);
             }
         }
     }
@@ -47,7 +52,7 @@ impl Player {
     fn press(&mut self, input: Input) {
         self.wait(30);
         self.game.tick(&[input, NOTHING], false).unwrap();
-        self.game.draw(&mut self.frame);
+        self.game.draw(DECK, &mut self.frame);
     }
 
     fn hire(&mut self) {
@@ -62,10 +67,13 @@ impl Player {
 
     #[allow(dead_code)]
     fn shot(&mut self, name: &str) {
-        use crate::compose::{HEIGHT, WIDTH};
-        self.game.draw(&mut self.frame);
-        let mut out = format!("P6 {WIDTH} {HEIGHT} 255\n").into_bytes();
-        for p in &self.frame {
+        self.game.draw(DECK, &mut self.frame);
+        self.keep(name);
+    }
+
+    fn keep(&self, name: &str) {
+        let mut out = format!("P6 {} {} 255\n", self.frame.width, self.frame.height).into_bytes();
+        for p in &self.frame.pixels {
             out.extend(&p.to_be_bytes()[1..]);
         }
         if let Some(dir) = std::env::var_os("CHAOS_SHOTS") {
@@ -168,7 +176,7 @@ fn every_menu_page_can_be_left() {
         p.press(FIRE);
         assert_eq!(p.at(), "menu Options");
         p.shot("f_options");
-        for _ in 0..4 {
+        for _ in 0..5 {
             p.press(DOWN);
         }
         p.press(FIRE);
@@ -568,4 +576,61 @@ fn a_held_direction_runs_through_the_volumes() {
         }
     }
     assert_eq!(p.game.options.music, 4);
+}
+
+#[test]
+#[ignore]
+fn a_level_has_the_shape_that_is_chosen() {
+    let mut p = Player::new("shape");
+    let (deck, monitor) = ((1280, 800), (1920, 1080));
+    let at_deck = |p: &mut Player| p.game.draw(deck, &mut p.frame).size;
+    p.game.press(Key::Escape);
+    p.press(FIRE);
+    let mut shapes = Vec::new();
+    for _ in 0..3 {
+        p.press(DOWN);
+        p.press(DOWN);
+        p.press(FIRE);
+        for _ in 0..4 {
+            p.press(DOWN);
+        }
+        shapes.push(p.game.pointed().unwrap());
+        p.press(FIRE);
+        p.press(BACK);
+    }
+    assert_eq!(shapes, ["LEVELS FIT WINDOW", "LEVELS 16 BY 9", "LEVELS 16 BY 10"]);
+    // Menus and what comes before a level fill the smaller screen.
+    assert_eq!(at_deck(&mut p), (320, 200));
+    p.press(FIRE);
+    assert_eq!(p.at(), "hire");
+    p.shot("w_hire");
+    p.wait(30);
+    p.game.tick(&[Input { switch: true, ..NOTHING }, NOTHING], false).unwrap();
+    p.shot("w_about");
+    p.hire();
+    p.wait(20);
+    p.shot("w_ready");
+    p.wait(100);
+    for (shape, sizes) in [(Shape::Auto, [(427, 267), (480, 270)]), (Shape::Wide, [(427, 240), (480, 270)]), (Shape::Tall, [(427, 267), (432, 270)])] {
+        p.game.options.shape = shape;
+        assert_eq!([deck, monitor].map(|w| p.game.draw(w, &mut p.frame).size), sizes);
+        assert_eq!(p.frame.pixels.len(), p.frame.width * p.frame.height);
+    }
+    p.game.options.shape = Shape::Auto;
+    p.game.press(Key::Skip(1));
+    for t in 0..700 {
+        p.game.tick(&[Input { walk: Some(if t / 40 % 2 == 0 { Dir8::N } else { Dir8::NE }), ..FIRE }, NOTHING], false).unwrap();
+    }
+    p.shot("w_level_deck");
+    p.game.draw(monitor, &mut p.frame);
+    p.keep("w_level_pc");
+    p.game.press(Key::Pause);
+    p.shot("w_pause");
+    p.press(FIRE);
+    p.game.press(Key::Finish);
+    p.wait(80);
+    p.shot("w_bonus");
+    p.press(FIRE);
+    p.wait(20);
+    p.shot("w_shop");
 }

@@ -1015,8 +1015,8 @@ impl World {
         let (vx, vy) = self.view();
         for i in 0..self.players.len() {
             let p = &self.players[i];
-            let on_screen = (p.body.x + 32 > vx && p.body.x < vx + tuning::VIEW.0)
-                && (p.body.y + 32 > vy && p.body.y < vy + tuning::VIEW.1);
+            let on_screen = (p.body.x + 32 > vx && p.body.x < vx + tuning::SEEN.0)
+                && (p.body.y + 32 > vy && p.body.y < vy + tuning::SEEN.1);
             if p.control != Control::Partner || !p.standing() || on_screen {
                 self.players[i].away = 0;
                 continue;

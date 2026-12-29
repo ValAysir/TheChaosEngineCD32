@@ -361,7 +361,7 @@ fn view_is_the_midpoint_of_humans() {
         w.step(&[go(Dir8::W), go(Dir8::E)]);
     }
     let (a, b) = (centre_of(&w, 0), centre_of(&w, 1));
-    assert_eq!(w.view(), ((a.0 + b.0) / 2 - 160, (a.1 + b.1) / 2 - 116));
+    assert_eq!(w.view(), ((a.0 + b.0) / 2 - tuning::SEEN.0 / 2, (a.1 + b.1) / 2 - tuning::SEEN.1 / 2));
 }
 
 #[test]
@@ -376,10 +376,32 @@ fn partner_does_not_move_the_view() {
 }
 
 #[test]
+fn everybody_is_in_every_picture() {
+    // From the middle of the field into each corner, pulling apart as far as they can.
+    let ways = [(Dir8::NW, Dir8::SE), (Dir8::NE, Dir8::NE), (Dir8::SW, Dir8::E), (Dir8::SE, Dir8::N), (Dir8::W, Dir8::W)];
+    for (one, two) in ways {
+        let mut w = World::new(field(), at_cell(40, 20));
+        w.add_player(Control::Human);
+        for _ in 0..700 {
+            w.step(&[go(one), go(two)]);
+            for size in [tuning::ROOM, (424, 270), (427, 267), (480, 240), tuning::SEEN] {
+                let (vx, vy) = w.view_of(size);
+                let (sx, sy) = w.view();
+                assert!(vx >= sx && vy >= sy && vx + size.0 <= sx + tuning::SEEN.0 && vy + size.1 <= sy + tuning::SEEN.1);
+                for p in w.players() {
+                    let (x, y) = (p.body.x - vx, p.body.y - vy);
+                    assert!((-8..=size.0 - 24).contains(&x) && (-16..=size.1 - 32).contains(&y), "{size:?}: {x} {y}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn view_stays_on_small_and_large_maps() {
     assert_eq!(World::new(map(&["...."]), at_cell(0, 0)).view(), (0, 0));
     assert_eq!(World::new(field(), at_cell(0, 0)).view(), (0, 0));
-    assert_eq!(World::new(field(), at_cell(79, 39)).view(), (80 * 16 - 320, TALL as i32 * 16 - 232));
+    assert_eq!(World::new(field(), at_cell(79, 39)).view(), (80 * 16 - tuning::SEEN.0, TALL as i32 * 16 - tuning::SEEN.1));
 }
 
 #[test]
@@ -390,10 +412,10 @@ fn humans_cannot_separate_beyond_a_screen() {
         w.step(&[go(Dir8::NW), go(Dir8::SE)]);
     }
     let (a, b) = (&w.players()[0].body, &w.players()[1].body);
-    assert_eq!((b.x - a.x, b.y - a.y), (288, 200));
+    assert_eq!((b.x - a.x, b.y - a.y), (392, 200));
     // Coming back together is always allowed.
     w.step(&[go(Dir8::SE), Input::default()]);
-    assert_eq!(w.players()[1].body.x - w.players()[0].body.x, 286);
+    assert_eq!(w.players()[1].body.x - w.players()[0].body.x, 390);
 }
 
 #[test]

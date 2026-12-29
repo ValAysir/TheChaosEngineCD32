@@ -1,8 +1,8 @@
 //! Everything that a level looks like, and the picture of it.
 
-use crate::compose::{self, Drawn};
+use crate::compose::{self, Drawn, Frame};
 use crate::effects::Pool;
-use crate::panel::{self, Status};
+use crate::hud::{self, Rest, Status};
 use crate::screens;
 use ce_data::contents::Contents;
 use ce_data::gfx::{Image, Sprite, Tile};
@@ -29,7 +29,6 @@ pub struct Look {
     /// The same while nothing can hurt them, and while they are stronger.
     pub shielded: Palette,
     pub powered: Palette,
-    pub face: Image,
     pub kit: Kit,
 }
 
@@ -100,7 +99,6 @@ impl Scene {
                 shielded: screens::tint(&palette, 0xA0_D0FF),
                 powered: screens::tint(&palette, 0xFF_C040),
                 palette,
-                face: data.face(character)?,
                 kit: Kit {
                     stamina: data.stamina(character)?,
                     growth: data.growth(character)?,
@@ -212,27 +210,29 @@ impl Scene {
         drawn
     }
 
-    /// The whole picture except for signs over it.
-    pub fn draw(&self, world: &World, art: &Art, between: Option<&Interlude>, ticks: u32, frame: &mut [u32]) {
+    /// The whole picture except for signs over it; a level is shown in this size.
+    pub fn draw(&self, world: &World, art: &Art, between: Option<&Interlude>, ticks: u32, size: (usize, usize), frame: &mut Frame) {
         if let Some(it) = between {
             screens::draw(art, it, self.characters, frame);
             return;
         }
+        frame.clear(size);
+        let view = world.view_of((size.0 as i32, size.1 as i32));
         if world.map_open() {
             screens::map(world, &self.contents, &self.tiles, &self.tile_pal, ticks / 12 % 2 == 0, frame);
         } else {
             let mut drawn = self.things(world, ticks);
             let cells = |x, y| (world.map().cell(x, y), world.floor(x, y));
-            compose::frame(cells, &self.tiles, &self.tile_pal, world.view(), &mut drawn, frame);
+            compose::frame(cells, &self.tiles, &self.tile_pal, view, &mut drawn, frame);
             screens::flash(world.flash(), frame);
         }
         let who: Vec<Status> = world
             .players()
             .iter()
-            .zip(&self.looks)
+            .zip(self.characters)
             .enumerate()
-            .map(|(i, (p, look))| Status {
-                face: &look.face,
+            .map(|(i, (p, character))| Status {
+                character,
                 lives: p.lives,
                 score: p.score,
                 special: p.special,
@@ -241,6 +241,10 @@ impl Scene {
                 most: p.most,
             })
             .collect();
-        panel::draw(&self.panel, &self.panel_pals, &who, world.nodes_left(), world.treasure(), frame);
+        let people = world.players().iter().filter(|p| p.standing()).map(|p| &p.body);
+        let bodies = people.chain(world.monsters().iter().map(|m| &m.body)).filter(|_| !world.map_open());
+        let about: Vec<(i32, i32)> = bodies.map(|b| (b.x - view.0, b.y - view.1)).collect();
+        let rest = Rest { nodes: world.nodes_left(), treasure: world.treasure(), about: &about };
+        hud::draw(&self.panel, art, &self.panel_pals, &who, &rest, frame);
     }
 }

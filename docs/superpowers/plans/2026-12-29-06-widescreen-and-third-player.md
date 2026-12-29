@@ -15,6 +15,13 @@
 **Widescreen**
 - **Frame 480x270**, pixels as they were. It fills 1080p (4x) and 4K (8x) exactly. The middle **424x264 is safe**: the scale is the largest at which the safe part fits. A Steam Deck (1280x800) shows 426x266 at 3x; 1440p shows all of it at 5x with borders. Panels, words and menus stay in the safe part.
 - **The rules use fixed sizes, whatever the window:** people are held together within the safe part; dens, "the computer's character is off the screen" and abilities that reach the whole screen go by the full 480x270. Otherwise two machines online would not agree.
+- **After the user's answers (2026-12-29), these go before anything else in this plan:**
+  - Pages (title, menus, hiring, shop, summary, buying back) are 320x200 and get the largest whole scale of their own: 4x on a Deck, which fills it, 5x on 1080p. The rest is black. Story and ending keep 320x256.
+  - The level has no panel. Faces and numbers float over it, in the bottom corners and, with three, in the middle of the bottom; nodes and treasure at the top. A block fades while somebody stands behind it.
+  - The level's scale is the smallest that fills the window, if 424x240 then still fits; else the largest at which it does. 1440p: 6x with 427x240; 4K: 8x with 480x270.
+  - An option for the level's shape: automatic, 16:9 or 16:10; black where it does not fill the window.
+  - People are held within 424x240, which both shapes show on all usual screens.
+  - Hiring and summary for three: the user's own pictures (`Screens/2-blank/* 3rd Character.png`), read from beside the game files, not kept in the repository. The other screens stay as they are, turn by turn.
 - Every level is large enough (the narrowest is 864 wide, the lowest 896 high).
 - Pictures made for 320x200 (story, title, menu) stand in the middle on black. The four screens of the game follow the user's sketches; until those exist they stand in the middle too.
 - No switch back to the old view, unless asked for.
@@ -32,7 +39,7 @@
 
 **Online**
 - One host and up to two others with the same code. The host sees who has come and starts when he likes; empty places go to the computer.
-- One person at each machine. (Two at one machine and one online is possible later; the packets leave room.)
+- One person at each machine. **Later, asked for by the user: two at one machine and one online.** The packets must leave room for it: a machine may have more than one seat.
 - When somebody goes, the others play on together and the computer has his character. That is new: with two, the game simply went on alone.
 - The protocol becomes version 2: game and server must both be new.
 
@@ -119,7 +126,7 @@
 
 **Files:** Modify `ce-app/src/{panel,screens}.rs`; create `ce-app/src/layout.rs` (every place of the screens, for two and for three, in one file).
 
-**Waits for:** the user's sketches of hiring, shop, level summary and panel. Without them: the original halves of 160x200 (what a character has; what is sold) side by side, a third face beside the two, a third column in the summary, and three parts of the panel spread over the safe width.
+**From the user:** pictures for hiring (right half, three round windows) and for the summary (three columns). They have more colours than the originals, so they are read as they are. Without the files: the originals, with a third face beside the two.
 
 - [ ] Failing tests: nothing lies outside `SAFE`; no two things overlap, for two and three; each number shows its largest value.
 - [ ] The panel's picture for "destroy nodes" is empty in the original file: use the shop's.

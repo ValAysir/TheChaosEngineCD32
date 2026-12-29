@@ -305,12 +305,12 @@ fn the_view_stays_with_the_last_to_fall() {
 }
 
 #[test]
-fn the_bottom_of_the_map_is_above_the_panel() {
+fn the_picture_ends_where_the_map_does() {
     let row = ".".repeat(40);
     let mut w = World::open(&level(&vec![row.as_str(); 40]), 'A', contents((40, 40)), 0);
     put(&mut w, 0, 20, 39);
-    // The view is what shows above the panel, which covers the rest of the 256 lines.
-    assert_eq!((w.view().1 + tuning::VIEW.1, tuning::VIEW.1), (40 * 16, 256 - 24));
+    assert_eq!(w.view().1 + tuning::SEEN.1, 40 * 16);
+    assert_eq!(w.view_of(tuning::ROOM).1 + tuning::ROOM.1, 40 * 16);
 }
 
 #[test]

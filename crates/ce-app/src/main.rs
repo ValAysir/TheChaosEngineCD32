@@ -4,7 +4,7 @@ mod game;
 mod input;
 mod mixer;
 mod online;
-mod panel;
+mod hud;
 mod save;
 mod scale;
 mod scene;
@@ -21,7 +21,7 @@ mod tests_online;
 use ce_data::disc::Disc;
 use ce_data::GameData;
 use ce_sim::Input;
-use compose::{HEIGHT, WIDTH};
+use compose::{Frame, LOW, WIDTH};
 use game::{Game, Key};
 use input::{dir8, Pads};
 use mixer::{Mixer, Order, RATE};
@@ -117,10 +117,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // It plays for as long as this is there.
     let _speaker = speaker(&sdl, orders).map_err(|e| println!("no sound: {e}"));
     let desktop = video.get_primary_display().and_then(|d| d.get_usable_bounds());
-    let zoom = desktop.map_or(3, |r| scale::initial_scale(r.width(), r.height()));
+    let (across, down) = desktop.map_or((960, 540), |r| scale::opening(r.width(), r.height()));
     // High pixel density: otherwise a scaled desktop stretches, and so blurs, the picture.
     let window = video
-        .window("Chaos Engine", WIDTH as u32 * zoom, HEIGHT as u32 * zoom)
+        .window("Chaos Engine", across, down)
         .position_centered()
         .resizable()
         .high_pixel_density()
@@ -129,13 +129,19 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // SAFETY: the renderer is alive for as long as `canvas`.
     let vsync = unsafe { sdl3::sys::render::SDL_SetRenderVSync(canvas.raw(), 1) };
     let creator = canvas.texture_creator();
-    let mut texture = creator.create_texture_streaming(PixelFormat::XRGB8888, WIDTH as u32, HEIGHT as u32)?;
-    texture.set_scale_mode(ScaleMode::Nearest);
+    // One for the size of the picture that shows now.
+    let sheet = |(w, h): (usize, usize)| -> Result<_, Box<dyn std::error::Error>> {
+        let mut texture = creator.create_texture_streaming(PixelFormat::XRGB8888, w as u32, h as u32)?;
+        texture.set_scale_mode(ScaleMode::Nearest);
+        Ok(texture)
+    };
+    let mut size = (WIDTH, LOW);
+    let mut texture = sheet(size)?;
 
     let mut events = sdl.event_pump()?;
     let mut pads = Pads::default();
-    let mut frame = game::blank();
-    let mut bytes = vec![0u8; WIDTH * HEIGHT * 4];
+    let mut frame = Frame::new(WIDTH, LOW);
+    let mut bytes = Vec::new();
     let mut full_screen = false;
     let mut typing = false;
     let mut last = Instant::now();
@@ -195,6 +201,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         if full_screen != game.options.full_screen {
             full_screen = game.options.full_screen;
             canvas.window_mut().set_fullscreen(full_screen)?;
+            // There is nothing to point at.
+            sdl.mouse().show_cursor(!full_screen);
         }
 
         let keys = events.keyboard_state();
@@ -239,18 +247,19 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             owed -= TICK;
             game.tick(&inputs, ask)?;
         }
-        game.draw(&mut frame);
-        for (out, pixel) in bytes.chunks_exact_mut(4).zip(&frame) {
-            out.copy_from_slice(&pixel.to_ne_bytes());
+        let window = canvas.output_size()?;
+        let fit = game.draw(window, &mut frame);
+        if fit.size != size {
+            size = fit.size;
+            texture = sheet(size)?;
         }
-        texture.update(None, &bytes, WIDTH * 4)?;
+        bytes.clear();
+        bytes.extend(frame.pixels.iter().flat_map(|pixel| pixel.to_ne_bytes()));
+        texture.update(None, &bytes, size.0 * 4)?;
         canvas.set_draw_color(Color::RGB(0, 0, 0));
         canvas.clear();
-        let (w, h) = canvas.output_size()?;
-        if let Some(v) = scale::fit(w, h) {
-            let dst = FRect::new(v.x as f32, v.y as f32, v.w as f32, v.h as f32);
-            canvas.copy(&texture, None, Some(dst))?;
-        }
+        let (x, y, w, h) = fit.place(window);
+        canvas.copy(&texture, None, Some(FRect::new(x as f32, y as f32, w as f32, h as f32)))?;
         canvas.present();
         // A minimised window may not wait for vsync; do not spin.
         if !vsync || now.elapsed() < Duration::from_millis(2) {

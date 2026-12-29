@@ -1,6 +1,7 @@
 //! Two whole games and a real server on this machine. Needs CHAOS_DATA.
 
-use crate::game::{blank, Game, Key};
+use crate::compose::Frame;
+use crate::game::{Game, Key};
 use crate::save::Slots;
 use crate::seats::Device;
 use crate::sound::Sound;
@@ -51,7 +52,7 @@ impl Drop for Server {
 struct Two {
     games: Vec<Game>,
     dirs: [PathBuf; 2],
-    frame: Vec<u32>,
+    frame: Frame,
     server: Server,
 }
 
@@ -67,7 +68,7 @@ impl Two {
             g.press(Key::Escape);
             g
         });
-        Two { games: games.collect(), dirs, frame: blank(), server }
+        Two { games: games.collect(), dirs, frame: Frame::new(1, 1), server }
     }
 
     /// One tick for both; quicker than in play.
@@ -107,12 +108,12 @@ impl Two {
     }
 
     fn shot(&mut self, who: usize, name: &str) {
-        self.games[who].draw(&mut self.frame);
+        self.games[who].draw((1920, 1080), &mut self.frame);
         let Some(dir) = std::env::var_os("CHAOS_SHOTS") else {
             return;
         };
-        let bytes: Vec<u8> = self.frame.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]).collect();
-        let mut out = format!("P6 {} {} 255\n", crate::compose::WIDTH, crate::compose::HEIGHT).into_bytes();
+        let bytes: Vec<u8> = self.frame.pixels.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]).collect();
+        let mut out = format!("P6 {} {} 255\n", self.frame.width, self.frame.height).into_bytes();
         out.extend(bytes);
         std::fs::write(PathBuf::from(dir).join(format!("{name}.ppm")), out).unwrap();
     }

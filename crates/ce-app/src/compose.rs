@@ -1,13 +1,54 @@
-//! Builds one 320x256 frame in memory.
+//! Builds one frame in memory.
 
 use ce_data::gfx::{Image, Sprite, Tile};
 use ce_data::{Palette, FIRST_PICKUP};
 
-/// The original's visible area is not yet verified.
+/// A page of the story. All pages are this wide, and what is written over a level lies on one as well.
 pub const WIDTH: usize = 320;
 pub const HEIGHT: usize = 256;
+/// Pages that are one of the original's pictures.
+pub const LOW: usize = 200;
 const TILE: i32 = 16;
 const SPRITE: usize = 32;
+
+/// A picture of any size, 0x00RRGGBB.
+pub struct Frame {
+    pub width: usize,
+    pub height: usize,
+    pub pixels: Vec<u32>,
+    /// Where drawing counts from.
+    origin: (i32, i32),
+    /// Whether what is drawn lets half of what was there show through.
+    pub faint: bool,
+}
+
+impl Frame {
+    pub fn new(width: usize, height: usize) -> Frame {
+        Frame { width, height, pixels: vec![0; width * height], origin: (0, 0), faint: false }
+    }
+
+    /// Black, and of this size.
+    pub fn clear(&mut self, (width, height): (usize, usize)) {
+        self.pixels.clear();
+        self.pixels.resize(width * height, 0);
+        (self.width, self.height, self.origin, self.faint) = (width, height, (0, 0), false);
+    }
+
+    /// Drawing counts from the frame's own corner.
+    pub fn whole(&mut self) {
+        self.origin = (0, 0);
+    }
+
+    /// Drawing counts from the corner of a page in the middle.
+    pub fn page(&mut self) {
+        self.origin = ((self.width as i32 - WIDTH as i32) / 2, (self.height as i32 - HEIGHT as i32) / 2);
+    }
+
+    /// The same, but the page begins at the top.
+    pub fn top(&mut self) {
+        self.origin = ((self.width as i32 - WIDTH as i32) / 2, 0);
+    }
+}
 
 /// A sprite to draw, its top-left in map pixels.
 pub struct Drawn<'a> {
@@ -30,7 +71,7 @@ impl<'a> Drawn<'a> {
     }
 }
 
-/// `view` is the top-left of the screen in map pixels. `out` is WIDTH * HEIGHT of 0x00RRGGBB.
+/// `view` is the top-left of the picture in map pixels.
 /// `cells` gives a map cell and the floor under it, which shows through a pickup.
 pub fn frame(
     cells: impl Fn(i32, i32) -> (Option<u16>, Option<u16>),
@@ -38,12 +79,12 @@ pub fn frame(
     tile_pal: &Palette,
     view: (i32, i32),
     sprites: &mut [Drawn],
-    out: &mut [u32],
+    out: &mut Frame,
 ) {
     let (cx, cy) = view;
     let tile = |cell: Option<u16>| cell.and_then(|c| tiles.get(usize::from(c & 0x1FF)));
-    for row in cy.div_euclid(TILE)..=(cy + HEIGHT as i32 - 1).div_euclid(TILE) {
-        for column in cx.div_euclid(TILE)..=(cx + WIDTH as i32 - 1).div_euclid(TILE) {
+    for row in cy.div_euclid(TILE)..=(cy + out.height as i32 - 1).div_euclid(TILE) {
+        for column in cx.div_euclid(TILE)..=(cx + out.width as i32 - 1).div_euclid(TILE) {
             let (cell, floor) = cells(column, row);
             let pickup = cell.is_some_and(|c| usize::from(c & 0x1FF) >= FIRST_PICKUP);
             let (top, under) = (tile(cell), tile(floor).filter(|_| pickup));
@@ -61,14 +102,16 @@ pub fn frame(
     }
 }
 
-pub fn set(out: &mut [u32], x: i32, y: i32, colour: u32) {
-    if (0..WIDTH as i32).contains(&x) && (0..HEIGHT as i32).contains(&y) {
-        out[y as usize * WIDTH + x as usize] = colour;
+pub fn set(out: &mut Frame, x: i32, y: i32, colour: u32) {
+    let (x, y) = (x + out.origin.0, y + out.origin.1);
+    if (0..out.width as i32).contains(&x) && (0..out.height as i32).contains(&y) {
+        let pixel = &mut out.pixels[y as usize * out.width + x as usize];
+        *pixel = if out.faint { (*pixel >> 1 & 0x7F_7F7F) + (colour >> 1 & 0x7F_7F7F) } else { colour };
     }
 }
 
 /// Draws at a screen position; colour 0 is see-through.
-pub fn blit(drawn: &Drawn, (left, top): (i32, i32), out: &mut [u32]) {
+pub fn blit(drawn: &Drawn, (left, top): (i32, i32), out: &mut Frame) {
     for (i, &value) in drawn.pixels.iter().enumerate() {
         if value & 15 != 0 {
             let (x, y) = (left + (i % drawn.width) as i32, top + (i / drawn.width) as i32);
@@ -94,25 +137,25 @@ mod tests {
         let sprite = Sprite(px);
         let tile_pal = Palette(std::array::from_fn(|i| 100 + i as u32));
         let sprite_pal = Palette(std::array::from_fn(|i| 200 + i as u32));
-        let mut out = vec![0; WIDTH * HEIGHT];
+        let mut out = Frame::new(WIDTH, HEIGHT);
         let drawn = Drawn::sprite(&sprite, (10, 20), &sprite_pal);
         frame(plain(0), &tiles, &tile_pal, (0, 0), &mut [drawn], &mut out);
-        assert_eq!(out[20 * WIDTH + 10], 202);
-        assert_eq!(out[20 * WIDTH + 11], 101);
-        assert_eq!(out[WIDTH * HEIGHT - 1], 101);
+        assert_eq!(out.pixels[20 * WIDTH + 10], 202);
+        assert_eq!(out.pixels[20 * WIDTH + 11], 101);
+        assert_eq!(out.pixels[WIDTH * HEIGHT - 1], 101);
     }
 
     #[test]
     fn lower_sprites_cover_higher_ones() {
         let (a, b) = (Sprite([1; 1024]), Sprite([2; 1024]));
         let pal = Palette(std::array::from_fn(|i| i as u32));
-        let mut out = vec![0; WIDTH * HEIGHT];
+        let mut out = Frame::new(WIDTH, HEIGHT);
         let mut both = [
             Drawn::sprite(&a, (0, 10), &pal),
             Drawn::sprite(&b, (0, 0), &pal),
         ];
         frame(plain(0), &[], &pal, (0, 0), &mut both, &mut out);
-        assert_eq!((out[0], out[20 * WIDTH]), (2, 1));
+        assert_eq!((out.pixels[0], out.pixels[20 * WIDTH]), (2, 1));
     }
 
     #[test]
@@ -122,11 +165,11 @@ mod tests {
         tiles[FIRST_PICKUP].0[0] = 5;
         tiles[2] = Tile([0; 256]);
         let pal = Palette(std::array::from_fn(|i| 100 + i as u32));
-        let mut out = vec![0; WIDTH * HEIGHT];
+        let mut out = Frame::new(WIDTH, HEIGHT);
         // A pickup in the first column, scenery with colour 0 elsewhere.
         let cells = |x, _| (Some(if x == 0 { FIRST_PICKUP as u16 } else { 2 }), Some(1));
         frame(cells, &tiles, &pal, (0, 0), &mut [], &mut out);
-        assert_eq!((out[0], out[1], out[16]), (105, 101, 100));
+        assert_eq!((out.pixels[0], out.pixels[1], out.pixels[16]), (105, 101, 100));
     }
 
     #[test]
@@ -134,20 +177,20 @@ mod tests {
         let mut tile = Tile([1; 256]);
         tile.0[17] = 7; // row 1, column 1
         let pal = Palette(std::array::from_fn(|i| i as u32));
-        let mut out = vec![0; WIDTH * HEIGHT];
+        let mut out = Frame::new(WIDTH, HEIGHT);
         frame(plain(0), &[tile], &pal, (1, 1), &mut [], &mut out);
-        assert_eq!((out[0], out[1], out[16], out[WIDTH * HEIGHT - 1]), (7, 1, 7, 1));
+        assert_eq!((out.pixels[0], out.pixels[1], out.pixels[16], out.pixels[WIDTH * HEIGHT - 1]), (7, 1, 7, 1));
     }
 
     #[test]
     fn missing_tiles_and_small_maps_do_not_panic() {
         let two = |x, y| (Some(400).filter(|_| (0..2).contains(&x) && (0..2).contains(&y)), None);
         let sprite = Sprite([3; 1024]);
-        let mut out = vec![7; WIDTH * HEIGHT];
+        let mut out = Frame::new(WIDTH, HEIGHT);
         let grey = Palette::grey();
         let drawn = Drawn::sprite(&sprite, (-16, -16), &grey);
         frame(two, &[], &grey, (0, 0), &mut [drawn], &mut out);
-        assert_eq!(out[0], 0x33_3333);
-        assert_eq!(out[WIDTH * HEIGHT - 1], 0);
+        assert_eq!(out.pixels[0], 0x33_3333);
+        assert_eq!(out.pixels[WIDTH * HEIGHT - 1], 0);
     }
 }
