@@ -30,11 +30,11 @@ const MIDDLE: u8 = 3;
 const LARGE: u8 = 4;
 const NODE: u8 = 28;
 const STRUCK: u8 = 31;
-const COIN: u8 = 36;
+const COIN: u8 = 32;
+const SPAWN: u8 = 36;
 const ALL_DOWN: u8 = 62;
 const LEVEL_DONE: u8 = 63;
 const WORLD_DONE: u8 = 64;
-const CLANG: u8 = 66;
 const FUSE: u8 = 82;
 const DOWN: u8 = 94;
 const EXITS: u8 = 115;
@@ -274,13 +274,14 @@ impl Sound {
                 Noise::Shot(30) => 18,
                 Noise::Shot(_) => 0,
                 Noise::Struck => STRUCK,
-                Noise::Clang => CLANG,
                 Noise::Small => SMALL,
                 Noise::Middle => MIDDLE,
                 Noise::Large => LARGE,
                 Noise::Node => NODE,
                 Noise::Exits => EXITS,
                 Noise::Coin => COIN,
+                Noise::Spawn => SPAWN,
+                Noise::Table(n) => n,
                 Noise::Pickup(n) => self.world.as_ref().map_or(0, |w| listed(&w.pickups, n.into())),
                 Noise::Ability(ability) => listed(&self.abilities, ability.index()),
                 Noise::Fuse => FUSE,
@@ -360,7 +361,7 @@ mod tests {
             let Ok(Order::Effect(fuse)) = orders.try_recv() else { panic!("no fuse") };
             let ticks = fuse.clip.len() as u32 * 50 / RATE;
             assert!((30..=u32::from(tuning::FUSE) + 1).contains(&ticks), "{ticks}");
-            for noise in [Noise::Struck, Noise::Clang, Noise::Small, Noise::Middle, Noise::Large, Noise::Node, Noise::Exits, Noise::Coin, Noise::Down(0), Noise::Over, Noise::Hurt(1)] {
+            for noise in [Noise::Struck, Noise::Spawn, Noise::Small, Noise::Middle, Noise::Large, Noise::Node, Noise::Exits, Noise::Coin, Noise::Down(0), Noise::Over, Noise::Hurt(1)] {
                 sound.hear(&[noise], &[0, 1]);
                 let Ok(Order::Effect(effect)) = orders.try_recv() else { panic!("{noise:?} is silent in world {world}") };
                 assert!(effect.clip.len() < 5 * RATE as usize, "{noise:?}");

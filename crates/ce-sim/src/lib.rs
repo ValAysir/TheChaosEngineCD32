@@ -334,6 +334,7 @@ impl World {
         let before = self.map.clone();
         let all = self.scenery.raise(&mut self.map, event);
         self.puffs(&before);
+        self.hear_broken();
         self.changed();
         // Their own events still happen; see `bury`.
         for monster in self.monsters.iter_mut().filter(|m| all.contains(&m.gone_on)) {
@@ -370,6 +371,27 @@ impl World {
         let new: Vec<_> = cells.filter(|&(x, y)| before.cell(x, y) != self.map.cell(x, y)).take(40).collect();
         for (x, y) in new {
             self.show(SightKind::Puff, (x * 16 + 8, y * 16 + 8));
+        }
+    }
+
+    /// What things say as they break, if they are on the screen.
+    fn hear_broken(&mut self) {
+        let (vx, vy) = self.view();
+        for i in std::mem::take(&mut self.scenery.broke) {
+            let thing = self.scenery.contents.things[i];
+            let (x, y) = (i32::from(thing.x) * 16 - vx, i32::from(thing.y) * 16 - vy);
+            if (-48..tuning::SEEN.0).contains(&x) && (-48..tuning::SEEN.1).contains(&y) {
+                self.scenery_noise(thing.puff, thing.sound);
+            }
+        }
+    }
+
+    fn scenery_noise(&mut self, puff: u8, sound: u8) {
+        if puff != 0 {
+            self.noise(if puff & 16 != 0 { Noise::Large } else { Noise::Small });
+        }
+        if sound != 0 {
+            self.noise(Noise::Table(sound));
         }
     }
 
@@ -443,8 +465,11 @@ impl World {
     fn hit_target(&mut self, target: Target) {
         let before = self.map.clone();
         if let Some(event) = self.scenery.hit(&mut self.map, target) {
-            self.noise(Noise::Middle);
+            if let Target::Barrier(_) = target {
+                self.noise(Noise::Small);
+            }
             self.puffs(&before);
+            self.hear_broken();
             self.raise(event);
             self.changed();
             self.start_due_nodes();
@@ -882,7 +907,6 @@ impl World {
         let target = self.scenery.target(&self.map, b.x, b.y, b.height).filter(|_| b.by.is_some());
         self.show(if target.is_some() { SightKind::Clang } else { SightKind::Spark }, (b.x, b.y));
         if let Some(target) = target {
-            self.noise(Noise::Clang);
             self.hit_target(target);
         }
     }
@@ -912,7 +936,6 @@ impl World {
             return false;
         };
         self.show(SightKind::Clang, (b.x, b.y));
-        self.noise(Noise::Clang);
         self.hit_node(i, Some(by));
         true
     }

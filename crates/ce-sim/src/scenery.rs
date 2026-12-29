@@ -28,6 +28,8 @@ pub(crate) struct Scenery {
     strength: Vec<u16>,
     /// Nodes that broken things have started, for the world to see to.
     pub nodes_due: u8,
+    /// Things that have just broken, for the world to be heard.
+    pub broke: Vec<usize>,
     /// How often each entrance has been used.
     pub visits: Vec<u8>,
     pub first_entrance: usize,
@@ -50,6 +52,7 @@ impl Scenery {
             wear: vec![0; contents.changes.len()],
             strength: vec![0; contents.things.len()],
             nodes_due: 0,
+            broke: Vec::new(),
             visits: vec![0; contents.starts.len()],
             contents: Arc::new(contents),
             laid: Arc::new(laid),
@@ -65,6 +68,7 @@ impl Scenery {
     pub fn reset(&mut self) -> Map {
         self.fired.clear();
         self.nodes_due = 0;
+        self.broke.clear();
         self.done.fill(false);
         self.visits.fill(0);
         self.arrive(self.first_entrance);
@@ -165,6 +169,7 @@ impl Scenery {
     fn shatter(&mut self, map: &mut Map, i: usize) -> u16 {
         self.strength[i] = 0;
         let thing = self.contents.things[i];
+        self.broke.push(i);
         self.nodes_due += u8::from(thing.starts_node);
         match thing.broken {
             Broken::AsItWas => {}

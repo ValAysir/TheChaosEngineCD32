@@ -12,8 +12,6 @@ pub enum Noise {
     Shot(u8),
     /// A shot hits a monster.
     Struck,
-    /// A shot hits a node or a machine that takes several.
-    Clang,
     /// Something is destroyed or goes off.
     Small,
     Middle,
@@ -22,6 +20,10 @@ pub enum Noise {
     Node,
     Exits,
     Coin,
+    /// Something comes out of a den.
+    Spawn,
+    /// What a level's own scenery makes, by its number in the table of effects.
+    Table(u8),
     /// Which pickup, counted from the first pickup tile.
     Pickup(u8),
     Ability(Ability),

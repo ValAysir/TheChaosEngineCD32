@@ -552,7 +552,7 @@ fn volumes_change_on_the_page_of_options() {
     p.press(DOWN);
     p.press(west);
     assert_eq!(p.game.options.effects, 7);
-    assert_eq!(p.game.said().last().unwrap(), "effect 36");
+    assert_eq!(p.game.said().last().unwrap(), "effect 32");
     p.game.press(Key::Mute);
     assert_eq!(p.game.said(), ["volumes 0.00 0.00"]);
     let kept = Player::open(&p.dir).options;

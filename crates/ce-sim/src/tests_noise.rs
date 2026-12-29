@@ -5,7 +5,7 @@ use super::tests_ability::{monster, node, ready, run, B};
 use super::tests_level::{contents, put, KEY, OPEN};
 use super::tests_monsters::{meeting, until, walker, WIDE};
 use super::*;
-use ce_data::contents::{Change, Object, Pickup, When};
+use ce_data::contents::{Change, Object, Pickup, Thing, When};
 
 const FIRE: Input = Input { walk: None, aim: None, fire: true, lock: false, special: false, switch: false };
 
@@ -82,7 +82,7 @@ fn nodes_and_the_way_out() {
     put(&mut w, 0, 2, 6);
     w.players[0].body.facing = Dir8::E;
     let all = heard(&mut w, 80, FIRE);
-    assert_eq!([Noise::Clang, Noise::Node, Noise::Exits].map(|n| count(&all, n)), [2, 1, 1]);
+    assert_eq!([Noise::Node, Noise::Exits].map(|n| count(&all, n)), [1, 1]);
     w.start_again();
     assert_eq!(w.noises(), []);
 }
@@ -122,4 +122,27 @@ fn abilities() {
     run(&mut w, 5);
     monster(&mut w, 4, 6, 40);
     assert_eq!(count(&heard(&mut w, 30, Input::default()), Noise::Large), 1);
+}
+
+#[test]
+fn dens_send_and_break() {
+    use super::tests_dens::{den, lizard, with, yard};
+    let gate = |sound| with(den(10, 6, 0, lizard()), |d| (d.count, d.sound) = (Some(2), sound));
+    let mut w = yard(gate(0));
+    let before = w.monsters().len();
+    let all = heard(&mut w, 400, Input::default());
+    assert_eq!((w.monsters().len() - before, count(&all, Noise::Spawn)), (2, 2));
+    let mut w = yard(gate(100));
+    assert_eq!(count(&heard(&mut w, 400, Input::default()), Noise::Table(100)), 4);
+    // A shot at it is not heard; what it goes up with depends on the thing.
+    for (puff, sound, noises) in [(21, 0, vec![Noise::Large]), (5, 0, vec![Noise::Small]), (0, 99, vec![Noise::Table(99)]), (0, 0, vec![])] {
+        let mut w = yard(Thing { puff, sound, ..gate(0) });
+        w.noises.clear();
+        for _ in 0..4 {
+            w.hit_target(scenery::Target::Thing(0));
+        }
+        assert_eq!(w.noises(), []);
+        w.hit_target(scenery::Target::Thing(0));
+        assert_eq!(w.noises(), noises);
+    }
 }

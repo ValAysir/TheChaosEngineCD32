@@ -6,19 +6,19 @@ use ce_data::contents::{Broken, Den, Object, Thing};
 const FIRE: Input = Input { walk: None, aim: None, fire: true, lock: false, special: false, switch: false };
 const FIELD: [&str; 14] = ["......................"; 14];
 
-fn lizard() -> Object {
+pub(super) fn lizard() -> Object {
     Object { kind: 21, health: 5, speed: 3, damage: 9, ..Object::default() }
 }
 
 /// A den with its corner at a cell.
-fn den(x: u16, y: u16, wakes_on: u16, sends: Object) -> Thing {
+pub(super) fn den(x: u16, y: u16, wakes_on: u16, sends: Object) -> Thing {
     let sends = Object { x: x * 16, y: y * 16, ..sends };
-    let den = Den { sends, count: Some(1), first: 0, pause: 20, open: None, shut: None, spent: None, spent_event: 0 };
+    let den = Den { sends, count: Some(1), first: 0, pause: 20, sound: 0, open: None, shut: None, spent: None, spent_event: 0 };
     let (idle, awake, broken) = (None, None, Broken::AsItWas);
-    Thing { x, y, strength: 5, idle, awake, broken, event: 0, wakes_on, breaks_on: 0, den: Some(den), starts_node: false }
+    Thing { x, y, strength: 5, idle, awake, broken, event: 0, wakes_on, breaks_on: 0, den: Some(den), puff: 0, sound: 0, starts_node: false }
 }
 
-fn with(thing: Thing, change: impl Fn(&mut Den)) -> Thing {
+pub(super) fn with(thing: Thing, change: impl Fn(&mut Den)) -> Thing {
     let mut den = thing.den.unwrap();
     change(&mut den);
     Thing { den: Some(den), ..thing }
@@ -32,6 +32,11 @@ fn world(rows: &[&str], person: (i32, i32), more: impl Fn(&mut Contents)) -> Wor
     w.players[0].body = Actor::new(&w.map, at_cell(person.0, person.1));
     w.players[0].body.facing = Dir8::E;
     w
+}
+
+/// One of these on open floor, and somebody at some distance.
+pub(super) fn yard(thing: Thing) -> World {
+    world(&FIELD, (2, 2), |c| c.things = vec![thing])
 }
 
 fn none(w: &mut World, ticks: u32) {

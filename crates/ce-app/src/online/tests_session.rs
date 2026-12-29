@@ -82,7 +82,7 @@ fn presses_survive_the_wire() {
 fn a_noise_played_again_is_heard_once() {
     let mut echo = Echo::default();
     assert_eq!(echo.fresh(10, &[Noise::Coin]), [Noise::Coin]);
-    assert_eq!(echo.fresh(11, &[Noise::Coin, Noise::Clang]), [Noise::Coin, Noise::Clang], "a new one is a new one");
+    assert_eq!(echo.fresh(11, &[Noise::Coin, Noise::Spawn]), [Noise::Coin, Noise::Spawn], "a new one is a new one");
     // Back to 9: the coin came a tick earlier, and somebody was hit instead.
     assert_eq!(echo.fresh(9, &[Noise::Coin]), []);
     assert_eq!(echo.fresh(10, &[Noise::Struck]), [Noise::Struck]);

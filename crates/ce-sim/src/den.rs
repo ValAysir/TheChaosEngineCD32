@@ -3,7 +3,7 @@
 use crate::monster::Monster;
 use crate::trail::Trail;
 use crate::tuning::{DEN_GAP, DEN_NEAR, GRACE, MOST_SENT, MOST_SENT_AT_THREE, SEEN};
-use crate::{Actor, Control, Map, Node, SightKind, World};
+use crate::{Actor, Control, Map, Node, Noise, SightKind, World};
 use ce_data::contents::{Broken, Contents, Den, NODE};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -151,9 +151,11 @@ impl World {
                     self.paint(i, den.open);
                     self.changed_at((x, y));
                     self.show(SightKind::Puff, (x + 24, y + 24));
+                    self.scenery_noise(0, den.sound);
                 }
                 Phase::Opening => {
                     self.send(i, &den);
+                    self.noise(Noise::Spawn);
                     self.dens[i].left = self.dens[i].left.map(|n| n.saturating_sub(1));
                     self.dens[i].phase = Phase::Closing;
                     self.dens[i].wait = DEN_GAP;
@@ -162,6 +164,7 @@ impl World {
                     self.dens[i].phase = Phase::Shut;
                     self.dens[i].wait = den.pause;
                     self.paint(i, den.shut);
+                    self.scenery_noise(0, den.sound);
                     if self.dens[i].left == Some(0) {
                         self.retire(i, &den);
                     }

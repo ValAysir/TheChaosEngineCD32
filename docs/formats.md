@@ -74,7 +74,7 @@ at 128104-128944). Offsets in bytes.
   Scripts: u32 at 0x40 of `LEVSDAT.BIN` points to the table, four u32 offsets
   each: idle, awake, broken, worn out. Steps: 8 n and 16 n draw stamp n (0:
   nothing, 0xFF: the map underneath), 14 raises its event, 4 repeats, 6 and 10
-  end; 0, 20 and 22 take one byte (sound, puff, wait); 2, 12, 18, 24 none.
+  end; 0, 20 and 22 take one byte (wait, puff, sound); 2, 12, 18, 24 none.
 
 An open exit is entered by walking into a cell of kind 5. Doorways are at most two
 cells each way; the exit is the one placed at the doorway's top left cell. Many
@@ -302,7 +302,8 @@ with `SHOP1.INS` from 0x1721E. Songs of the ending: 20 speech and credits, 19 as
   0x80: silences the rest. Lists: u32 at 0x24, u16 offsets, then words: pattern and volume, with
   a count first (any) or 65535 last (in order).
 - **What has which:** pickups by the fifth pointer of their table, u16 each; abilities from
-  0x20D04, u16 each; monsters' shots by type from 0x14546. Others: see `ce-app/src/sound.rs`.
+  0x20D04, u16 each; monsters' shots by type from 0x14546; coin 32, something out of a den 36,
+  what else dens and scenery do by their scripts (99, 100); a shot at a den is 43: silent. Others: see `ce-app/src/sound.rs`.
 
 ## The disc
 

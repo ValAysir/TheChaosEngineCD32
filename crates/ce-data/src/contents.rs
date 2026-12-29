@@ -94,6 +94,10 @@ pub struct Thing {
     /// An event that breaks it; 0 for none.
     pub breaks_on: u16,
     pub den: Option<Den>,
+    /// How it goes up when it breaks: 0 in silence, with 16 a large burst, else a small one.
+    pub puff: u8,
+    /// Heard when it breaks, by its number in the table of effects; 0 for nothing.
+    pub sound: u8,
     /// Starts a node as well when it breaks.
     pub starts_node: bool,
 }
@@ -108,6 +112,8 @@ pub struct Den {
     /// Ticks before the first, and between one and the next.
     pub first: u16,
     pub pause: u16,
+    /// Heard as it opens and as it shuts, by its number in the table of effects; 0 for nothing.
+    pub sound: u8,
     /// Drawn when something comes out, when it closes again, and when it has sent out the last.
     pub open: Option<Broken>,
     pub shut: Option<Broken>,
@@ -276,6 +282,9 @@ struct Script {
     /// How many stamps it has drawn when it sends something out, if it does.
     sends: Option<usize>,
     starts_node: bool,
+    /// The first of its puffs of smoke and of its sounds; 0 for none.
+    puff: u8,
+    sound: u8,
 }
 
 fn script(levels: &[u8], mut at: usize) -> Result<Script, DataError> {
@@ -288,6 +297,8 @@ fn script(levels: &[u8], mut at: usize) -> Result<Script, DataError> {
             14 => script.raises = true,
             2 => script.sends = Some(script.drawn.len()),
             24 => script.starts_node = true,
+            20 if script.puff == 0 => script.puff = byte(levels, at + 1)?,
+            22 if script.sound == 0 => script.sound = byte(levels, at + 1)?,
             0 | 12 | 18 | 20 | 22 => {}
             _ => return Err(DataError::BadLevel),
         }
@@ -314,8 +325,8 @@ fn things(section: &[u8], levels: &[u8], kinds: usize, points: usize) -> Result<
             let at = |n: usize| Ok::<_, DataError>(scripts + long(levels, entry + n * 4)?);
             let stamp = |n: Option<&u8>| n.copied().filter(|n| n & 0x80 == 0);
             let idle = script(levels, at(0)?)?.drawn;
-            let Script { drawn: awake, sends, .. } = script(levels, at(1)?)?;
-            let Script { drawn: broken, raises, starts_node, .. } = script(levels, at(2)?)?;
+            let Script { drawn: awake, sends, sound: gate, .. } = script(levels, at(1)?)?;
+            let Script { drawn: broken, raises, starts_node, puff, sound, .. } = script(levels, at(2)?)?;
             // Stamp 0 in a script means to draw nothing.
             let broken = match broken.iter().rfind(|&&n| n != 0) {
                 None => Broken::AsItWas,
@@ -335,6 +346,7 @@ fn things(section: &[u8], levels: &[u8], kinds: usize, points: usize) -> Result<
                         count: Some(byte(r, 58)?).filter(|&n| n < 0x80).map(|n| n.max(1)),
                         first: if sleeps { 0 } else { wakes.saturating_mul(2) },
                         pause: u16::from(byte(r, 59)?) * 2,
+                        sound: gate,
                         open: last(&awake[..n]),
                         shut: last(&awake[n..]),
                         spent: last(&spent.drawn),
@@ -354,6 +366,8 @@ fn things(section: &[u8], levels: &[u8], kinds: usize, points: usize) -> Result<
                 wakes_on: if sleeps { wakes.wrapping_neg() } else { 0 },
                 breaks_on: word(r, 18)?,
                 den,
+                puff,
+                sound,
                 starts_node,
             })
         })
@@ -514,7 +528,7 @@ mod tests {
         let mut levels = vec![0u8; 0x44];
         levels[0x43] = 0x44;
         levels.extend([0, 0, 0, 16, 0, 0, 0, 20, 0, 0, 0, 23, 0, 0, 0, 23]);
-        levels.extend([8, 5, 12, 4, 16, 2, 4, 20, 21, 8, 255, 14, 6]);
+        levels.extend([8, 5, 12, 4, 16, 2, 4, 20, 21, 22, 99, 8, 255, 14, 6]);
         let mut r = vec![0u16; 31];
         (r[0], r[1], r[4], r[9], r[27], r[28]) = (47, 20, 5, 9, 2, 0xFFFF);
         let mut words = vec![1, 62];
@@ -522,6 +536,7 @@ mod tests {
         let thing = things(&bytes(&words), &levels, 0, 0).unwrap()[0];
         assert_eq!((thing.x, thing.y, thing.strength), (47, 20, 5));
         assert_eq!((thing.idle, thing.awake, thing.broken), (Some(5), Some(2), Broken::Bare));
+        assert_eq!((thing.puff, thing.sound), (21, 99));
         assert_eq!((thing.event, thing.wakes_on, thing.breaks_on), (2, 1, 9));
         assert!(things(&bytes(&words), &levels[..0x50], 0, 0).is_err());
     }
@@ -530,9 +545,9 @@ mod tests {
     fn a_den_and_what_it_sends() {
         let mut levels = vec![0u8; 0x44];
         levels[0x43] = 0x44;
-        levels.extend([0, 0, 0, 16, 0, 0, 0, 20, 0, 0, 0, 28, 0, 0, 0, 31]);
+        levels.extend([0, 0, 0, 16, 0, 0, 0, 20, 0, 0, 0, 30, 0, 0, 0, 33]);
         // Idle; awake: open, send, shut; broken; spent.
-        levels.extend([8, 0, 12, 4, 8, 23, 8, 25, 2, 8, 23, 10, 8, 255, 6, 8, 255, 14, 6]);
+        levels.extend([8, 0, 12, 4, 8, 23, 22, 100, 8, 25, 2, 8, 23, 10, 8, 255, 6, 8, 255, 14, 6]);
         let kinds = levels.len();
         levels.extend(bytes(&[11, 0x8005, 2, 21, 20, 7, 0x0308, 3, 1, 2, 30]));
         let mut r = vec![0u16; 31];
@@ -544,6 +559,7 @@ mod tests {
         let den = thing.den.unwrap();
         assert_eq!((den.count, den.first, den.pause, den.spent_event), (Some(3), 0, 60, 2));
         assert_eq!((den.open, den.shut, den.spent), (Some(Broken::Stamp(25)), Some(Broken::Stamp(23)), Some(Broken::Bare)));
+        assert_eq!(den.sound, 100);
         let o = den.sends;
         assert_eq!((o.x, o.y, o.kind, o.health, o.event, o.speed, o.shot), (64, 80, 11, 5, 33, 2, 21));
         assert_eq!((o.reload, o.damage, o.shot_speed, o.shot_range, o.patrol, o.points), (40, 7, 3, 8, 1, 30));
