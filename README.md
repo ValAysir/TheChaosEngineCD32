@@ -46,7 +46,7 @@ A new game is for two characters or three; the computer plays those that nobody 
 for, and people can come and go at any time. With three, each still gets as much treasure as in
 a game of two, and dens may send half as many more monsters. 
 
-A special borrowed from a computer partner stands in for yours until you go on to the next one: it
+A special borrowed from a computer partner stands in for yours until you go on to the next one or the level ends: it
 is used where you are, but takes his special power, which your display then shows. A green lamp
 marks him.
 

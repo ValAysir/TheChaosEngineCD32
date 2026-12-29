@@ -117,7 +117,7 @@ impl Player {
 
     /// Back in the game at this place, with everything but health as it was.
     pub(crate) fn back_at(&self, body: Actor) -> Player {
-        Player { immune: tuning::RETURN_GRACE, tally: self.tally, ..Player::new(body, self.control, self.member()) }
+        Player { immune: tuning::RETURN_GRACE, tally: self.tally, borrowed: self.borrowed, ..Player::new(body, self.control, self.member()) }
     }
 
     pub fn standing(&self) -> bool {

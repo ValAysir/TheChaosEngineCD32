@@ -51,6 +51,46 @@ fn in_an_easy_game_monsters_are_slower() {
 }
 
 #[test]
+fn a_slow_round_is_the_same_round() {
+    let ends = |difficulty| {
+        let mut w = field(difficulty, 0, |c| {
+            c.objects = vec![Object { x: 200, y: 96, patrol: 1, ..lizard() }];
+            c.patrols = vec![vec![], [vec![(1, 0); 20], vec![(0, 1); 10], vec![(-1, 0); 20], vec![(0, -1); 10]].concat()];
+        });
+        let mut all = Vec::new();
+        for _ in 0..2000 {
+            // Too far off to be seen.
+            w.monsters[0].awake = false;
+            w.players.iter_mut().for_each(|p| p.out = false);
+            w.step(&[]);
+            if !w.monsters[0].awake {
+                all.push((w.monsters[0].body.x, w.monsters[0].body.y));
+            }
+        }
+        let edge = |f: fn(&(i32, i32)) -> i32| (all.iter().map(f).min().unwrap(), all.iter().map(f).max().unwrap());
+        (edge(|p| p.0), edge(|p| p.1))
+    };
+    let (easy, normal) = (ends(Easy), ends(Normal));
+    assert!(normal.0 .1 - normal.0 .0 > 40, "{normal:?}");
+    assert_eq!(easy, normal);
+}
+
+#[test]
+fn what_is_thrown_flies_longer_in_an_easy_game() {
+    let time = |difficulty| {
+        let thrower = Object { x: 180, y: 90, kind: 31, health: 40, shot: 28, shot_speed: 4, shot_range: 12, reload: 40, ..Object::default() };
+        let mut w = field(difficulty, 0, |c| c.objects = vec![thrower]);
+        w.monsters[0].awake = true;
+        (0..400).find_map(|_| {
+            w.step(&[]);
+            w.bullets.first().and_then(|b| b.lob)
+        })
+    };
+    let (easy, normal) = (time(Easy).unwrap(), time(Normal).unwrap());
+    assert!(easy * 2 >= normal * 3 - 2, "{easy} {normal}");
+}
+
+#[test]
 fn in_an_easy_game_nobody_runs_out_of_lives() {
     for (difficulty, lives) in [(Easy, 3), (Normal, 2)] {
         let mut w = field(difficulty, 0, |_| {});

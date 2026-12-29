@@ -524,7 +524,7 @@ fn money_lasts_through_the_game() {
                 let money = |p: Party| p.members[0].money + p.members[1].money;
                 let towards = match it.phase() {
                     Phase::Shop(_) if it.cursor() != Item::All && it.said().is_none() => Input { walk: Some(Dir8::S), ..Input::default() },
-                    Phase::Shop(_) if it.said().is_some_and(|(_, r)| r.is_err()) => Input { special: true, ..Input::default() },
+                    Phase::Shop(_) if it.said().is_some_and(|(_, r)| r.is_err()) => Input { back: true, ..Input::default() },
                     _ => press,
                 };
                 it.step(&[if t % 2 == 0 { towards } else { Input::default() }]);

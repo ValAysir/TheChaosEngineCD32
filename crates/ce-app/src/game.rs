@@ -59,15 +59,16 @@ const LEVELS: [&str; 16] = [
 ];
 const HOW_HARD: [&str; 3] = ["EASY", "NORMAL", "HARD"];
 
-const CONTROLS: [(&str, &str); 13] = [
+const CONTROLS: [(&str, &str); 14] = [
     ("RUN", "LEFT STICK / ARROWS"),
     ("AIM", "RIGHT STICK"),
     ("FIRE", "R2 OR A / Z"),
     ("STRAFE", "HOLD L2 / X"),
     ("USE SPECIAL", "R1 OR X / A"),
     ("NEXT SPECIAL", "L1 OR Y / S"),
-    ("PARTNER 1, PAD", "UP, LEFT NEXT / I, J"),
-    ("PARTNER 2, PAD", "DOWN, RIGHT NEXT / K, L"),
+    ("PARTNER 1", "PAD UP USE, LEFT NEXT"),
+    ("PARTNER 2", "PAD DOWN USE, RIGHT NEXT"),
+    ("ON KEYBOARD", "I, J AND K, L"),
     ("MENUS: BACK", "B / ESC"),
     ("ABOUT HIM", "HOLD Y / S IN HIRING"),
     ("PAUSE", "START / P"),
@@ -743,8 +744,10 @@ impl Game {
 
     /// Waits for the others, as the host or with his code.
     fn lobby(&mut self, code: Option<ce_net::Code>, save: Option<Save>) {
+        // A guest hears from the host how hard it will be.
+        let difficulty = if code.is_some() { Difficulty::Normal } else { self.difficulty };
         let same = self.data.sum().map(|data| Same { rules: crate::online::rules(), data });
-        match same.map_err(Error::from).and_then(|same| Ok(Lobby::new(&self.server, code, save, save.map_or(self.count, |s| s.characters.len()), self.difficulty, self.seats.two(), same)?)) {
+        match same.map_err(Error::from).and_then(|same| Ok(Lobby::new(&self.server, code, save, save.map_or(self.count, |s| s.characters.len()), difficulty, self.seats.two(), same)?)) {
             Ok(lobby) => self.go(Stage::Lobby(Box::new(lobby))),
             Err(e) => {
                 eprintln!("online: {e}");

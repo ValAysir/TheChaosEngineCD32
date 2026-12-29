@@ -828,7 +828,7 @@ impl World {
             self.age_sights();
             return;
         }
-        let pressing = self.players.iter().zip(inputs).any(|(p, i)| p.control == Control::Human && (i.fire || i.lock || i.special || i.switch || i.back));
+        let pressing = self.players.iter().zip(inputs).any(|(p, i)| p.control == Control::Human && (i.fire || i.lock || i.special || i.switch || i.back || i.pad.is_some()));
         let pressed = !std::mem::replace(&mut self.pressing, pressing) && pressing;
         if self.map_open {
             // Whatever closes it does nothing else.

@@ -386,6 +386,35 @@ fn a_borrowed_ability_takes_its_owners_power_and_is_used_where_the_borrower_is()
 }
 
 #[test]
+fn a_borrowed_ability_outlasts_a_fall() {
+    let mut run = able(1);
+    for _ in 0..4 {
+        once(&mut run, CYCLE);
+    }
+    let before = run.play().unwrap().world.ready(0);
+    assert_eq!(before, Some((1, Ability::Map)));
+    let Stage::Play(play) = run.stage_mut() else { panic!() };
+    play.world.players[0].health = 1;
+    play.world.harm(0, 9);
+    alone(&mut run, NONE, 5);
+    let world = &run.play().unwrap().world;
+    assert_eq!((world.players()[0].lives, world.ready(0)), (2, before));
+}
+
+#[test]
+fn the_pad_that_opens_a_map_closes_it() {
+    let mut run = able(1);
+    power(&mut run, &[0, 2]);
+    once(&mut run, pad(Dir8::W));
+    once(&mut run, pad(Dir8::N));
+    assert!(run.play().unwrap().world.map_open());
+    once(&mut run, pad(Dir8::N));
+    assert_eq!((run.play().unwrap().world.map_open(), powers(&run)), (false, vec![0, 1]));
+    once(&mut run, NONE);
+    assert_eq!(powers(&run), [0, 1], "nor does it do anything later");
+}
+
+#[test]
 fn nothing_is_borrowed_from_the_fallen() {
     let mut run = able(1);
     for _ in 0..3 {

@@ -515,8 +515,16 @@ impl Monster {
             self.body.walking_ticks = 0;
             return;
         };
+        // A slow one now and then stands still for a tick: shorter steps would make another round.
+        let (part, whole) = tuning::EASY_PACE;
+        if self.slow && self.clock % u16::from(whole) >= part.into() {
+            return;
+        }
         self.along = (self.along + 1) % (moves.len() * 2) as u16;
+        let slow = std::mem::take(&mut self.slow);
+        self.half %= 2;
         let pixels = self.pixels(self.speed);
+        self.slow = slow;
         match Dir8::toward(step.0.into(), step.1.into()) {
             Some(way) => {
                 self.body.facing = way;
@@ -714,6 +722,7 @@ impl Monster {
                     let miss = |seed: &mut u32| pick(seed, 25) as i32 - 12;
                     let (tx, ty) = (dx + miss(seed), dy + miss(seed));
                     let ticks = (tx.abs().max(ty.abs()) / 3).clamp(30, 80);
+                    let ticks = if self.slow { ticks * i32::from(tuning::EASY_PACE.1) / i32::from(tuning::EASY_PACE.0) } else { ticks };
                     bullet.speed = (tx * FINE / ticks, ty * FINE / ticks);
                     bullet.life = ticks as u8;
                     bullet.lob = Some(ticks as u8);
