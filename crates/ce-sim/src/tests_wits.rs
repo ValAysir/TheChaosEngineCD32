@@ -62,7 +62,7 @@ let clear = |dx: i32, dy: i32| (0..=16).all(|i| !w.map.stops_shot(x + dx * i / 1
     }
 }
 
-const STILL: Input = Input { walk: None, aim: None, fire: false, lock: false, special: false, switch: false };
+const STILL: Input = Input { walk: None, aim: None, fire: false, lock: false, special: false, switch: false, back: false, pad: None };
 
 fn gunman(reach: u8) -> Object {
     Object { shot: 24, shot_speed: 6, shot_range: reach, reload: 40, ..walker(4) }

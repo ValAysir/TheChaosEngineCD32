@@ -7,7 +7,7 @@ use super::tests_monsters::{meeting, until, walker, WIDE};
 use super::*;
 use ce_data::contents::{Change, Object, Pickup, Thing, When};
 
-const FIRE: Input = Input { walk: None, aim: None, fire: true, lock: false, special: false, switch: false };
+const FIRE: Input = Input { walk: None, aim: None, fire: true, lock: false, special: false, switch: false, back: false, pad: None };
 
 /// Every noise of so many steps, those of one step together.
 fn heard(w: &mut World, ticks: u32, input: Input) -> Vec<Vec<Noise>> {

@@ -120,7 +120,7 @@ mod tests {
         l.step(&input)
     }
 
-    const FIRE: Input = Input { walk: None, aim: None, fire: true, lock: false, special: false, switch: false };
+    const FIRE: Input = Input { walk: None, aim: None, fire: true, lock: false, special: false, switch: false, back: false, pad: None };
 
     #[test]
     fn skips_what_is_shut_and_goes_round() {

@@ -7,7 +7,7 @@ use super::*;
 use ce_data::shop::Prices;
 use Control::{Human, Partner};
 
-const NOTHING: Input = Input { walk: None, aim: None, fire: false, lock: false, special: false, switch: false };
+const NOTHING: Input = Input { walk: None, aim: None, fire: false, lock: false, special: false, switch: false, back: false, pad: None };
 const FIRE: Input = Input { fire: true, ..NOTHING };
 const BACK: Input = Input { special: true, ..NOTHING };
 

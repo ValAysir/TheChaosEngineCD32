@@ -147,7 +147,7 @@ impl Entry {
 mod tests {
     use super::*;
 
-    const NOTHING: Input = Input { walk: None, aim: None, fire: false, lock: false, special: false, switch: false };
+    const NOTHING: Input = Input { walk: None, aim: None, fire: false, lock: false, special: false, switch: false, back: false, pad: None };
 
     fn press(e: &mut Entry, input: Input) -> Option<Done> {
         for _ in 0..10 {

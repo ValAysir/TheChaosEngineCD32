@@ -221,6 +221,7 @@ pub fn obey(world: &World, player: usize, input: &mut Input, order: &mut Input) 
         (input.special, order.special) = (true, false);
     }
     input.switch |= order.switch;
+    input.back |= order.back;
 }
 
 /// Whether a shot could pass from here to that offset.

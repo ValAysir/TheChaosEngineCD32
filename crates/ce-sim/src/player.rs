@@ -48,8 +48,8 @@ pub struct Player {
     pub(crate) rested: u8,
     /// What they did on this level, by `Deed`.
     pub(crate) tally: [u16; 6],
-    /// Controls that were held on the last tick: ability, switch.
-    pub(crate) held: [bool; 2],
+    /// Controls that were held on the last tick: ability, next, the one before.
+    pub(crate) held: [bool; 3],
     /// Ticks for which it still shows that they were hurt.
     pub hurt: u8,
     /// Ticks until the player can be hurt again.
@@ -85,7 +85,7 @@ impl Player {
             alert: 0,
             rested: 0,
             tally: [0; 6],
-            held: [true; 2],
+            held: [true; 3],
             hurt: 0,
             immune: 0,
             reload: 0,
@@ -137,7 +137,7 @@ impl Player {
             self.stride.into(),
             self.alert.into(),
             self.rested.into(),
-            i64::from(self.held[0]) + 2 * i64::from(self.held[1]),
+            i64::from(self.held[0]) + 2 * i64::from(self.held[1]) + 4 * i64::from(self.held[2]),
             self.hurt.into(),
             i64::from(self.control == Control::Partner),
         ]).chain(self.tally.map(i64::from))

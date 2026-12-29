@@ -4,7 +4,7 @@
 use ggrs::Message;
 use serde::Deserialize;
 
-/// Presses that are on their way take up four bytes each, and there are at most 128 of them.
+/// Presses that are on their way take up six bytes each, and there are at most 128 of them.
 const MOST: u64 = 2048;
 
 /// The same as GGRS's own message, which keeps its inside to itself.

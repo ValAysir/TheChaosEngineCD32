@@ -4,7 +4,7 @@ use ce_data::shop::Ability;
 
 const PRICES: Prices =
     Prices { life: 500, skill: 300, stamina: 75, speed: 250, wisdom: 80, weapon: 250, special: 150, abilities: [500; 14] };
-const FIRE: Input = Input { walk: None, aim: None, fire: true, lock: false, special: false, switch: false };
+const FIRE: Input = Input { walk: None, aim: None, fire: true, lock: false, special: false, switch: false, back: false, pad: None };
 const NOTHING: Input = Input { fire: false, ..FIRE };
 const BACK: Input = Input { special: true, ..NOTHING };
 const HUMAN: [Control; 2] = [Control::Human; 2];

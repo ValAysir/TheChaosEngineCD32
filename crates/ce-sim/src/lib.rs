@@ -67,6 +67,17 @@ pub struct Input {
     /// Use the ability that is ready; and make the next one ready.
     pub special: bool,
     pub switch: bool,
+    /// Make the one before it ready.
+    pub back: bool,
+    /// The four-way pad: on a level it goes through abilities, see `Run`; in menus it moves about.
+    pub pad: Option<Dir8>,
+}
+
+impl Input {
+    /// Where there are no abilities the pad is as good as a stick.
+    pub(crate) fn steered(self) -> Input {
+        Input { walk: self.walk.or(self.pad), pad: None, ..self }
+    }
 }
 
 /// Money that a dead monster left.
@@ -766,12 +777,12 @@ impl World {
             self.age_sights();
             return;
         }
-        let pressing = self.players.iter().zip(inputs).any(|(p, i)| p.control == Control::Human && (i.fire || i.lock || i.special || i.switch));
+        let pressing = self.players.iter().zip(inputs).any(|(p, i)| p.control == Control::Human && (i.fire || i.lock || i.special || i.switch || i.back));
         let pressed = !std::mem::replace(&mut self.pressing, pressing) && pressing;
         if self.map_open {
             // Whatever closes it does nothing else.
             for (player, input) in self.players.iter_mut().zip(inputs) {
-                player.held = [input.special, input.switch];
+                player.held = [input.special, input.switch, input.back];
             }
             self.map_open = !pressed;
             return;
@@ -792,12 +803,15 @@ impl World {
         for i in 0..self.players.len() {
             let input = inputs.get(i).copied().unwrap_or_default();
             self.players[i].rested = self.players[i].rested.saturating_sub(1);
-            let [special, switch] = std::mem::replace(&mut self.players[i].held, [input.special, input.switch]);
+            let [special, switch, back] = std::mem::replace(&mut self.players[i].held, [input.special, input.switch, input.back]);
             if !self.players[i].standing() {
                 continue;
             }
             if input.switch && !switch {
-                self.switch_ability(i);
+                self.switch_ability(i, 1);
+            }
+            if input.back && !back {
+                self.switch_ability(i, 7);
             }
             if input.special && !special {
                 self.use_ability(i);

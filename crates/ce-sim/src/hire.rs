@@ -151,7 +151,7 @@ mod tests {
     use super::*;
     use crate::Dir8;
 
-    const FIRE: Input = Input { walk: None, aim: None, fire: true, lock: false, special: false, switch: false };
+    const FIRE: Input = Input { walk: None, aim: None, fire: true, lock: false, special: false, switch: false, back: false, pad: None };
     const NOTHING: Input = Input { fire: false, ..FIRE };
     const BACK: Input = Input { special: true, ..NOTHING };
     const HUMAN: [Control; 2] = [Control::Human; 2];

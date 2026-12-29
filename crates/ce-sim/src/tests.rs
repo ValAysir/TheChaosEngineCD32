@@ -107,7 +107,7 @@ fn frame_numbers() {
     assert_eq!(w.players()[0].body.frame(true), 46);
 }
 
-const FIRE: Input = Input { walk: None, aim: None, fire: true, lock: false, special: false, switch: false };
+const FIRE: Input = Input { walk: None, aim: None, fire: true, lock: false, special: false, switch: false, back: false, pad: None };
 const LONG: &str = "..............................";
 
 fn run(w: &mut World, input: Input, ticks: u32) {

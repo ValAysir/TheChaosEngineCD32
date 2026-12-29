@@ -66,27 +66,27 @@ impl NonBlockingSocket<Seat> for Mouth {
     }
 }
 
-/// A press in sixteen bits.
+/// A press in twenty-one bits.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Wire(u16);
+pub struct Wire(u32);
 
-const NO_WAY: u16 = 8;
+const NO_WAY: u32 = 8;
 
 impl Wire {
     pub fn new(p: &Press) -> Wire {
-        let way = |d: Option<Dir8>| d.map_or(NO_WAY, |d| d.index() as u16);
+        let way = |d: Option<Dir8>| d.map_or(NO_WAY, |d| d.index() as u32);
         let i = p.input;
-        let buttons = [i.fire, i.lock, i.special, i.switch, p.ask, p.confirm, p.pause, p.undo];
-        let bits = buttons.iter().enumerate().fold(0, |all, (n, &on)| all | u16::from(on) << n);
+        let buttons = [i.fire, i.lock, i.special, i.switch, p.ask, p.confirm, p.pause, p.undo, i.back];
+        let bits = buttons.iter().enumerate().fold(0, |all, (n, &on)| all | u32::from(on) << n);
         // Turned over, so that no bits at all mean nothing pressed.
-        Wire(bits << 8 | (way(i.walk) ^ NO_WAY) | (way(i.aim) ^ NO_WAY) << 4)
+        Wire(bits << 8 | (way(i.walk) ^ NO_WAY) | (way(i.aim) ^ NO_WAY) << 4 | (way(i.pad) ^ NO_WAY) << 17)
     }
 
-    /// Any sixteen bits are a press of some sort.
+    /// Any bits are a press of some sort.
     pub fn press(self) -> Press {
-        let way = |bits: u16| Dir8::ALL.get(usize::from(bits & 15 ^ NO_WAY)).copied();
+        let way = |bits: u32| Dir8::ALL.get((bits & 15 ^ NO_WAY) as usize).copied();
         let on = |n: u32| self.0 >> (8 + n) & 1 == 1;
-        let input = Input { walk: way(self.0), aim: way(self.0 >> 4), fire: on(0), lock: on(1), special: on(2), switch: on(3) };
+        let input = Input { walk: way(self.0), aim: way(self.0 >> 4), fire: on(0), lock: on(1), special: on(2), switch: on(3), back: on(8), pad: way(self.0 >> 17) };
         Press { input, ask: on(4), confirm: on(5), pause: on(6), undo: on(7), gone: false }
     }
 }
@@ -97,7 +97,7 @@ pub struct Guess;
 
 impl InputPredictor<Wire> for Guess {
     fn predict(before: Wire) -> Wire {
-        Wire(before.0 & 0x1FFF)
+        Wire(before.0 & !0xE000)
     }
 }
 

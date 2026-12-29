@@ -227,7 +227,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             );
             let owner = game.seats.owner(Device::Pad(id));
             let input = &mut inputs[owner];
-            input.walk = input.walk.or(dpad).or_else(|| dir8(pad.axis(Axis::LeftX), pad.axis(Axis::LeftY)));
+            input.pad = input.pad.or(dpad);
+            input.walk = input.walk.or_else(|| dir8(pad.axis(Axis::LeftX), pad.axis(Axis::LeftY)));
             input.aim = input.aim.or_else(|| dir8(pad.axis(Axis::RightX), pad.axis(Axis::RightY)));
             input.fire |= pad.button(Button::South) || pad.axis(Axis::TriggerRight) > TRIGGER;
             input.lock |= pad.button(Button::LeftShoulder) || pad.axis(Axis::TriggerLeft) > TRIGGER;
@@ -249,6 +250,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             input.special |= held(Scancode::A);
             input.switch |= held(Scancode::S);
             asks[owner] |= held(Scancode::D);
+            input.pad = input.pad.or_else(|| {
+                dir8(
+                    (axis(Scancode::L) - axis(Scancode::J)) * i16::MAX,
+                    (axis(Scancode::K) - axis(Scancode::I)) * i16::MAX,
+                )
+            });
         }
 
         // Fixed-rate movement; drop time lost to a stall instead of catching up.

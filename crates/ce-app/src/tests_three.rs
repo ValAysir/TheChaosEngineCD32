@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 const NONE: Press = Press {
-    input: Input { walk: None, aim: None, fire: false, lock: false, special: false, switch: false },
+    input: Input { walk: None, aim: None, fire: false, lock: false, special: false, switch: false, back: false, pad: None },
     ask: false,
     confirm: false,
     pause: false,
@@ -94,28 +94,28 @@ fn a_game_of_two_is_unchanged() {
 }
 
 const TWO_PEOPLE: [u64; 10] = [
-    0xd1c3_789b_0983_0dee,
-    0xdaff_6c67_bfb8_6edc,
-    0x8cec_126b_5661_2f0e,
-    0x1b9b_a00b_3eef_f321,
-    0xf87f_0e6b_b539_92f6,
-    0x9dbf_1df3_cb67_cbdb,
-    0xb9b6_2101_ca93_164d,
-    0x0b22_d83d_86a0_47ec,
-    0x58cc_55db_67e1_a73b,
-    0xd1fc_3464_2da3_9192,
+    0x788c_3a67_7ff2_28ee,
+    0x929a_f7ca_03e8_de8d,
+    0xa89e_2286_ab21_224e,
+    0xecdf_503d_dddb_fbd0,
+    0x27ed_bcd4_2652_8186,
+    0x5bf4_bf1b_4d73_c505,
+    0x5fb0_3b6a_2548_830f,
+    0x5352_31b4_daba_bfe0,
+    0x3d3b_ad91_aead_78bd,
+    0xc9d6_79eb_5c24_117d,
 ];
 const ONE_PERSON: [u64; 10] = [
-    0x6c30_00bb_9650_a080,
-    0xda7e_82ef_a2bb_3fa0,
-    0xe10b_32bf_b97f_6780,
-    0x08de_e67d_fcc8_70ce,
-    0x514a_59d5_276b_017a,
-    0x305e_ba33_9e2d_b336,
-    0x55f5_f6b2_4222_4ce2,
-    0x8f92_d2e2_51af_dad0,
-    0x0f17_5b51_91a8_9f54,
-    0xf27b_64e6_cf9c_1ec1,
+    0x3203_f983_298d_4f48,
+    0x7953_a7ec_7c5e_08e2,
+    0x0a9d_e143_c75b_f448,
+    0x4edd_5d3c_da71_62d9,
+    0xd9fa_2d28_5f51_71d2,
+    0xf7b6_2198_081b_2e93,
+    0xd0c3_eda1_9e95_6f8a,
+    0xd220_58b3_4dd9_56fd,
+    0x069e_d922_214b_6f84,
+    0xad3a_312e_5457_0be7,
 ];
 
 /// All sixteen levels with everything between them, for each mix of people and computer.

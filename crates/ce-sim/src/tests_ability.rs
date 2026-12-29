@@ -7,7 +7,7 @@ use super::*;
 use crate::ability::GadgetKind;
 use ce_data::contents::{Change, Exit, Object, Pickup, When};
 
-pub(super) const B: Input = Input { walk: None, aim: None, fire: false, lock: false, special: true, switch: false };
+pub(super) const B: Input = Input { walk: None, aim: None, fire: false, lock: false, special: true, switch: false, back: false, pad: None };
 const X: Input = Input { special: false, switch: true, ..B };
 const NOTHING: Input = Input { special: false, ..B };
 const ROOM: [&str; 14] = ["....................."; 14];

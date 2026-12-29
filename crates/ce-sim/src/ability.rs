@@ -125,13 +125,15 @@ impl World {
         }
     }
 
-    pub(crate) fn switch_ability(&mut self, i: usize) {
+    /// Makes another ability ready: the next one going by steps of 1, the one before by steps of 7,
+    /// round eight places.
+    pub(crate) fn switch_ability(&mut self, i: usize, by: usize) {
         let Some(now) = self.ability(i) else {
             return;
         };
         let own = |n: usize| self.kits[i].abilities.get(n).filter(|_| self.players[i].member().owns(n));
         let at = (0..8).find(|&n| own(n) == Some(&now)).unwrap_or(0);
-        if let Some(next) = (1..=8).map(|step| (at + step) % 8).find(|&n| own(n).is_some()) {
+        if let Some(next) = (1..=8).map(|step| (at + step * by) % 8).find(|&n| own(n).is_some()) {
             self.players[i].chosen = next as u8;
         }
     }

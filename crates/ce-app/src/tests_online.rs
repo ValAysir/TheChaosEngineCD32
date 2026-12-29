@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-const NOTHING: Input = Input { walk: None, aim: None, fire: false, lock: false, special: false, switch: false };
+const NOTHING: Input = Input { walk: None, aim: None, fire: false, lock: false, special: false, switch: false, back: false, pad: None };
 const FIRE: Input = Input { fire: true, ..NOTHING };
 const BACK: Input = Input { special: true, ..NOTHING };
 const DOWN: Input = Input { walk: Some(Dir8::S), ..NOTHING };

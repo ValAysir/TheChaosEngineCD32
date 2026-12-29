@@ -27,6 +27,8 @@ impl Dice {
             p.input.special = self.roll(9) == 0;
             p.input.switch = self.roll(9) == 0;
             p.ask = self.roll(9) == 0;
+            // Not from the dice. Some numbers make somebody leave by the menu, which ends these tests.
+            p.input.pad = Dir8::ALL.get((t / 9 * 13 % 23) as usize).copied();
         }
         p
     }
@@ -73,7 +75,7 @@ fn presses_survive_the_wire() {
         let guess = Guess::predict(Wire::new(&p)).press();
         assert_eq!(guess, Press { confirm: false, pause: false, undo: false, ..p });
     }
-    for bits in 0..=u16::MAX {
+    for bits in (0..1 << 21).chain([u32::MAX]) {
         Wire(bits).press();
     }
 }
@@ -408,7 +410,7 @@ fn tap(group: &mut Group, who: usize, press: &Press, levels: &Library) {
 }
 
 const FIRE: Press = Press {
-    input: Input { walk: None, aim: None, fire: true, lock: false, special: false, switch: false },
+    input: Input { walk: None, aim: None, fire: true, lock: false, special: false, switch: false, back: false, pad: None },
     ask: false,
     confirm: false,
     pause: false,

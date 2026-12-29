@@ -2,8 +2,8 @@
 //! put the same presses in, tick by tick, have the same run: online play rests on that.
 
 use crate::menu::{Choice, Line, List};
-use crate::orders::Orders;
-use crate::{partner, tuning, Control, Few, Hire, Input, Interlude, Kit, Noise, Party, World};
+use crate::orders::{Orders, Pad};
+use crate::{partner, tuning, Control, Dir8, Few, Hire, Input, Interlude, Kit, Noise, Party, World};
 use ce_data::contents::Exit;
 use ce_data::shop::Prices;
 use std::hash::{Hash, Hasher};
@@ -92,6 +92,8 @@ pub struct Play {
     /// What people have told the computer: one for each who can, or one for whoever is alone.
     orders: Vec<Orders>,
     order: Input,
+    /// By player.
+    pads: Vec<Pad>,
     /// Which of the computer's characters does it.
     ordered: Option<usize>,
     /// Ticks for which he stays the one, whoever comes nearer.
@@ -135,9 +137,9 @@ impl Play {
 
     fn mute(&mut self, inputs: &mut [Input], asks: &mut [bool]) {
         for (input, muted) in inputs.iter_mut().zip(&mut self.muted) {
-            *muted &= input.fire || input.special || input.switch;
+            *muted &= input.fire || input.special || input.switch || input.pad.is_some();
             if *muted {
-                (input.fire, input.special, input.switch) = (false, false, false);
+                *input = Input { fire: false, special: false, switch: false, pad: None, ..*input };
             }
         }
         if let Some(muted) = self.muted.last_mut() {
@@ -164,7 +166,7 @@ impl Play {
 /// Any person may answer a menu.
 pub fn any_of(inputs: &[Input]) -> Input {
     inputs.iter().fold(Input::default(), |a, b| Input {
-        walk: a.walk.or(b.walk),
+        walk: a.walk.or(b.steered().walk),
         aim: a.aim.or(b.aim),
         fire: a.fire || b.fire,
         special: a.special || b.special,
@@ -335,6 +337,7 @@ impl Run {
             over: 0,
             orders: vec![Orders::default(); if count > 2 { count } else { 1 }],
             order: Input::default(),
+            pads: vec![Pad::default(); count],
             ordered: None,
             stays: 0,
             muted: vec![false; count + 1],
@@ -360,7 +363,7 @@ impl Run {
                 if presses[driver].undo {
                     hire.undo();
                 }
-                let mut inputs = inputs;
+                let mut inputs = inputs.map(Input::steered);
                 inputs[driver].fire |= presses[driver].confirm;
                 hire.step(&inputs);
                 if let Some(characters) = hire.chosen() {
@@ -399,7 +402,7 @@ impl Run {
         let mut asks: Few<bool> = Few::from_fn(controls.len(), |i| listens && presses[i].ask);
         play.mute(&mut inputs, &mut asks);
         if listens {
-            let mut order = Input { switch: false, ..play.order };
+            let mut order = Input { switch: false, back: false, ..play.order };
             for i in people() {
                 let mut own = Input::default();
                 let orders = if play.orders.len() > 1 { i } else { 0 };
@@ -408,9 +411,17 @@ impl Run {
             }
             play.order = order;
         }
+        for i in people() {
+            // Left and right are for one's own abilities, up and down for the computer's.
+            let way = play.pads[i].pressed(inputs[i].pad);
+            inputs[i].switch |= way == Some(Dir8::E);
+            inputs[i].back |= way == Some(Dir8::W);
+            play.order.switch |= listens && way == Some(Dir8::S);
+            play.order.back |= listens && way == Some(Dir8::N);
+        }
         if let Some((it, exit)) = &mut play.between {
             play.order = Input::default();
-            it.step(&inputs);
+            it.step(&inputs.map(Input::steered));
             if it.done() {
                 let start = Start { level: exit.level, entrance: exit.entrance as u8, characters: play.start.characters, party: it.party() };
                 self.enter(start, true, levels);
@@ -434,7 +445,7 @@ impl Run {
             return;
         }
         // An order goes to one of them, and so does the next one if it comes soon.
-        let busy = play.order.special || play.order.switch || asks.iter().any(|&a| a);
+        let busy = play.order.special || play.order.switch || play.order.back || asks.iter().any(|&a| a);
         play.stays = if busy { STAYS } else { play.stays.saturating_sub(1) };
         if play.stays == 0 || !play.ordered.is_some_and(|i| play.world.obeys(i)) {
             play.ordered = play.world.ordered(people().next().unwrap_or(0));
@@ -503,7 +514,7 @@ impl Run {
                 (1u8, p.start, p.world.checksum(), &p.between, p.ready, p.fresh, &p.pause).hash(&mut h);
                 (p.paused_by, p.paused, p.over).hash(&mut h);
                 p.orders.iter().for_each(|o| o.hash(&mut h));
-                (p.order, &p.muted).hash(&mut h);
+                (p.order, &p.pads, &p.muted).hash(&mut h);
                 if self.controls.len() > 2 {
                     (p.ordered, p.stays).hash(&mut h);
                 }

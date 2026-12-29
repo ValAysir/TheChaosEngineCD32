@@ -6,7 +6,7 @@ use super::*;
 use ce_data::contents::Pickup;
 use ce_data::shop::{Ability, Growth};
 
-const EAST: Input = Input { walk: Some(Dir8::E), aim: None, fire: false, lock: false, special: false, switch: false };
+const EAST: Input = Input { walk: Some(Dir8::E), aim: None, fire: false, lock: false, special: false, switch: false, back: false, pad: None };
 
 pub(super) fn kit(abilities: &[Ability]) -> Kit {
     let growth = (0..11).map(|n| Growth { power: n, abilities: 1 + n / 3, stamina: 25 + 5 * n, speed: 7 + n / 4, wisdom: 2 + n / 2 });

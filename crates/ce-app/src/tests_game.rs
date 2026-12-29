@@ -11,7 +11,7 @@ use ce_data::GameData;
 use ce_sim::{Dir8, Input};
 use std::path::PathBuf;
 
-const FIRE: Input = Input { walk: None, aim: None, fire: true, lock: false, special: false, switch: false };
+const FIRE: Input = Input { walk: None, aim: None, fire: true, lock: false, special: false, switch: false, back: false, pad: None };
 const NOTHING: Input = Input { fire: false, ..FIRE };
 const BACK: Input = Input { special: true, ..NOTHING };
 const DOWN: Input = Input { walk: Some(Dir8::S), ..NOTHING };
