@@ -23,7 +23,7 @@ back into a game that goes on: host again from the save. Dragging the window on 
 game up for everybody, and after eight seconds the others go on without that one.
 
 **Two at one machine.** The second player joins on the "Play online" page with Start on his own
-controller; for the keyboard, choose "One player here" there. That works for the host and for a
+controller; for the keyboard, choose "One player local" there. That works for the host and for a
 guest, and is always a game with three characters: the pair and one friend. In the game his own
 Start (or Enter) gives his character to the computer and takes it back, as in a game at one machine,
 and so does pulling out his controller. "Main menu" ends it for both of the pair, and the friend

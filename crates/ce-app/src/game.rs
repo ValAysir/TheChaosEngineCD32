@@ -321,8 +321,8 @@ impl Game {
                     Line::new("HOST SAVED GAME").open(known && saved).with("YOU ARE PLAYER 1"),
                     Line::new("JOIN GAME").open(known).with("WITH THE CODE THAT YOUR FRIEND TELLS YOU"),
                     match two {
-                        true => Line::new("TWO PLAYERS HERE").with("FIRE OR HIS START: PLAYER 2 LEAVES"),
-                        false => Line::new("ONE PLAYER HERE").with("PLAYER 2: START, OR FIRE FOR KEYBOARD"),
+                        true => Line::new("TWO PLAYERS LOCAL").with("FIRE OR HIS START: PLAYER 2 LEAVES"),
+                        false => Line::new("ONE PLAYER LOCAL").with("PLAYER 2: START, OR FIRE FOR KEYBOARD"),
                     }
                     .open(known),
                     Line::new("SERVER").with(if known { self.server.as_str() } else { "TYPE THE NAME OF A SERVER FIRST" }),
@@ -1175,7 +1175,7 @@ impl Game {
         }
         if !over && self.seats.two() {
             let own = lobby.own();
-            let text = if own.len() > 1 { format!("YOU ARE {}", players(&own)) } else { "TWO PLAYERS AT THIS MACHINE".into() };
+            let text = if own.len() > 1 { format!("YOU ARE {}", players(&own)) } else { "TWO PLAYERS LOCAL".into() };
             self.small.centred(&text, 132, 0x90_D0_F0, out);
         }
         if begin {

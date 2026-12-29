@@ -822,12 +822,12 @@ fn a_second_player_joins_on_the_page_for_online_games() {
     let mut t = Two::new("second");
     t.page(0);
     // Without a controller for the first one there is nothing left for a second.
-    t.point(0, "ONE PLAYER HERE");
+    t.point(0, "ONE PLAYER LOCAL");
     t.press(0, FIRE);
-    assert_eq!(t.games[0].pointed().as_deref(), Some("ONE PLAYER HERE"));
+    assert_eq!(t.games[0].pointed().as_deref(), Some("ONE PLAYER LOCAL"));
     t.games[0].first_pad = Some(1);
     t.press(0, FIRE);
-    assert_eq!((t.games[0].pointed().as_deref(), t.games[0].seats.owner(Device::Keyboard)), (Some("TWO PLAYERS HERE"), 1));
+    assert_eq!((t.games[0].pointed().as_deref(), t.games[0].seats.owner(Device::Keyboard)), (Some("TWO PLAYERS LOCAL"), 1));
     t.press(0, FIRE);
     assert!(!t.games[0].seats.any());
     // Enter still chooses, and so does the first one's Start.
@@ -840,7 +840,7 @@ fn a_second_player_joins_on_the_page_for_online_games() {
     assert_eq!(t.games[0].seats.owner(Device::Pad(2)), 1);
     t.games[0].press(Key::Lost(2));
     assert!(!t.games[0].seats.any());
-    t.point(0, "ONE PLAYER HERE");
+    t.point(0, "ONE PLAYER LOCAL");
     // With two here it is a game of three: there is nothing to ask.
     t.games[0].press(SECOND);
     t.point(0, "HOST NEW GAME");
