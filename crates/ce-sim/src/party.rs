@@ -3,7 +3,7 @@ use ce_data::shop::{Ability, Growth};
 use ce_data::weapons::Volley;
 
 /// What one character carries from level to level.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Member {
     /// The most stamina this character can have.
     pub stamina: u8,
@@ -26,14 +26,14 @@ pub struct Member {
 }
 
 /// Both characters, and the treasure they share until the level is over.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Party {
     pub members: [Member; 2],
     pub treasure: u32,
 }
 
 /// What a character is like: this never changes in play.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct Kit {
     /// At the start.
     pub stamina: u8,

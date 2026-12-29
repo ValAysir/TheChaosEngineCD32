@@ -196,7 +196,7 @@ fn game_over_goes_back_to_the_start_of_the_level() {
     p.press(FIRE);
     p.hire();
     p.wait(60);
-    p.game.lose();
+    p.game.end(false);
     p.wait(120);
     assert_eq!(p.at(), "paused A");
     p.shot("f_over");
@@ -218,7 +218,7 @@ fn winning_leads_to_the_ending_and_the_title() {
     p.game.press(Key::Skip(-1));
     assert_eq!(p.at(), "level P");
     p.wait(60);
-    p.game.win();
+    p.game.end(true);
     p.wait(160);
     assert_eq!(p.at(), "ending");
     for n in 0..4 {
@@ -355,7 +355,7 @@ fn a_direction_held_from_before_moves_nothing() {
     p.press(FIRE);
     p.wait(3);
     assert_eq!(p.at(), "level B");
-    p.game.lose();
+    p.game.end(false);
     p.hold(DOWN, 200);
     p.hold(Input { fire: true, ..DOWN }, 1);
     assert_eq!((p.at().as_str(), p.game.lost()), ("level B", false), "that was: try again");
@@ -365,7 +365,7 @@ fn a_direction_held_from_before_moves_nothing() {
 #[ignore]
 fn the_end_of_a_game_always_offers_its_choices() {
     let mut p = Player::playing("dead");
-    p.game.lose();
+    p.game.end(false);
     p.wait(120);
     for key in [Key::Pause, Key::Escape, Key::Menu] {
         p.game.press(key);
@@ -475,7 +475,7 @@ fn music_goes_with_what_is_shown() {
     assert!(p.said().iter().any(|s| s.ends_with("Rising(64)")));
     p.wait(60);
     p.said();
-    p.game.win();
+    p.game.end(true);
     p.wait(200);
     assert_eq!(p.at(), "ending");
     // What blew up with him is still heard.

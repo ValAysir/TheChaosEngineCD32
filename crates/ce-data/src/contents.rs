@@ -126,7 +126,7 @@ pub enum Broken {
 }
 
 /// Where an exit leads.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Exit {
     pub level: char,
     pub entrance: u16,

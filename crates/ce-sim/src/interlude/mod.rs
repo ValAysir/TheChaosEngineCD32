@@ -17,7 +17,7 @@ const SETTLE: u16 = 20;
 /// Holding a direction moves on after this long, then this often.
 const REPEAT: (u16, u16) = (18, 7);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Phase {
     Bonus,
     /// This one has no life left.
@@ -27,7 +27,7 @@ pub enum Phase {
     Done,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Hash)]
 pub struct Interlude {
     party: Party,
     kits: [Kit; 2],
@@ -55,7 +55,7 @@ pub struct Interlude {
     holding: u16,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct Keys {
     walk: Option<Dir8>,
     fire: bool,

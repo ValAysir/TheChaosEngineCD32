@@ -84,7 +84,7 @@ impl Ability {
 }
 
 /// The most that a character can have of everything at one level of skill.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Growth {
     /// Weapon power-ups.
     pub power: u8,
@@ -95,7 +95,7 @@ pub struct Growth {
     pub wisdom: u8,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Prices {
     pub life: u16,
     pub skill: u16,

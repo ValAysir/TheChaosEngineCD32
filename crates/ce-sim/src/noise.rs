@@ -32,6 +32,9 @@ pub enum Noise {
     Down(usize),
     /// Nobody can go on.
     Over,
+    /// Out of the level; and out of its whole world.
+    LevelDone,
+    WorldDone,
 }
 
 impl World {

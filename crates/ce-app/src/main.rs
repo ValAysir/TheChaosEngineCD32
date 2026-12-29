@@ -2,7 +2,6 @@ mod compose;
 mod effects;
 mod game;
 mod input;
-mod menu;
 mod mixer;
 mod panel;
 mod save;

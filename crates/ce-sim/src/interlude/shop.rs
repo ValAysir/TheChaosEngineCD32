@@ -10,7 +10,7 @@ const READY: u32 = 85;
 const STAMINA: u8 = 5;
 
 /// Everything on the screen that can be chosen.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Item {
     Life,
     Skill,
@@ -27,7 +27,7 @@ pub enum Item {
 }
 
 /// Why something is not sold.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Refusal {
     Money,
     /// There is no more of it at all.

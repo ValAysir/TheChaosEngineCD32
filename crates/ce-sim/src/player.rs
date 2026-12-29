@@ -14,7 +14,7 @@ pub enum Deed {
 }
 
 /// Who provides a player's `Input`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Control {
     Human,
     /// The computer: see `partner::think`.

@@ -10,13 +10,16 @@ mod dir;
 pub mod interlude;
 pub mod hire;
 mod map;
+pub mod menu;
 mod monster;
 mod node;
 mod noise;
 mod party;
+mod orders;
 pub mod partner;
 mod path;
 mod player;
+pub mod run;
 mod scenery;
 mod sight;
 mod trail;
@@ -37,6 +40,7 @@ pub use node::Node;
 pub use noise::Noise;
 pub use party::{Kit, Member, Party};
 pub use player::{Control, Deed, Player};
+pub use run::{Levels, Press, Run, Start, Stock};
 
 use ce_data::contents::{Contents, Exit, NODE};
 use ce_data::level::Level;
@@ -52,7 +56,7 @@ use std::collections::BTreeSet;
 use trail::Trail;
 
 /// One player's controls for one tick.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct Input {
     pub walk: Option<Dir8>,
     pub aim: Option<Dir8>,
@@ -1184,3 +1188,5 @@ mod tests_noise;
 mod tests_party;
 #[cfg(test)]
 mod tests_real;
+#[cfg(test)]
+mod tests_run;

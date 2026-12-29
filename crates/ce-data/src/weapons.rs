@@ -4,7 +4,7 @@
 use crate::DataError;
 
 /// How the shots of one volley leave.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Shape {
     /// Side by side.
     Row,
@@ -16,7 +16,7 @@ pub enum Shape {
     Flame { tail: [u8; 2] },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Volley {
     pub shots: u8,
     pub damage: u8,

@@ -287,14 +287,11 @@ impl Sound {
                 Noise::Hurt(i) => characters.get(i).map_or(0, |&c| listed(&HURT, c)),
                 Noise::Down(_) => DOWN,
                 Noise::Over => ALL_DOWN,
+                Noise::LevelDone => LEVEL_DONE,
+                Noise::WorldDone => WORLD_DONE,
             };
             self.effect(n);
         }
-    }
-
-    /// Somebody has left the level for this one.
-    pub fn leave(&mut self, from: u8, to: char) {
-        self.effect(if world_of(from) == world_of(to as u8) { LEVEL_DONE } else { WORLD_DONE });
     }
 
     /// Something to hear how loud effects are.

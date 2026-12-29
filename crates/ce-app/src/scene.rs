@@ -10,8 +10,10 @@ use ce_data::level::Level;
 use ce_data::panel::Panel;
 use ce_data::{GameData, Palette, CHARACTERS};
 use ce_data::shop::Art;
-use ce_sim::{Control, Interlude, Kit, Party, World};
+use ce_sim::{Levels, Start, Control, Interlude, Kit, Party, World};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 /// Node images: shut, then the first of four as it opens up.
 const NODE_SHUT: usize = 0;
@@ -29,6 +31,41 @@ pub struct Look {
     pub powered: Palette,
     pub face: Image,
     pub kit: Kit,
+}
+
+/// Levels as they are needed. The last few stay, since a run may go back over where one began.
+pub struct Library {
+    data: Rc<GameData>,
+    kept: RefCell<Vec<Rc<Scene>>>,
+}
+
+const KEPT: usize = 3;
+
+impl Library {
+    pub fn new(data: Rc<GameData>) -> Library {
+        Library { data, kept: RefCell::default() }
+    }
+
+    pub fn scene(&self, start: &Start) -> Result<Rc<Scene>, Box<dyn std::error::Error>> {
+        let mut kept = self.kept.borrow_mut();
+        let is = |s: &Rc<Scene>| (s.letter, s.characters) == (start.level as u8, start.characters);
+        if let Some(scene) = kept.iter().find(|s| is(s)) {
+            return Ok(scene.clone());
+        }
+        let scene = Rc::new(Scene::load(&self.data, start.level as u8, start.characters)?);
+        if kept.len() >= KEPT {
+            kept.remove(0);
+        }
+        kept.push(scene.clone());
+        Ok(scene)
+    }
+}
+
+impl Levels for Library {
+    fn world(&self, start: &Start) -> Option<World> {
+        let scene = self.scene(start).map_err(|e| eprintln!("level {}: {e}", start.level)).ok()?;
+        Some(scene.world(start.entrance.into(), start.party))
+    }
 }
 
 /// Everything shown for the current level and characters.

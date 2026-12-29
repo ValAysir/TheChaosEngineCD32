@@ -1,5 +1,5 @@
 /// The eight facings, in the order the character sprites use.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Dir8 {
     N,
     NE,

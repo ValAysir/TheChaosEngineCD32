@@ -9,7 +9,7 @@ const ROW: usize = 3;
 const SETTLE: u16 = 12;
 const REPEAT: (u16, u16) = (18, 8);
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Hash)]
 pub struct Hire {
     controls: [Control; 2],
     picks: Vec<usize>,
@@ -28,7 +28,8 @@ impl Hire {
 
     /// Whose controls count now.
     pub fn driver(&self) -> usize {
-        usize::from(self.picks.len() == 1 && self.controls[1] == Control::Human)
+        let own = usize::from(self.picks.len() == 1);
+        if self.controls[own] == Control::Human { own } else { 1 - own }
     }
 
     /// The character pointed at.

@@ -12,13 +12,13 @@ const LOUD: u8 = 8;
 pub const LOUDEST: u8 = 10;
 const VERSION: &str = "chaos-engine-save 1";
 
-/// The start of a level.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Save {
-    pub level: char,
-    pub entrance: u8,
-    pub characters: [usize; 2],
-    pub party: Party,
+pub use ce_sim::Start as Save;
+
+/// The start of a level as text.
+pub trait Text: Sized {
+    fn write(&self) -> String;
+    /// `None` for anything that this program did not write whole.
+    fn read(text: &str) -> Option<Self>;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,7 +36,7 @@ impl Default for Options {
     }
 }
 
-impl Save {
+impl Text for Save {
     fn write(&self) -> String {
         let member = |m: Member| {
             let small = [m.stamina, m.lives, m.special, m.power, m.skill, m.speed, m.wisdom, m.owned, m.chosen];
@@ -51,7 +51,6 @@ impl Save {
         )
     }
 
-    /// `None` for anything that this program did not write whole.
     fn read(text: &str) -> Option<Save> {
         let mut lines = text.lines();
         if lines.next()? != VERSION {

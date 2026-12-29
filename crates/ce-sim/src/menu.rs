@@ -1,12 +1,12 @@
 //! A list of lines to choose from.
 
-use ce_sim::Input;
+use crate::Input;
 
 /// Ticks before a new list listens to buttons, and how a held direction repeats.
 const SETTLE: u32 = 8;
 const REPEAT: (u32, u32) = (18, 7);
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Line {
     pub text: String,
     /// Shown below in small letters while this line is pointed at.
@@ -35,7 +35,7 @@ pub enum Choice {
     Back,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Hash)]
 pub struct List {
     pub lines: Vec<Line>,
     pub cursor: usize,
@@ -107,7 +107,7 @@ impl List {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ce_sim::Dir8;
+    use crate::Dir8;
 
     fn list(open: &[bool]) -> List {
         List::new(open.iter().map(|&o| Line::new("X").open(o)).collect())
