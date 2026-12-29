@@ -3,7 +3,7 @@
 use crate::compose::{self, Drawn, Frame};
 use crate::effects::Pool;
 use crate::hud::{self, Rest, Status};
-use crate::screens;
+use crate::{plate, screens};
 use crate::three::Three;
 use ce_data::contents::Contents;
 use ce_data::gfx::{Image, Sprite, Tile};
@@ -253,6 +253,15 @@ impl Scene {
         let bodies = people.chain(world.monsters().iter().map(|m| &m.body)).filter(|_| !world.map_open());
         let about: Vec<(i32, i32)> = bodies.map(|b| (b.x - view.0, b.y - view.1)).collect();
         let rest = Rest { nodes: world.nodes_left(), treasure: world.treasure(), about: &about };
-        hud::draw(&self.panel, art, &self.panel_pals, &who, &rest, frame);
+        let Some(picture) = &three.hud else {
+            hud::draw(&self.panel, art, &self.panel_pals, &who, &rest, frame);
+            return;
+        };
+        frame.whole();
+        // The map needs the room.
+        if !world.map_open() {
+            plate::draw(picture, &self.panel, art, &self.panel_pals[0], &who, &about, frame);
+        }
+        hud::team(&self.panel, &self.panel_pals[0], &rest, frame);
     }
 }

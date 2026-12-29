@@ -4,6 +4,7 @@ mod game;
 mod input;
 mod mixer;
 mod near;
+mod plate;
 mod online;
 mod hud;
 mod save;

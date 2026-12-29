@@ -19,7 +19,7 @@ const POWER: (i32, i32) = (108, 6);
 /// The longest bar, in pixels; each stands for two points.
 const BAR_MOST: i32 = 49;
 const BLACK: Palette = Palette([0; 16]);
-const NEXT_TO: [(i32, i32); 4] = [(-1, 0), (1, 0), (0, -1), (0, 1)];
+pub const NEXT_TO: [(i32, i32); 4] = [(-1, 0), (1, 0), (0, -1), (0, 1)];
 
 /// What there is to tell about one character.
 #[derive(Clone, Copy)]
@@ -41,18 +41,23 @@ fn put(image: &Image, palette: &Palette, (x, y): (i32, i32), out: &mut Frame) {
     for (dx, dy) in NEXT_TO {
         blit(&Drawn::image(image, (0, 0), &BLACK), (x + dx, y + dy), out);
     }
-    blit(&Drawn::image(image, (0, 0), palette), (x, y), out);
+    plain(image, palette, (x, y), out);
+}
+
+/// Without the edge.
+pub fn plain(image: &Image, palette: &Palette, at: (i32, i32), out: &mut Frame) {
+    blit(&Drawn::image(image, (0, 0), palette), at, out);
 }
 
 /// One of the shop's pictures.
-fn stamp(image: &Image, art: &Art, (left, top): (i32, i32), change: impl Fn(u32) -> u32, out: &mut Frame) {
+pub fn stamp(image: &Image, art: &Art, (left, top): (i32, i32), change: impl Fn(u32) -> u32, out: &mut Frame) {
     for (n, &value) in image.pixels.iter().enumerate().filter(|(_, &v)| v != 0) {
         let colour = art.shop_colours[usize::from(value) % art.shop_colours.len()];
         set(out, left + (n % image.width) as i32, top + (n / image.width) as i32, change(colour));
     }
 }
 
-fn grey(colour: u32) -> u32 {
+pub fn grey(colour: u32) -> u32 {
     let light = ((colour >> 16 & 0xFF) + (colour >> 8 & 0xFF) + (colour & 0xFF)) / 6;
     light << 16 | light << 8 | light
 }
@@ -126,6 +131,11 @@ pub fn draw(p: &Panel, art: &Art, palettes: &[Palette; 2], who: &[Status], rest:
         }
         out.faint = false;
     }
+    team(p, palette, rest, out);
+}
+
+/// Nodes and treasure, which are everybody's.
+pub fn team(p: &Panel, palette: &Palette, rest: &Rest, out: &mut Frame) {
     let middle = out.width as i32 / 2;
     icon(&NODE, (middle - 44, EDGE), 0xA8_D8FF, out);
     icon(&CHEST, (middle + 6, EDGE), 0xFF_D860, out);
@@ -150,7 +160,7 @@ fn icon(rows: &[u16; 9], (left, top): (i32, i32), colour: u32, out: &mut Frame) 
 }
 
 /// `count` digits, with zeros in front; too large a number shows as all nines.
-fn number(n: u32, count: u32, digits: &[Image], step: i32, at: (i32, i32), put: &mut impl FnMut(&Image, i32, i32)) {
+pub fn number(n: u32, count: u32, digits: &[Image], step: i32, at: (i32, i32), put: &mut impl FnMut(&Image, i32, i32)) {
     let n = n.min(10u32.pow(count) - 1);
     for i in 0..count {
         let digit = n / 10u32.pow(count - 1 - i) % 10;
@@ -195,7 +205,7 @@ fn spelled(letters: &[[u8; 7]]) -> Image {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
     fn plain(width: usize, height: usize, value: u8) -> Image {
@@ -203,7 +213,7 @@ mod tests {
     }
 
     /// Digit n is drawn in colour n + 1, small and large; pips in 11 and 12.
-    fn test_panel() -> Panel {
+    pub fn test_panel() -> Panel {
         Panel {
             back: plain(320, 24, 15),
             digits: (0..10).map(|n| plain(6, 7, n + 1)).collect(),
@@ -213,7 +223,7 @@ mod tests {
         }
     }
 
-    fn test_art() -> Art {
+    pub fn test_art() -> Art {
         let none = || plain(1, 1, 0);
         Art {
             shop: none(),
@@ -238,7 +248,7 @@ mod tests {
         }
     }
 
-    const ONE: Status = Status { character: 0, lives: 3, score: 1250, special: 2, ability: Some(1), stamina: 11, most: 30, ordered: false };
+    pub const ONE: Status = Status { character: 0, lives: 3, score: 1250, special: 2, ability: Some(1), stamina: 11, most: 30, ordered: false };
     /// The smallest and the largest picture of a level.
     const SIZES: [(usize, usize); 2] = [(424, 240), (480, 270)];
 

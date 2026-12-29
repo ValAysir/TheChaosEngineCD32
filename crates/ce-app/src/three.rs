@@ -1,17 +1,20 @@
-//! Screens for three characters, drawn by hand after the originals. They are not part of this
-//! program: they lie near the game files, and without them the originals have to do.
+//! Pictures drawn by hand after the originals: screens for three characters, and what floats over a
+//! level. They are not part of this program: they lie near the game files, and it does without.
 
 use crate::compose::{set, Frame, LOW, WIDTH};
-use crate::near;
+use crate::{near, plate};
 use std::path::{Path, PathBuf};
 
 const HIRE: &str = "character-selection-right-160x200 3rd Character.png";
 const SUMMARY: &str = "level-summary 3rd Character.png";
+const HUD: &str = "PlayerHUD.png";
 
 /// Of as many colours as it likes.
 pub struct Picture {
     width: usize,
     pixels: Vec<u32>,
+    /// Where it is not see-through: there is nothing in between, as in the originals.
+    solid: Vec<bool>,
 }
 
 impl Picture {
@@ -28,13 +31,27 @@ impl Picture {
         let frame = reader.next_frame(&mut bytes)?;
         let samples = frame.color_type.samples();
         let grey = samples < 3;
-        let pixels = bytes[..frame.buffer_size()].chunks_exact(samples).map(|c| {
+        let bytes = &bytes[..frame.buffer_size()];
+        let clear = samples % 2 == 0;
+        let solid = bytes.chunks_exact(samples).map(|c| !clear || c[samples - 1] >= 128).collect();
+        let pixels = bytes.chunks_exact(samples).map(|c| {
             let [r, g, b] = if grey { [c[0]; 3] } else { [c[0], c[1], c[2]] };
             u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)
         });
-        Ok(Picture { width: size.0, pixels: pixels.collect() })
+        Ok(Picture { width: size.0, pixels: pixels.collect(), solid })
     }
 
+    #[cfg(test)]
+    pub fn of(width: usize, dots: Vec<Option<u32>>) -> Picture {
+        Picture { width, solid: dots.iter().map(Option::is_some).collect(), pixels: dots.into_iter().map(Option::unwrap_or_default).collect() }
+    }
+
+    /// Whether there is anything of it at this place.
+    pub fn solid(&self, (x, y): (i32, i32)) -> bool {
+        (0..self.width as i32).contains(&x) && y >= 0 && self.solid.get(y as usize * self.width + x as usize) == Some(&true)
+    }
+
+    /// All of it, whether see-through or not.
     pub fn draw(&self, left: i32, out: &mut Frame) {
         for (n, &colour) in self.pixels.iter().enumerate() {
             set(out, left + (n % self.width) as i32, (n / self.width) as i32, colour);
@@ -48,19 +65,21 @@ pub struct Three {
     pub hire: Option<Picture>,
     /// After a level.
     pub summary: Option<Picture>,
+    /// Around what a level tells about each character.
+    pub hud: Option<Picture>,
 }
 
 impl Three {
     /// From anywhere under these folders.
     pub fn find(folders: &[PathBuf]) -> Three {
-        let find = |name: &str, size| {
+        let find = |name: &str, size, without: &str| {
             let all = near::files(folders, |n| n.eq_ignore_ascii_case(name));
             if all.is_empty() {
-                println!("no \"{name}\" near the game files: the screen for two is used for three");
+                println!("no \"{name}\" near the game files: {without}");
             }
             let read = |p: &PathBuf| match Picture::read(p, size) {
                 Ok(picture) => {
-                    println!("screen from {}", p.display());
+                    println!("picture from {}", p.display());
                     Some(picture)
                 }
                 Err(e) => {
@@ -70,9 +89,15 @@ impl Three {
             };
             all.iter().find_map(read)
         };
-        Three { hire: find(HIRE, (WIDTH / 2, LOW)), summary: find(SUMMARY, (WIDTH, LOW)) }
+        let two = "the screen for two is used for three";
+        Three {
+            hire: find(HIRE, (WIDTH / 2, LOW), two),
+            summary: find(SUMMARY, (WIDTH, LOW), two),
+            hud: find(HUD, plate::SIZE, "faces and numbers have no frame"),
+        }
     }
 
+    /// Whether the screens for three are there.
     pub fn whole(&self) -> bool {
         self.hire.is_some() && self.summary.is_some()
     }
@@ -108,8 +133,19 @@ mod tests {
     }
 
     #[test]
+    fn what_is_mostly_see_through_is_not_there() {
+        let path = std::env::temp_dir().join(format!("ce-solid-{}.png", std::process::id()));
+        let mut encoder = png::Encoder::new(std::fs::File::create(&path).unwrap(), 2, 2);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.write_header().unwrap().write_image_data(&[9, 9, 9, 255, 9, 9, 9, 127, 9, 9, 9, 128, 9, 9, 9, 0]).unwrap();
+        let picture = Picture::read(&path, (2, 2)).unwrap();
+        std::fs::remove_file(path).unwrap();
+        assert_eq!([(0, 0), (1, 0), (0, 1), (1, 1), (2, 0), (0, 2), (-1, 0), (0, -1)].map(|at| picture.solid(at)), [true, false, true, false, false, false, false, false]);
+    }
+
+    #[test]
     fn without_them_there_are_none() {
         let three = Three::find(&[PathBuf::from("/nowhere/at all")]);
-        assert!(three.hire.is_none() && three.summary.is_none());
+        assert!(three.hire.is_none() && three.summary.is_none() && three.hud.is_none());
     }
 }

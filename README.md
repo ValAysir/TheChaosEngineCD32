@@ -51,6 +51,11 @@ which; the d-pad's up and down are for him, too. The screens for three (`charact
 `level-summary 3rd Character.png`) are found anywhere near the folder with
 the game files; without them the originals are used, and the game says so.
 
+What a level shows about each character stands in a frame of its own, `PlayerHUD.png` (160x97),
+which is found the same way: lives, ability, special power, health (green for what is left, orange
+up to the most he can have now, black for what he can grow to) and money. Without it there are
+plain faces and numbers. Nothing of it is smoothed: dots less than half solid are left out.
+
 A new game takes the first free of three places; with none free it asks which one to
 replace. Every level is saved as it starts, and "Continue" goes on from there. Alone you
 hire both characters; a second player can press Start on the hiring screen and pick their own.

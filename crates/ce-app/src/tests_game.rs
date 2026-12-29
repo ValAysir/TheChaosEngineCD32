@@ -752,6 +752,35 @@ fn every_level_says_its_name() {
     }
 }
 
+/// Pictures of what floats over a level, with the drawn frame if CHAOS_SCREENS says where it is.
+#[test]
+#[ignore]
+fn three_with_their_frames() {
+    let mut p = Player::new("frames");
+    if let Some(dir) = std::env::var_os("CHAOS_SCREENS") {
+        p.game.three = crate::three::Three::find(&[PathBuf::from(dir)]);
+        assert!(p.game.three.hud.is_some());
+    }
+    p.game.press(Key::Escape);
+    for input in [FIRE, FIRE, DOWN, FIRE, FIRE, FIRE, FIRE, FIRE] {
+        p.press(input);
+    }
+    assert_eq!(p.at(), "level A");
+    for (n, name) in ["h_a", "h_b", "h_e"].iter().enumerate() {
+        p.wait([200, 500, 500][n]);
+        // Into whatever comes, so that somebody is hurt.
+        for t in 0..900 {
+            let walk = Some([ce_sim::Dir8::W, ce_sim::Dir8::N, ce_sim::Dir8::E, ce_sim::Dir8::N][t / 60 % 4]);
+            p.game.tick(&[Input { walk, ..NOTHING }], &[]).unwrap();
+        }
+        p.keep_in((1280, 800), &format!("{name}_deck"));
+        p.keep_in((1920, 1080), &format!("{name}_wide"));
+        p.game.press(Key::Skip([1, 4, 1][n]));
+    }
+    p.wait(100);
+    p.keep_in((1280, 800), "h_last");
+}
+
 impl Player {
     fn keep_in(&mut self, window: (u32, u32), name: &str) {
         self.game.draw(window, &mut self.frame);
