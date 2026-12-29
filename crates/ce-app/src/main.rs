@@ -3,6 +3,7 @@ mod effects;
 mod game;
 mod input;
 mod mixer;
+mod near;
 mod online;
 mod hud;
 mod save;
@@ -103,14 +104,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Read the data before opening a window, so a bad folder fails with just a message.
     let (folder, server) = asked()?;
     let data = GameData::open(&folder)?;
-    let disc = Disc::find(&folder);
+    let around = near::folders(&folder);
+    let images = || near::files(&around, |n| [".chd", ".cue"].iter().any(|e| n.to_ascii_lowercase().ends_with(e)));
+    let disc = Disc::find(&folder).or_else(|| images().iter().find_map(|path| Disc::open(path)));
     match &disc {
         Some(disc) => println!("music from {}", disc.path().display()),
-        None => println!("no usable image of the disc (.chd or .cue) in or beside the data folder: no music from it"),
+        None => println!("no usable image of the disc (.chd or .cue) near the game files: no voice in the story, and less music"),
     }
     let (sound, orders) = Sound::new(disc);
     let mut game = Game::new(data, Slots(saves_dir()), sound)?;
-    game.three = three::Three::find(&folder);
+    game.three = three::Three::find(&around);
     if let Some(server) = server {
         game.server = server.to_ascii_uppercase();
     }

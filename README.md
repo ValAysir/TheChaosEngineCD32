@@ -45,8 +45,8 @@ for, and people can come and go at any time. With three, each still gets as much
 a game of two, and dens may send half as many more monsters. If the computer has two of them,
 your orders go to the one nearer to you who has special power; a green lamp over his face shows
 which. The screens for three (`character-selection-right-160x200 3rd Character.png` and
-`level-summary 3rd Character.png`) are looked for in `Screens` or `Screens/2-blank` beside the
-folder with the game files; without them the originals are used.
+`level-summary 3rd Character.png`) are found anywhere near the folder with
+the game files; without them the originals are used, and the game says so.
 
 A new game takes the first free of three places; with none free it asks which one to
 replace. Every level is saved as it starts, and "Continue" goes on from there. Alone you

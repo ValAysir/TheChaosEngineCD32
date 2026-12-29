@@ -660,8 +660,8 @@ fn a_level_has_the_shape_that_is_chosen() {
 fn three_people_come_and_go() {
     let mut p = Player::new("three");
     if let Some(dir) = std::env::var_os("CHAOS_SCREENS") {
-        p.game.three = crate::three::Three::find(&PathBuf::from(dir).join("data"));
-        assert!(p.game.three.hire.is_some() && p.game.three.summary.is_some());
+        p.game.three = crate::three::Three::find(&[PathBuf::from(dir)]);
+        assert!(p.game.three.whole());
     }
     p.game.press(Key::Escape);
     p.press(FIRE);

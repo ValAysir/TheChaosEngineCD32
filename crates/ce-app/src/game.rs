@@ -226,6 +226,9 @@ impl Game {
         if options.story {
             let story = Story::new(game.data.story()?, game.sound.narration());
             game.go(Stage::Story(Box::new(story)));
+            if game.sound.narration().is_none() {
+                game.say("NO DISC IMAGE FOUND: NO VOICE HERE");
+            }
         }
         game.sound.volumes(options, false);
         Ok(game)
@@ -859,6 +862,9 @@ impl Game {
         self.seats.at_most(self.count);
         let run = Run::hire(self.seats.controls(self.count), false, self.stock.clone());
         self.go(Stage::Run(Box::new(Live::new(Core::Here(run), 0, false))));
+        if self.count > 2 && !self.three.whole() {
+            self.say("SCREENS FOR THREE NOT FOUND");
+        }
     }
 
     /// Draws what shows in a window of this size, and says how large.

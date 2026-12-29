@@ -71,6 +71,26 @@ fn percent(shares: &[u32]) -> Vec<u32> {
     shares.iter().enumerate().map(part).collect()
 }
 
+/// Of the first, second and third character's part.
+const BLOCKS: [u32; 3] = [0x18_B838, 0xF0_A010, 0x28_70F0];
+/// The length of the bar.
+const LONG: i32 = 48;
+
+/// Where each block begins and ends: together they fill the bar, but for one dark column before
+/// each except the first.
+fn blocks(parts: &[u32]) -> Vec<(i32, i32)> {
+    let all = parts.iter().sum::<u32>().max(1);
+    let mut done = 0;
+    let mut blocks = Vec::new();
+    for &part in parts {
+        let from = (done * LONG as u32 / all) as i32;
+        done += part;
+        let to = (done * LONG as u32 / all) as i32;
+        blocks.push((if from > 0 && to > from { from + 1 } else { from }, to));
+    }
+    blocks
+}
+
 struct Page<'a> {
     art: &'a Art,
     colours: &'a [u32],
@@ -123,6 +143,25 @@ impl Page<'_> {
         }
     }
 
+    /// A block for each part of a hundred, in a colour of its own, with a gap between them.
+    fn division(&mut self, parts: &[u32], x: i32, y: i32) {
+        for (i, (from, to)) in blocks(parts).into_iter().enumerate() {
+            for (column, line) in (from..to).flat_map(|c| (0..8).map(move |l| (c, l))) {
+                let colour = BLOCKS[i % BLOCKS.len()];
+                // Lit from above, like the rest.
+                let colour = match line {
+                    0 => tint(&Palette([colour; 16]), 0xFF_FFFF).0[0],
+                    1..=5 => colour,
+                    _ => colour >> 1 & 0x7F_7F7F,
+                };
+                set(self.out, x + column, y + line, colour);
+            }
+            for line in (0..8).filter(|_| i > 0 && from > 0 && to > from) {
+                set(self.out, x + from - 1, y + line, 0);
+            }
+        }
+    }
+
     fn bonus(&mut self, it: &Interlude, characters: &[usize], three: &Three) {
         let art = self.art;
         let own = three.summary.as_ref().filter(|_| characters.len() > 2);
@@ -154,7 +193,11 @@ impl Page<'_> {
         // Whose share is how large.
         let shares = it.shares();
         let parts = percent(&shares);
-        self.bar(&art.bonus_bars, (parts[0], parts[0] + parts[1], 100), 229, 163);
+        if parts.len() > 2 {
+            self.division(&parts, 229, 163);
+        } else {
+            self.bar(&art.bonus_bars, (parts[0], parts[0] + parts[1], 100), 229, 163);
+        }
         for (i, place) in places.iter().enumerate().take(characters.len()) {
             self.number(shown(parts[i]), 3, place.part.0, place.part.1);
             self.number(shown(shares[i]), 4, place.money.0, place.money.1);
@@ -390,6 +433,14 @@ pub fn flash(left: u8, out: &mut Frame) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn blocks_fill_the_bar() {
+        assert_eq!(blocks(&[33, 33, 34]), [(0, 15), (16, 31), (32, 48)]);
+        assert_eq!(blocks(&[100, 0, 0]), [(0, 48), (48, 48), (48, 48)]);
+        assert_eq!(blocks(&[0, 50, 50]), [(0, 0), (0, 24), (25, 48)]);
+        assert_eq!(blocks(&[98, 1, 1]).last(), Some(&(48, 48)));
+    }
 
     #[test]
     fn parts_make_a_hundred() {

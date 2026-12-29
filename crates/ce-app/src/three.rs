@@ -1,11 +1,10 @@
 //! Screens for three characters, drawn by hand after the originals. They are not part of this
-//! program: they lie beside the game files, and without them the originals have to do.
+//! program: they lie near the game files, and without them the originals have to do.
 
 use crate::compose::{set, Frame, LOW, WIDTH};
-use std::path::Path;
+use crate::near;
+use std::path::{Path, PathBuf};
 
-/// Where they may be, from the folder that holds the game files.
-const FOLDERS: [&str; 3] = ["Screens", "Screens/2-blank", "."];
 const HIRE: &str = "character-selection-right-160x200 3rd Character.png";
 const SUMMARY: &str = "level-summary 3rd Character.png";
 
@@ -52,17 +51,30 @@ pub struct Three {
 }
 
 impl Three {
-    /// `data` is the folder of the game files.
-    pub fn find(data: &Path) -> Three {
-        let beside = data.canonicalize().ok().and_then(|d| d.parent().map(Path::to_owned)).unwrap_or_default();
+    /// From anywhere under these folders.
+    pub fn find(folders: &[PathBuf]) -> Three {
         let find = |name: &str, size| {
-            let path = FOLDERS.iter().map(|f| beside.join(f).join(name)).find(|p| p.is_file());
-            if path.is_none() {
-                println!("no \"{name}\" beside the data folder: the screen for two is used for three");
+            let all = near::files(folders, |n| n.eq_ignore_ascii_case(name));
+            if all.is_empty() {
+                println!("no \"{name}\" near the game files: the screen for two is used for three");
             }
-            path.and_then(|p| Picture::read(&p, size).map_err(|e| println!("{}: {e}", p.display())).ok())
+            let read = |p: &PathBuf| match Picture::read(p, size) {
+                Ok(picture) => {
+                    println!("screen from {}", p.display());
+                    Some(picture)
+                }
+                Err(e) => {
+                    println!("{}: {e}", p.display());
+                    None
+                }
+            };
+            all.iter().find_map(read)
         };
         Three { hire: find(HIRE, (WIDTH / 2, LOW)), summary: find(SUMMARY, (WIDTH, LOW)) }
+    }
+
+    pub fn whole(&self) -> bool {
+        self.hire.is_some() && self.summary.is_some()
     }
 }
 
@@ -97,7 +109,7 @@ mod tests {
 
     #[test]
     fn without_them_there_are_none() {
-        let three = Three::find(Path::new("/nowhere/at all"));
+        let three = Three::find(&[PathBuf::from("/nowhere/at all")]);
         assert!(three.hire.is_none() && three.summary.is_none());
     }
 }
