@@ -54,6 +54,7 @@ fn played(run: &mut Run, count: usize, levels: &Library, legs: usize, ticks: u32
                     let mut input = partner::think(&play.world, i);
                     let way = (t as usize / 70 + 3 * i + leg) * 5 % 8;
                     input.walk = input.walk.or(Some(Dir8::ALL[way]).filter(|_| t / 35 % 2 == 0));
+                    input.fire |= t == 20 && play.waits;
                     input.special |= (t + 90 * i as u32) % 400 == 0;
                     input.switch = t % 500 == 0;
                     Press { input, ask: t % 300 < 3, ..NONE }
@@ -94,28 +95,28 @@ fn a_game_of_two_is_unchanged() {
 }
 
 const TWO_PEOPLE: [u64; 10] = [
-    0x788c_3a67_7ff2_28ee,
-    0x929a_f7ca_03e8_de8d,
-    0xa89e_2286_ab21_224e,
-    0xecdf_503d_dddb_fbd0,
-    0x27ed_bcd4_2652_8186,
-    0x5bf4_bf1b_4d73_c505,
-    0x5fb0_3b6a_2548_830f,
-    0x5352_31b4_daba_bfe0,
-    0x3d3b_ad91_aead_78bd,
-    0xc9d6_79eb_5c24_117d,
+    0x30c3_1226_b8fc_e23b,
+    0xfc43_dc62_2b6e_3161,
+    0xe3bf_e02f_b828_980e,
+    0x2798_df36_5477_d552,
+    0xee5e_457e_934a_e316,
+    0xebf0_af1b_270b_8f3c,
+    0x00a3_7fb2_791f_52de,
+    0x34fe_034d_20fb_5ec0,
+    0x295e_479e_6085_3adb,
+    0x1c16_051a_29fd_aac9,
 ];
 const ONE_PERSON: [u64; 10] = [
-    0x3203_f983_298d_4f48,
-    0x7953_a7ec_7c5e_08e2,
-    0x0a9d_e143_c75b_f448,
-    0x4edd_5d3c_da71_62d9,
-    0xd9fa_2d28_5f51_71d2,
-    0xf7b6_2198_081b_2e93,
-    0xd0c3_eda1_9e95_6f8a,
-    0xd220_58b3_4dd9_56fd,
-    0x069e_d922_214b_6f84,
-    0xad3a_312e_5457_0be7,
+    0x7fe9_650b_477f_c051,
+    0x48cc_afc9_7799_cfa6,
+    0xd291_4f18_965c_0a11,
+    0x06cf_a03e_cc24_9199,
+    0x5625_fec9_a49c_5e20,
+    0xd5ce_d1c5_32fb_89ac,
+    0x44b2_9545_2407_79d8,
+    0x1c6c_bae0_266e_651c,
+    0xad7b_067e_1076_fa75,
+    0x1399_0443_b2d4_4b35,
 ];
 
 /// All sixteen levels with everything between them, for each mix of people and computer.

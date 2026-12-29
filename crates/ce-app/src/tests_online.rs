@@ -84,9 +84,11 @@ impl Two {
         std::thread::sleep(Duration::from_millis(1));
     }
 
+    /// A long wait goes past "GET READY", with a press in the middle.
     fn wait(&mut self, ticks: u32) {
-        for _ in 0..ticks {
-            self.tick([NOTHING; 2]);
+        for t in 0..ticks {
+            let begins = (30..33).contains(&t) && ticks >= 60 && self.games[0].waits();
+            self.tick([if begins { FIRE } else { NOTHING }, NOTHING]);
         }
     }
 

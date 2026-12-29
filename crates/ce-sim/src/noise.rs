@@ -34,6 +34,8 @@ pub enum Noise {
     Down(usize),
     /// Nobody can go on.
     Over,
+    /// A level begins, with more than one character or with only one.
+    Begin { all: bool },
     /// Out of the level; and out of its whole world.
     LevelDone,
     WorldDone,

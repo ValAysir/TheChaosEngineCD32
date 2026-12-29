@@ -60,6 +60,8 @@ A level fills the window, wide or not; menus and shops are as large as fits. Und
 can give levels the shape 16:9 or 16:10 instead. In every window people can walk equally far
 apart, so machines of any shape play together.
 
+Every level begins with its name and waits until somebody presses fire, or Start.
+
 Shoot a node until it opens up. The left of the
 two numbers at the top of the screen is how many are still needed before the next exit opens; walk into the open doorway to leave. Some
 doorways lead to another part of the same level. Keys and hidden trigger spots

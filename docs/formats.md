@@ -303,7 +303,9 @@ with `SHOP1.INS` from 0x1721E. Songs of the ending: 20 speech and credits, 19 as
   a count first (any) or 65535 last (in order).
 - **What has which:** pickups by the fifth pointer of their table, u16 each; abilities from
   0x20D04, u16 each; monsters' shots by type from 0x14546; coin 32, something out of a den 36,
-  what else dens and scenery do by their scripts (99, 100); a shot at a den is 43: silent. Others: see `ce-app/src/sound.rs`.
+  what else dens and scenery do by their scripts (99, 100); a shot at a den is 43: silent.
+  Spoken: 62 "players activated" and 94 "player activated" after "GET READY", 63 "level complete",
+  64 "world complete". Others: see `ce-app/src/sound.rs`.
 
 ## The disc
 

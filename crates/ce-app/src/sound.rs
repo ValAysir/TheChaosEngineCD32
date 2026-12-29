@@ -32,11 +32,13 @@ const NODE: u8 = 28;
 const STRUCK: u8 = 31;
 const COIN: u8 = 32;
 const SPAWN: u8 = 36;
-const ALL_DOWN: u8 = 62;
+/// "Players activated", and "player activated" for one.
+const PLAYERS: u8 = 62;
+const PLAYER: u8 = 94;
+/// "Level complete", "world complete".
 const LEVEL_DONE: u8 = 63;
 const WORLD_DONE: u8 = 64;
 const FUSE: u8 = 82;
-const DOWN: u8 = 94;
 const EXITS: u8 = 115;
 /// By character: Navvie, Thug, Mercenary, Gentleman, Brigand, Preacher.
 const HURT: [u8; 6] = [112, 113, 110, 111, 109, 114];
@@ -285,9 +287,10 @@ impl Sound {
                 Noise::Pickup(n) => self.world.as_ref().map_or(0, |w| listed(&w.pickups, n.into())),
                 Noise::Ability(ability) => listed(&self.abilities, ability.index()),
                 Noise::Fuse => FUSE,
-                Noise::Hurt(i) => characters.get(i).map_or(0, |&c| listed(&HURT, c)),
-                Noise::Down(_) => DOWN,
-                Noise::Over => ALL_DOWN,
+                // Whoever falls cries out once more. The original says nothing else.
+                Noise::Hurt(i) | Noise::Down(i) => characters.get(i).map_or(0, |&c| listed(&HURT, c)),
+                Noise::Over => 0,
+                Noise::Begin { all } => if all { PLAYERS } else { PLAYER },
                 Noise::LevelDone => LEVEL_DONE,
                 Noise::WorldDone => WORLD_DONE,
             };
@@ -361,7 +364,7 @@ mod tests {
             let Ok(Order::Effect(fuse)) = orders.try_recv() else { panic!("no fuse") };
             let ticks = fuse.clip.len() as u32 * 50 / RATE;
             assert!((30..=u32::from(tuning::FUSE) + 1).contains(&ticks), "{ticks}");
-            for noise in [Noise::Struck, Noise::Spawn, Noise::Small, Noise::Middle, Noise::Large, Noise::Node, Noise::Exits, Noise::Coin, Noise::Down(0), Noise::Over, Noise::Hurt(1)] {
+            for noise in [Noise::Struck, Noise::Spawn, Noise::Small, Noise::Middle, Noise::Large, Noise::Node, Noise::Exits, Noise::Coin, Noise::Down(0), Noise::Hurt(1), Noise::Begin { all: true }, Noise::Begin { all: false }, Noise::LevelDone, Noise::WorldDone] {
                 sound.hear(&[noise], &[0, 1]);
                 let Ok(Order::Effect(effect)) = orders.try_recv() else { panic!("{noise:?} is silent in world {world}") };
                 assert!(effect.clip.len() < 5 * RATE as usize, "{noise:?}");

@@ -39,9 +39,11 @@ impl Player {
         Game::new(GameData::open(std::path::Path::new(&data)).unwrap(), Slots(Some(dir.to_owned())), sound).unwrap()
     }
 
+    /// A long wait goes past "GET READY", with a press in the middle.
     fn wait(&mut self, ticks: u32) {
         for t in 0..ticks {
-            self.game.tick(&[NOTHING; 2], &[]).unwrap();
+            let begins = t == 30 && ticks >= 60 && self.game.waits();
+            self.game.tick(&[if begins { FIRE } else { NOTHING }, NOTHING], &[]).unwrap();
             if t % 20 == 0 {
                 self.game.draw(DECK, &mut self.frame);
             }
@@ -483,7 +485,7 @@ fn music_goes_with_what_is_shown() {
     assert_eq!(p.said()[..4], [vec!["hush true".to_owned()], vec!["hush false".to_owned()], level[..2].to_vec()].concat());
     p.game.press(Key::Finish);
     p.wait(2);
-    assert_eq!(p.said(), ["song None Now", "track Some(3)"]);
+    assert_eq!(p.said(), ["effect 63", "song None Now", "track Some(3)"], "level complete");
     p.wait(60);
     p.press(FIRE);
     assert_eq!(p.at(), "level B");
@@ -618,6 +620,8 @@ fn a_level_has_the_shape_that_is_chosen() {
     p.hire();
     p.wait(20);
     p.shot("w_ready");
+    p.press(FIRE);
+    assert!(!p.game.waits() && p.game.said().contains(&"effect 62".to_owned()), "players activated");
     p.wait(100);
     for (shape, sizes) in [(Shape::Auto, [(427, 267), (480, 270)]), (Shape::Wide, [(427, 240), (480, 270)]), (Shape::Tall, [(427, 267), (432, 270)])] {
         p.game.options.shape = shape;
@@ -713,4 +717,29 @@ fn three_people_come_and_go() {
     p.shot("t_load");
     p.press(FIRE);
     assert_eq!((p.at().as_str(), p.game.players().len()), ("level C", 3));
+}
+
+#[test]
+#[ignore]
+fn every_level_says_its_name() {
+    let mut p = Player::playing("names");
+    p.game.press(Key::Skip(-1));
+    for n in 0..16 {
+        p.wait(2);
+        assert!(p.game.waits());
+        p.keep_in((1920, 1080), &format!("n_{n:02}"));
+        // Start begins it, too.
+        p.wait(20);
+        p.game.press(Key::Start(Device::Pad(1), Some(1)));
+        p.wait(2);
+        assert!(!p.game.waits());
+        p.game.press(Key::Skip(1));
+    }
+}
+
+impl Player {
+    fn keep_in(&mut self, window: (u32, u32), name: &str) {
+        self.game.draw(window, &mut self.frame);
+        self.keep(name);
+    }
 }

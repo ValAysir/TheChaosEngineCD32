@@ -37,6 +37,26 @@ const SURE_TICKS: u32 = 150;
 /// How long a note stays.
 const NOTE_TICKS: u32 = 200;
 const PALE: u32 = 0xF0_D8_A0;
+/// As the original showed them while it loaded; the files of this version do not have them.
+const WORLDS: [&str; 4] = ["THE FOREST", "THE WORKSHOPS", "FORTESQUE MANSION", "THE CELLARS"];
+const LEVELS: [&str; 16] = [
+    "THE BEGINNING",
+    "MUD RIVERS",
+    "RINGS",
+    "THE ROCKIES",
+    "MAZE",
+    "TRAPS",
+    "STEAM",
+    "QUARTERS",
+    "THE PITS",
+    "CONFUSION",
+    "REVERSE",
+    "WAY OUT",
+    "SEWER",
+    "PUMP ROOM",
+    "HALL OF MACHINES",
+    "TIME FOR CHAOS",
+];
 const CONTROLS: [(&str, &str); 12] = [
     ("WALK", "LEFT STICK / ARROWS"),
     ("TURN", "RIGHT STICK"),
@@ -357,7 +377,9 @@ impl Game {
             }
             Key::Finish => {
                 if let Stage::Run(live) = &mut self.stage {
-                    live.own().map(Run::finish);
+                    if let Some(noise) = live.own().and_then(Run::finish) {
+                        self.hear(&[noise]);
+                    }
                 }
             }
             Key::Letter(c) => {
@@ -371,6 +393,12 @@ impl Game {
                 }
             }
         }
+    }
+
+    /// Whether a level shows that has not begun.
+    #[cfg(test)]
+    pub fn waits(&self) -> bool {
+        matches!(&self.stage, Stage::Run(live) if live.run().play().is_some_and(|p| p.waits && p.pause.is_none()))
     }
 
     /// Whether letters are being typed, so that they mean nothing else.
@@ -417,7 +445,7 @@ impl Game {
     fn start(&mut self, device: Device, first: Option<u32>) {
         if let Stage::Run(live) = &self.stage {
             if live.together().is_some() {
-                let going = live.run().play().is_some_and(|p| p.pause.is_none() && p.between.is_none());
+                let going = live.run().play().is_some_and(|p| p.pause.is_none() && p.between.is_none() && !p.waits);
                 if going && device != Device::Keyboard {
                     self.press(Key::Pause);
                 } else {
@@ -433,9 +461,11 @@ impl Game {
             Device::Pad(id) => self.seats.pauses(id, first, count),
             Device::Keyboard => false,
         };
-        if joins && pauses && playing {
+        // At "GET READY" it is a button like any other.
+        let waits = matches!(&self.stage, Stage::Run(live) if live.run().play().is_some_and(|p| p.waits));
+        if joins && pauses && playing && !waits {
             self.press(Key::Pause);
-        } else if let Some((who, there)) = joins.then(|| self.seats.toggle(device, first, count)).flatten() {
+        } else if let Some((who, there)) = (joins && !(pauses && waits)).then(|| self.seats.toggle(device, first, count)).flatten() {
             self.set_controls();
             self.say(format!("PLAYER {} HAS {}", who + 1, if there { "JOINED" } else { "LEFT" }));
         } else {
@@ -966,15 +996,29 @@ impl Game {
         } else if between.is_none() {
             if play.world.game_over() {
                 hud::sign(&hud::game_over(), &WHITE, out);
-            } else if play.ready > 0 {
-                hud::sign(&scene.signs[0], &scene.signs_pal, out);
+            } else if play.waits {
+                self.announce(play.start.level, scene, out);
                 if live.together().is_some() {
                     let who = NAMES[play.start.characters[live.me]];
-                    self.small.centred(&format!("YOU ARE PLAYER {}, THE {who}", live.me + 1), 150, 0xFF_FFFF, out);
+                    self.small.centred(&format!("YOU ARE PLAYER {}, THE {who}", live.me + 1), 152, 0xFF_FFFF, out);
                 }
             }
         }
         self.draw_link(live, out);
+    }
+
+    /// Which world and level this is, and that somebody has to begin.
+    fn announce(&self, level: char, scene: &Scene, out: &mut Frame) {
+        screens::dim(out);
+        let n = (level as usize).saturating_sub('A' as usize).min(LEVELS.len() - 1);
+        self.small.centred(&format!("WORLD {}", n / 4 + 1), 26, PALE, out);
+        text::big(&self.menu, WORLDS[n / 4], 36, false, false, out);
+        self.small.centred(&format!("LEVEL {}", n % 4 + 1), 62, PALE, out);
+        text::big(&self.menu, LEVELS[n], 72, true, false, out);
+        hud::sign_at(&scene.signs[0], &scene.signs_pal, 98, out);
+        if self.ticks / 25 % 2 == 0 {
+            self.small.centred("PRESS FIRE", 166, 0xFF_FFFF, out);
+        }
     }
 
     /// What there is to say about the line to the other machine.

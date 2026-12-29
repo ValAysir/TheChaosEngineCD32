@@ -42,6 +42,17 @@ fn stock() -> Arc<Stock> {
     Arc::new(Stock { kits: std::array::from_fn(|_| kit.clone()), prices, lives: 3 })
 }
 
+/// Past "GET READY", with everything let go again.
+fn begin(run: &mut Run, levels: &dyn Levels) {
+    let who = run.controls().iter().position(|c| *c == Control::Human).unwrap();
+    let mut presses = [NONE; 3];
+    (0..30).for_each(|_| run.step(&presses, levels));
+    presses[who] = FIRE;
+    run.step(&presses, levels);
+    run.step(&[NONE; 3], levels);
+    assert!(!run.play().unwrap().waits);
+}
+
 fn steps(run: &mut Run, presses: [Press; 2], ticks: u32) {
     for _ in 0..ticks {
         run.step(&presses, &Made);
@@ -66,7 +77,7 @@ fn playing(apart: bool) -> Run {
     tap(&mut run, 1, FIRE);
     steps(&mut run, [FIRE, NONE], 1);
     assert_eq!((run.begun(), run.play().unwrap().start.level, run.play().unwrap().fresh), (1, 'A', true));
-    steps(&mut run, [NONE; 2], 60);
+    begin(&mut run, &Made);
     run
 }
 
@@ -122,7 +133,7 @@ fn every_part_counts_in_the_checksum() {
     let plain = run.checksum();
     assert_eq!(sum(&|_| {}), plain);
     assert_ne!(sum(&|r| r.pause()), plain);
-    assert_ne!(sum(&|r| r.finish()), plain);
+    assert_ne!(sum(&|r| _ = r.finish()), plain);
     let after = |r: &mut Run, presses| {
         r.finish();
         steps(r, [NONE; 2], 30);
@@ -185,7 +196,7 @@ fn one_who_leaves_from_afar_leaves_the_other_playing() {
         steps(&mut run, [NONE; 2], 60);
         tap(&mut run, 1 - who, FIRE);
         assert_eq!(run.play().unwrap().start.level, 'B');
-        steps(&mut run, [NONE; 2], 60);
+        begin(&mut run, &Made);
         leave(&mut run, 1 - who);
         assert!(matches!(run.stage(), Stage::Over(End::Left)));
     }
@@ -246,7 +257,7 @@ fn an_order_stays_with_the_one_it_was_meant_for() {
     let start = Start { level: 'A', entrance: 0, characters: [0, 1, 2].into(), party: Party::new([60; 3], 3) };
     let mut run = Run::resume(start, controls, false, stock(), &Wide);
     let go = |run: &mut Run, press: Press, ticks: u32| (0..ticks).for_each(|_| run.step(&[press, NONE, NONE], &Wide));
-    go(&mut run, NONE, 80);
+    begin(&mut run, &Wide);
     let first = run.play().unwrap().ordered().unwrap();
     let hold = Press { ask: true, ..NONE };
     go(&mut run, hold, 5);
@@ -278,7 +289,7 @@ fn able(computers: usize) -> Run {
         play.world.set_kit(i, kit.clone());
         play.world.players[i].owned = 0b111;
     }
-    alone(&mut run, NONE, 80);
+    begin(&mut run, &Wide);
     run
 }
 
@@ -366,4 +377,47 @@ fn in_menus_the_pad_moves_about() {
     let before = at(&run);
     steps(&mut run, [pad(Dir8::E), NONE], 1);
     assert_ne!(at(&run), before);
+}
+
+#[test]
+fn a_level_waits_until_somebody_begins() {
+    let start = Start { level: 'A', entrance: 0, characters: [0, 1].into(), party: Party::new([60; 2], 3) };
+    for (who, press) in [(0, FIRE), (1, FIRE), (1, Press { confirm: true, ..NONE }), (0, Press { input: Input { special: true, ..NONE.input }, ..NONE })] {
+        let mut run = Run::resume(start, PEOPLE, true, stock(), &Made);
+        let mut presses = [NONE; 2];
+        presses[who] = press;
+        // Still held from before, and then nothing at all.
+        if !press.confirm {
+            steps(&mut run, presses, 40);
+        }
+        let still = run.play().unwrap().world.checksum();
+        steps(&mut run, [NONE; 2], 500);
+        assert!(run.play().unwrap().waits && run.play().unwrap().world.checksum() == still);
+        steps(&mut run, presses, 1);
+        assert_eq!((run.play().unwrap().waits, run.noises()), (false, &[Noise::Begin { all: true }][..]));
+        // Held on it fires no shot.
+        steps(&mut run, presses, 20);
+        assert!(run.play().unwrap().world.bullets().is_empty());
+        steps(&mut run, [NONE; 2], 2);
+        steps(&mut run, [FIRE, NONE], 2);
+        assert!(!run.play().unwrap().world.bullets().is_empty());
+    }
+    // Too soon to be meant; and it can be paused.
+    let mut run = Run::resume(start, PEOPLE, true, stock(), &Made);
+    steps(&mut run, [NONE; 2], 1);
+    steps(&mut run, [FIRE, NONE], 1);
+    assert!(run.play().unwrap().waits);
+    tap(&mut run, 0, PAUSE);
+    assert!(run.play().unwrap().pause.is_some());
+}
+
+#[test]
+fn who_begins_alone_is_announced_alone() {
+    let mut party = Party::new([60; 2], 3);
+    party.members[1].lives = 0;
+    let start = Start { level: 'A', entrance: 0, characters: [0, 1].into(), party };
+    let mut run = Run::resume(start, [Control::Human, Control::Partner], false, stock(), &Made);
+    steps(&mut run, [NONE; 2], 20);
+    steps(&mut run, [FIRE, NONE], 1);
+    assert_eq!(run.noises(), [Noise::Begin { all: false }]);
 }

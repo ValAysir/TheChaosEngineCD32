@@ -9,8 +9,10 @@ use ce_data::shop::Prices;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-/// How long "GET READY" stays, and the explosions after the last boss.
-const READY_TICKS: u32 = 50;
+/// How long "GET READY" stays at least, so that nobody who hammers a button misses it.
+const READY_TICKS: u32 = 15;
+/// From the end of the last life to the question what now; and the explosions after the last boss.
+const LOST_TICKS: u32 = 50;
 const WON_TICKS: u32 = 150;
 /// Two people who both press pause mean the same.
 const TOGETHER: u32 = 25;
@@ -79,8 +81,10 @@ pub struct Play {
     pub world: World,
     /// The screens after a level, and where that led.
     pub between: Option<(Interlude, Exit)>,
-    /// Ticks for which "GET READY" still holds everything up.
-    pub ready: u32,
+    /// The level shows, but "GET READY" holds everything up until somebody presses a button.
+    pub waits: bool,
+    /// For how long.
+    waited: u32,
     /// Whether this level was reached by playing, so that it ought to be saved.
     pub fresh: bool,
     pub pause: Option<List>,
@@ -177,6 +181,11 @@ pub fn any_of(inputs: &[Input]) -> Input {
 /// Four levels to a world.
 fn world_of(letter: char) -> u32 {
     (letter as u32).saturating_sub('A' as u32) / 4
+}
+
+/// What is heard on the way from one level to another.
+fn farewell(from: char, to: char) -> Noise {
+    if world_of(from) == world_of(to) { Noise::LevelDone } else { Noise::WorldDone }
 }
 
 impl Run {
@@ -279,15 +288,18 @@ impl Run {
     }
 
     /// For testing: this level is over, as if the way out had been taken.
-    pub fn finish(&mut self) {
+    /// Gives what is heard then.
+    pub fn finish(&mut self) -> Option<Noise> {
         let prices = self.stock.prices;
         if let Some(play) = self.play_mut() {
             let playing = play.between.is_none() && play.pause.is_none() && !play.world.game_over() && !play.world.won();
             if playing && play.start.level < LAST {
                 let exit = Exit { level: (play.start.level as u8 + 1) as char, entrance: 0 };
                 play.between = Some((Interlude::after(&play.world, play.start.level, prices), exit));
+                return Some(farewell(play.start.level, exit.level));
             }
         }
+        None
     }
 
     /// For testing: the game is won or lost.
@@ -329,7 +341,8 @@ impl Run {
             start,
             world,
             between: None,
-            ready: READY_TICKS,
+            waits: true,
+            waited: 0,
             fresh,
             pause: None,
             paused_by: None,
@@ -340,7 +353,7 @@ impl Run {
             pads: vec![Pad::default(); count],
             ordered: None,
             stays: 0,
-            muted: vec![false; count + 1],
+            muted: vec![true; count + 1],
         }));
     }
 
@@ -428,9 +441,17 @@ impl Run {
             }
             return;
         }
-        if play.ready > 0 {
-            play.ready -= 1;
+        if play.waits {
+            play.waited = play.waited.saturating_add(1);
             play.order = Input::default();
+            let pressed = |i: usize| inputs[i].fire || inputs[i].special || inputs[i].switch || asks[i] || presses[i].confirm;
+            if play.waited > READY_TICKS && people().any(pressed) {
+                play.waits = false;
+                // That press does nothing else.
+                play.muted.fill(true);
+                let up = play.world.players().iter().filter(|p| p.standing()).count();
+                self.noises.push(Noise::Begin { all: up > 1 });
+            }
             return;
         }
         if play.world.game_over() || play.world.won() {
@@ -439,7 +460,7 @@ impl Run {
             play.over += 1;
             if play.world.won() && play.over >= WON_TICKS {
                 self.stage = Stage::Over(End::Won);
-            } else if play.over == READY_TICKS && play.world.game_over() {
+            } else if play.over == LOST_TICKS && play.world.game_over() {
                 play.stop();
             }
             return;
@@ -459,7 +480,7 @@ impl Run {
         play.world.step(&inputs);
         self.noises.extend(play.world.noises());
         if let Some(exit) = play.world.finished() {
-            self.noises.push(if world_of(play.start.level) == world_of(exit.level) { Noise::LevelDone } else { Noise::WorldDone });
+            self.noises.push(farewell(play.start.level, exit.level));
             play.between = Some((Interlude::after(&play.world, play.start.level, prices), exit));
         }
     }
@@ -495,7 +516,8 @@ impl Run {
                 play.resume();
                 if again {
                     play.world.start_again();
-                    (play.ready, play.over) = (READY_TICKS, 0);
+                    (play.waits, play.waited, play.over) = (true, 0, 0);
+                    play.muted.fill(true);
                     self.begun += 1;
                 }
             }
@@ -511,7 +533,7 @@ impl Run {
         match &self.stage {
             Stage::Hire(hire) => (0u8, hire).hash(&mut h),
             Stage::Play(p) => {
-                (1u8, p.start, p.world.checksum(), &p.between, p.ready, p.fresh, &p.pause).hash(&mut h);
+                (1u8, p.start, p.world.checksum(), &p.between, p.waits, p.waited, p.fresh, &p.pause).hash(&mut h);
                 (p.paused_by, p.paused, p.over).hash(&mut h);
                 p.orders.iter().for_each(|o| o.hash(&mut h));
                 (p.order, &p.pads, &p.muted).hash(&mut h);
