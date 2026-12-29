@@ -14,7 +14,7 @@ Small differences are fine, including in monster behaviour.
 
 ## Not goals
 - Exact reproduction of the original's timing, AI or randomness.
-- Redrawn art, a wider view, or new levels.
+- Redrawn art or new levels. (A wider view was one of these until 2026-12-29.)
 - Shipping any original game data.
 
 ## Would count as failure
@@ -36,7 +36,9 @@ Small differences are fine, including in monster behaviour.
 Formats beyond the file headers are not yet verified. Kroah's Chaos Engine Viewer shows the CD32
 maps and sprites have been decoded before.
 
-**Picture.** Original view and aspect, whole-number scaling, borders where needed.
+**Picture.** Original pixels in a wide frame of 480x270, whole-number scaling, borders where needed.
+Everything that matters stays in the middle 424x264, which a Steam Deck shows. (Until 2026-12-29:
+original view and aspect.)
 
 **Controls.** Left stick or d-pad moves. Right stick turns the character in eight directions without
 moving or firing. The right trigger or a fire button shoots the way you face, moving or standing.
