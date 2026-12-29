@@ -1,4 +1,4 @@
-//! Two whole games and a real server on this machine. Needs CHAOS_DATA.
+//! Two or three whole games and a real server on this machine. Needs CHAOS_DATA.
 
 use crate::compose::Frame;
 use crate::game::{Game, Key};
@@ -51,16 +51,21 @@ impl Drop for Server {
 
 struct Two {
     games: Vec<Game>,
-    dirs: [PathBuf; 2],
+    dirs: Vec<PathBuf>,
     frame: Frame,
     server: Server,
 }
 
 impl Two {
     fn new(tag: &str) -> Two {
+        Two::of(tag, 2)
+    }
+
+    /// As many machines.
+    fn of(tag: &str, count: usize) -> Two {
         let server = Server::start();
         let data = std::env::var_os("CHAOS_DATA").expect("set CHAOS_DATA");
-        let dirs = [0, 1].map(|n| std::env::temp_dir().join(format!("ce-online-{tag}-{n}-{}", std::process::id())));
+        let dirs: Vec<PathBuf> = (0..count).map(|n| std::env::temp_dir().join(format!("ce-online-{tag}-{n}-{}", std::process::id()))).collect();
         let games = dirs.iter().map(|dir| {
             let _ = std::fs::remove_dir_all(dir);
             let mut g = Game::new(GameData::open(std::path::Path::new(&data)).unwrap(), Slots(Some(dir.clone())), Sound::new(None).0).unwrap();
@@ -71,9 +76,9 @@ impl Two {
         Two { games: games.collect(), dirs, frame: Frame::new(1, 1), server }
     }
 
-    /// One tick for both; quicker than in play.
-    fn tick(&mut self, inputs: [Input; 2]) {
-        for (g, input) in self.games.iter_mut().zip(inputs) {
+    /// One tick for all; quicker than in play. Whoever is not named does nothing.
+    fn tick<const N: usize>(&mut self, inputs: [Input; N]) {
+        for (g, input) in self.games.iter_mut().zip(inputs.into_iter().chain(std::iter::repeat(NOTHING))) {
             g.tick(&[input, NOTHING], &[]).unwrap();
         }
         std::thread::sleep(Duration::from_millis(1));
@@ -87,7 +92,7 @@ impl Two {
 
     /// Pressed and let go by one of the two.
     fn press(&mut self, who: usize, input: Input) {
-        let mut inputs = [NOTHING; 2];
+        let mut inputs = [NOTHING; 3];
         inputs[who] = input;
         for _ in 0..3 {
             self.tick(inputs);
@@ -95,11 +100,11 @@ impl Two {
         self.wait(22);
     }
 
-    fn at(&self) -> [String; 2] {
-        [self.games[0].place(), self.games[1].place()]
+    fn at(&self) -> Vec<String> {
+        self.games.iter().map(Game::place).collect()
     }
 
-    fn until(&mut self, places: [&str; 2]) {
+    fn until<const N: usize>(&mut self, places: [&str; N]) {
         let start = Instant::now();
         while self.at() != places {
             self.wait(1);
@@ -154,6 +159,12 @@ impl Two {
         if self.games[0].place() == "menu Load" {
             self.press(0, FIRE);
         }
+        if self.games[0].place() == "menu Count" {
+            if self.games.len() > 2 {
+                self.press(0, DOWN);
+            }
+            self.press(0, FIRE);
+        }
         let start = Instant::now();
         while self.games[0].code().is_none() {
             self.wait(1);
@@ -161,17 +172,21 @@ impl Two {
         }
         self.shot(0, "o_code");
         let code = self.games[0].code().unwrap();
-        self.page(1);
-        self.shot(1, "o_page");
-        self.point(1, "JOIN GAME");
-        self.press(1, FIRE);
-        assert_eq!(self.games[1].place(), "entry Code");
-        code.chars().take(3).for_each(|c| self.games[1].press(Key::Letter(c.to_ascii_lowercase())));
-        self.shot(1, "o_entry");
-        self.games[1].paste(&code);
-        self.games[1].press(Key::Start(Device::Keyboard, None));
+        self.join(1, &code);
+    }
+
+    fn join(&mut self, who: usize, code: &str) {
+        self.page(who);
+        self.shot(who, "o_page");
+        self.point(who, "JOIN GAME");
+        self.press(who, FIRE);
+        assert_eq!(self.games[who].place(), "entry Code");
+        code.chars().take(3).for_each(|c| self.games[who].press(Key::Letter(c.to_ascii_lowercase())));
+        self.shot(who, "o_entry");
+        self.games[who].paste(code);
+        self.games[who].press(Key::Start(Device::Keyboard, None));
         self.wait(2);
-        self.shot(1, "o_join");
+        self.shot(who, "o_join");
     }
 
     fn hire(&mut self) {
@@ -191,7 +206,7 @@ impl Two {
     fn leave(&mut self, who: usize) {
         self.games[who].press(Key::Pause);
         self.wait(25);
-        assert!(self.at().iter().all(|p| p.starts_with("paused")), "{:?}", self.at());
+        assert!(self.at().iter().all(|p| p.starts_with("paused") || p.starts_with("menu")), "{:?}", self.at());
         self.press(who, UP);
         self.shot(who, "o_pause");
         self.press(who, FIRE);
@@ -384,10 +399,12 @@ fn wrong_codes_and_ways_out() {
     t.games[0].server = "127.0.0.1:9".into();
     t.page(0);
     t.press(0, FIRE);
+    t.press(0, FIRE);
     t.until(["lobby THE SERVER DOES NOT ANSWER", "title"]);
     // Leaving the waiting room.
     let mut t = Two::new("room");
     t.page(0);
+    t.press(0, FIRE);
     t.press(0, FIRE);
     t.until(["lobby WAITING FOR YOUR FRIEND", "title"]);
     t.wait(20);
@@ -438,4 +455,106 @@ fn closing_the_window_leaves_the_other_playing() {
         }
         assert!(t.games[0].alone() && t.games[0].place() == "level A", "{}", t.games[0].place());
     }
+}
+
+/// Host and two guests, who have all chosen and play.
+fn three(tag: &str) -> Two {
+    let mut t = Two::of(tag, 3);
+    t.meet("HOST NEW GAME");
+    t.until(["lobby WAITING FOR ANOTHER PLAYER", "lobby WAITING FOR THE HOST TO BEGIN", "title"]);
+    t.shot(0, "o3_lobby");
+    t.shot(1, "o3_guest");
+    let code = t.games[0].code().unwrap();
+    t.join(2, &code);
+    t.until(["hire"; 3]);
+    t.wait(60);
+    for who in [0, 1, 2, 0] {
+        t.press(who, FIRE);
+    }
+    t.until(["level A"; 3]);
+    t.wait(80);
+    t
+}
+
+fn places(g: &Game) -> Vec<(i32, i32)> {
+    g.players().iter().map(|p| (p.body.x, p.body.y)).collect()
+}
+
+#[test]
+#[ignore]
+fn three_play_and_leave_one_by_one() {
+    let mut t = three("three");
+    assert!(t.save(0).unwrap().contains("save 3") && t.save(1).is_none() && t.save(2).is_none());
+    for who in 0..3 {
+        let before = places(&t.games[0]);
+        let mut inputs = [NOTHING; 3];
+        inputs[who] = Input { walk: Some(if who == 2 { Dir8::E } else { Dir8::W }), ..NOTHING };
+        for _ in 0..15 {
+            t.tick(inputs);
+        }
+        t.wait(40);
+        let after = places(&t.games[0]);
+        assert_eq!((0..3).filter(|&i| after[i] != before[i]).collect::<Vec<_>>(), [who]);
+        assert!(t.games.iter().all(|g| places(g) == after));
+    }
+    t.shot(2, "o3_play");
+    // The host goes; the two guests go on with each other.
+    t.leave(0);
+    t.until(["menu Main", "level A", "level A"]);
+    t.wait(50);
+    t.shot(1, "o3_two_left");
+    assert!(!t.games[1].alone() && !t.games[2].alone());
+    let before = places(&t.games[1]);
+    for _ in 0..25 {
+        t.tick([NOTHING, NOTHING, Input { walk: Some(Dir8::E), ..NOTHING }]);
+    }
+    t.wait(60);
+    assert_ne!(places(&t.games[1])[2], before[2]);
+    // Then one of those; the last one has both of the others from the computer.
+    t.leave(1);
+    t.until(["menu Main", "menu Main", "level A"]);
+    t.wait(20);
+    assert!(t.games[2].alone());
+    use ce_sim::Control::{Human, Partner};
+    assert_eq!(t.games[2].controls(), [Partner, Partner, Human]);
+}
+
+#[test]
+#[ignore]
+fn a_window_that_closes_leaves_two_together() {
+    let mut t = three("closed");
+    // The second one's program ends in the ordinary way.
+    drop(t.games.remove(1));
+    let start = Instant::now();
+    while t.games[0].controls()[1] != ce_sim::Control::Partner || t.games[1].controls()[1] != ce_sim::Control::Partner {
+        t.wait(1);
+        assert!(start.elapsed() < Duration::from_secs(3));
+    }
+    t.wait(200);
+    assert!(!t.games[0].alone() && !t.games[1].alone());
+    let before = places(&t.games[0]);
+    for _ in 0..25 {
+        t.tick([NOTHING, Input { walk: Some(Dir8::S), ..NOTHING }]);
+    }
+    assert_ne!(places(&t.games[0])[2], before[2]);
+}
+
+#[test]
+#[ignore]
+fn the_host_need_not_wait_for_a_third() {
+    let mut t = Two::of("early", 3);
+    t.meet("HOST NEW GAME");
+    t.until(["lobby WAITING FOR ANOTHER PLAYER", "lobby WAITING FOR THE HOST TO BEGIN", "title"]);
+    t.wait(100);
+    t.press(1, FIRE);
+    assert_eq!(t.games[1].place(), "lobby WAITING FOR THE HOST TO BEGIN", "a guest cannot");
+    t.press(0, FIRE);
+    t.until(["hire", "hire", "title"]);
+    t.wait(30);
+    for who in [0, 1, 0, 0] {
+        t.press(who, FIRE);
+    }
+    t.until(["level A", "level A", "title"]);
+    use ce_sim::Control::{Human, Partner};
+    assert!(t.games[..2].iter().all(|g| g.controls() == [Human, Human, Partner]));
 }

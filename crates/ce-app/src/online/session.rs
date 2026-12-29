@@ -1,11 +1,14 @@
-//! One run on two machines. Each answers its own person at once and guesses what the other one
-//! does; where a guess was wrong it goes back and plays those ticks again.
+//! One run on two or three machines. Each answers its own person at once and guesses what the others
+//! do; where a guess was wrong it goes back and plays those ticks again.
 
+use super::handover::{has, mask, Words, TOLD};
 use ce_sim::run::Stage;
-use ce_sim::{Control, Dir8, Input, Levels, Noise, Press, Run, Start};
-use ggrs::{DesyncDetection, Frame, GgrsError, GgrsEvent, GgrsRequest, InputPredictor, InputStatus, NonBlockingSocket, P2PSession, PlayerType, SessionBuilder, SessionState};
+use ce_sim::{Control, Dir8, Input, Levels, Noise, Press, Run, Start, MOST};
+use ggrs::{DesyncDetection, Frame, GgrsError, GgrsEvent, GgrsRequest, InputPredictor, InputStatus, Message, NonBlockingSocket, P2PSession, PlayerType, SessionBuilder, SessionState};
 use serde::{Deserialize, Serialize};
+use std::cell::RefCell;
 use std::collections::VecDeque;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 /// Ticks a second.
@@ -23,8 +26,43 @@ const BRAKE: u32 = 10;
 /// Ticks in which the same noise, played again, is the same event a little earlier or later.
 const NEAR: Frame = 8;
 
-/// What the other machine calls us; there are only two.
+/// Between two times that the same words are said.
+const AGAIN: Duration = Duration::from_millis(100);
+/// Copies of the run that are kept: from any tick that may still have to be gone back to.
+const KEPT: usize = 2 * AHEAD + 4;
+
+/// A player, counted from 0.
 pub type Seat = u8;
+
+/// What there is between this machine and the others.
+pub trait Lines {
+    fn send(&mut self, to: Seat, epoch: u8, message: &Message);
+    fn receive(&mut self, epoch: u8, players: usize) -> Vec<(Seat, Message)>;
+    /// How long nothing has come from him.
+    fn silent(&self, who: Seat) -> Duration;
+    /// Whether he has said goodbye.
+    fn gone(&self, who: Seat) -> bool;
+    /// For settling how it goes on without somebody.
+    fn say(&mut self, to: Seat, words: &[u8]);
+    fn said(&mut self) -> Vec<(Seat, Vec<u8>)>;
+}
+
+/// What GGRS sends and receives through, for as long as nobody goes.
+struct Mouth {
+    lines: Rc<RefCell<dyn Lines>>,
+    epoch: u8,
+    players: usize,
+}
+
+impl NonBlockingSocket<Seat> for Mouth {
+    fn send_to(&mut self, message: &Message, to: &Seat) {
+        self.lines.borrow_mut().send(*to, self.epoch, message);
+    }
+
+    fn receive_all_messages(&mut self) -> Vec<(Seat, Message)> {
+        self.lines.borrow_mut().receive(self.epoch, self.players)
+    }
+}
 
 /// A press in sixteen bits.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -95,11 +133,13 @@ impl Echo {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Link {
-    /// The two are still finding each other.
+    /// They are still finding each other.
     Starting,
     Good,
-    /// Nothing has come from the other one for a while.
-    Waiting(Duration),
+    /// Nothing has come from this one for a while.
+    Waiting(Seat, Duration),
+    /// Somebody has gone, and the others are settling how it goes on.
+    Settling,
 }
 
 /// What came of one tick.
@@ -110,6 +150,8 @@ pub struct Tick {
     pub noises: Vec<Noise>,
     /// A level that has begun, and this is certain.
     pub begun: Option<Start>,
+    /// Those whom the computer plays for from now on, while others are still there.
+    pub gone: Vec<Seat>,
 }
 
 /// Something after which it goes on differently.
@@ -121,54 +163,102 @@ enum Turn {
     Over,
 }
 
+/// While it is being settled how it goes on without somebody.
+struct Settling {
+    /// Those who stay, as far as is known here.
+    stay: u8,
+    mine: Words,
+    said: Option<Instant>,
+    /// The last words of each other one.
+    theirs: Vec<(Seat, Words)>,
+}
+
 pub struct Session {
     p2p: P2PSession<Terms>,
+    lines: Rc<RefCell<dyn Lines>>,
+    delay: usize,
     run: Run,
-    me: usize,
+    me: Seat,
+    /// Everybody who still plays, in order. The computer has the other characters.
+    members: Vec<Seat>,
+    /// How many times somebody has gone, and the tick with which the present line-up began.
+    epoch: u8,
+    base: Frame,
     /// The next tick to be played.
     frame: Frame,
+    /// The last tick for which everybody's presses are known and played.
+    sure: Frame,
+    /// Presses by tick, and the run before a tick.
+    pressed: VecDeque<(Frame, Vec<Wire>)>,
+    states: VecDeque<(Frame, Run)>,
+    settling: Option<Settling>,
+    /// What was settled last, for one who did not hear it.
+    settled: Option<Words>,
+    /// Those who have chosen to leave, which is certain.
+    leaving: Vec<Seat>,
     echo: Echo,
     /// Turns that may still be taken back, with the tick in which they came.
     turns: VecDeque<(Frame, Turn)>,
     /// The last of them that is certain and ends something.
     end: Option<Turn>,
-    /// The other one is not listened to any more.
+    /// Nobody else is listened to any more.
     parted: bool,
+    /// The others go on, but without this one.
+    left_out: bool,
     /// Ticks to let go by, and how many have been asked for.
     brake: u32,
     ticks: u32,
-    heard: Instant,
+    /// The last time that it went on.
+    went: Instant,
     differs: bool,
 }
 
+fn connect(lines: &Rc<RefCell<dyn Lines>>, members: &[Seat], me: Seat, epoch: u8, delay: usize) -> Result<P2PSession<Terms>, GgrsError> {
+    let mut builder = SessionBuilder::<Terms>::new()
+        .with_num_players(members.len())?
+        .with_fps(RATE)?
+        .with_max_prediction_window(AHEAD)
+        .with_input_delay(delay)
+        // When to give up is decided here: GGRS breaks if it has to do that at the wrong moment.
+        .with_disconnect_timeout(Duration::from_secs(1 << 30))
+        .with_disconnect_notify_delay(Duration::from_secs(1 << 29))
+        .with_desync_detection_mode(DesyncDetection::On { interval: COMPARE });
+    for (handle, &seat) in members.iter().enumerate() {
+        builder = builder.add_player(if seat == me { PlayerType::Local } else { PlayerType::Remote(seat) }, handle)?;
+    }
+    builder.start_p2p_session(Mouth { lines: lines.clone(), epoch, players: members.len() })
+}
+
 impl Session {
-    /// `me` is 0 for the host. `delay`: ticks before a press counts, on both sides.
-    pub fn new(run: Run, me: usize, delay: usize, line: impl NonBlockingSocket<Seat> + 'static) -> Result<Session, GgrsError> {
-        let other = 1 - me;
-        let p2p = SessionBuilder::<Terms>::new()
-            .with_num_players(2)?
-            .with_fps(RATE)?
-            .with_max_prediction_window(AHEAD)
-            .with_input_delay(delay)
-            // When to give up is decided here: GGRS breaks if it has to do that at the wrong moment.
-            .with_disconnect_timeout(Duration::from_secs(1 << 30))
-            .with_disconnect_notify_delay(Duration::from_secs(1 << 29))
-            .with_desync_detection_mode(DesyncDetection::On { interval: COMPARE })
-            .add_player(PlayerType::Local, me)?
-            .add_player(PlayerType::Remote(other as Seat), other)?
-            .start_p2p_session(line)?;
+    /// `members` are the seats of those who play, `me` among them; the run has a person in each of
+    /// them. `delay`: ticks before a press counts, the same for all.
+    pub fn new(run: Run, me: usize, members: &[Seat], delay: usize, lines: Rc<RefCell<dyn Lines>>) -> Result<Session, GgrsError> {
+        let (me, mut members) = (me as Seat, members.to_vec());
+        members.sort_unstable();
         Ok(Session {
-            p2p,
+            p2p: connect(&lines, &members, me, 0, delay)?,
+            lines,
+            delay,
+            states: VecDeque::from([(0, run.clone())]),
             run,
             me,
+            members,
+            epoch: 0,
+            base: 0,
             frame: 0,
+            sure: -1,
+            pressed: VecDeque::new(),
+            settling: None,
+            settled: None,
+            leaving: Vec::new(),
             echo: Echo::default(),
             turns: VecDeque::new(),
             end: None,
             parted: false,
+            left_out: false,
             brake: 0,
             ticks: 0,
-            heard: Instant::now(),
+            went: Instant::now(),
             differs: false,
         })
     }
@@ -177,19 +267,24 @@ impl Session {
         &self.run
     }
 
-    /// Whether the two machines have come to different ends, which nothing can mend.
+    /// Whether the machines have come to different ends, which nothing can mend.
     pub fn differs(&self) -> bool {
         self.differs
     }
 
     /// Whether this one plays on alone.
     pub fn deserted(&self) -> bool {
-        self.parted || self.end == Some(Turn::Gone(1 - self.me))
+        self.parted
+    }
+
+    /// Whether that is because the others go on without it.
+    pub fn left_out(&self) -> bool {
+        self.left_out
     }
 
     /// Whether this person has chosen to leave.
     pub fn left(&self) -> bool {
-        self.end == Some(Turn::Gone(self.me))
+        self.end == Some(Turn::Gone(self.me.into()))
     }
 
     /// Whether the run is over, and that is certain.
@@ -197,26 +292,46 @@ impl Session {
         self.end == Some(Turn::Over)
     }
 
-    /// The other one has gone. What has been played on guesses is as good as anything now.
+    pub fn others(&self) -> impl Iterator<Item = Seat> + '_ {
+        self.members.iter().copied().filter(|&s| s != self.me)
+    }
+
+    /// The others have gone. What has been played on guesses is as good as anything now.
     pub fn part(&mut self) {
         if !self.parted {
             self.parted = true;
-            self.run.set_control(1 - self.me, Control::Partner);
+            self.settling = None;
+            for other in self.others().collect::<Vec<_>>() {
+                self.run.set_control(other.into(), Control::Partner);
+            }
         }
     }
 
     pub fn link(&self) -> Link {
+        if self.settling.is_some() {
+            return Link::Settling;
+        }
         if self.p2p.current_state() == SessionState::Synchronizing {
             return Link::Starting;
         }
-        let silent = self.heard.elapsed();
-        if silent > PATIENCE { Link::Waiting(silent) } else { Link::Good }
+        if self.went.elapsed() <= PATIENCE {
+            return Link::Good;
+        }
+        let lines = self.lines.borrow();
+        let silent = self.others().map(|s| (lines.silent(s), s)).max();
+        silent.map_or(Link::Good, |(time, seat)| Link::Waiting(seat, time))
     }
 
     pub fn tick(&mut self, mine: &Press, levels: &dyn Levels) -> Tick {
         let mut tick = Tick::default();
-        if self.heard.elapsed() > GIVE_UP {
-            self.part();
+        if !self.parted {
+            self.look_round();
+        }
+        if self.settling.is_some() {
+            self.settle(levels, &mut tick);
+            if !self.parted {
+                return tick;
+            }
         }
         if self.parted {
             self.certain(Frame::MAX, &mut tick);
@@ -228,7 +343,7 @@ impl Session {
             match event {
                 GgrsEvent::WaitRecommendation { skip_frames } => wait = skip_frames,
                 GgrsEvent::DesyncDetected { frame, .. } => {
-                    eprintln!("the two games differ at tick {frame}");
+                    eprintln!("the games differ at tick {}", frame + self.base);
                     self.differs = true;
                 }
                 _ => {}
@@ -245,7 +360,8 @@ impl Session {
             self.brake -= 1;
             return tick;
         }
-        if self.p2p.add_local_input(self.me, Wire::new(mine)).is_err() {
+        let handle = self.members.iter().position(|&s| s == self.me).unwrap_or(0);
+        if self.p2p.add_local_input(handle, Wire::new(mine)).is_err() {
             return tick;
         }
         let before = self.frame;
@@ -257,43 +373,198 @@ impl Session {
                 GgrsRequest::SaveGameState { cell, frame } => {
                     let sum = u128::from(self.run.checksum());
                     cell.save(frame, Some(self.run.clone()), Some(sum));
+                    self.keep();
                 }
                 GgrsRequest::LoadGameState { cell, frame } => {
                     if let Some(run) = cell.load() {
                         self.run = run;
                     }
-                    self.frame = frame;
-                    self.turns.retain(|&(f, _)| f < frame);
+                    self.back_to(frame + self.base);
                 }
                 GgrsRequest::AdvanceFrame { inputs } => {
-                    tick.noises.extend(self.advance(&inputs, levels));
+                    let wires = inputs.iter().map(|&(wire, status)| if status == InputStatus::Disconnected { Wire::default() } else { wire }).collect();
+                    tick.noises.extend(self.advance(wires, levels));
                 }
             }
         }
-        // Too far ahead of the other one's presses, it stays where it is.
+        // Too far ahead of the others' presses, it stays where it is.
         if self.frame > before {
-            (tick.taken, self.heard) = (true, Instant::now());
+            (tick.taken, self.went) = (true, Instant::now());
         }
         // Presses are certain up to there: what they led to is, too. It need not be everything that
         // has been played; on a long line there are always a few ticks more.
-        self.certain(self.p2p.confirmed_frame(), &mut tick);
+        self.sure = self.sure.max((self.p2p.confirmed_frame() + self.base).min(self.frame - 1));
+        self.certain(self.sure, &mut tick);
         tick
+    }
+
+    /// Keeps a copy of the run as it is before the next tick.
+    fn keep(&mut self) {
+        self.states.retain(|(f, _)| *f < self.frame);
+        self.states.push_back((self.frame, self.run.clone()));
+        if self.states.len() > KEPT {
+            self.states.pop_front();
+        }
+    }
+
+    /// The next tick to be played is an earlier one again.
+    fn back_to(&mut self, frame: Frame) {
+        self.frame = frame;
+        self.turns.retain(|&(f, _)| f < frame);
+        self.pressed.retain(|(f, _)| *f < frame);
+        self.states.retain(|(f, _)| *f <= frame);
+    }
+
+    /// Whether anybody has gone, here or in the words of another.
+    fn look_round(&mut self) {
+        let said = self.lines.borrow_mut().said();
+        for (from, bytes) in said {
+            self.listen(from, &bytes);
+        }
+        let stands = self.went.elapsed();
+        let here: Vec<Seat> = {
+            let lines = self.lines.borrow();
+            let among = |s: &Seat| self.settling.as_ref().is_none_or(|p| has(p.stay, *s));
+            let there = |s: &Seat| !lines.gone(*s) && !self.leaving.contains(s) && lines.silent(*s) <= GIVE_UP;
+            self.members.iter().copied().filter(|s| *s == self.me || among(s) && there(s)).collect()
+        };
+        // Everybody is heard and still nothing goes on: that cannot be mended.
+        let here = if stands > 3 * GIVE_UP { mask([self.me]) } else { mask(here) };
+        if here != self.settling.as_ref().map_or(mask(self.members.iter().copied()), |p| p.stay) {
+            self.lose(here);
+        }
+    }
+
+    /// Only these stay.
+    fn lose(&mut self, stay: u8) {
+        if stay == mask([self.me]) {
+            return self.part();
+        }
+        if let Some(settling) = &mut self.settling {
+            (settling.stay, settling.mine.stay, settling.said) = (stay, stay, None);
+            return;
+        }
+        let from = self.sure - TOLD as Frame;
+        let wires = self.pressed.iter().filter(|(f, _)| (from + 1..=self.sure).contains(f)).flat_map(|(_, w)| w.iter().copied()).collect();
+        let mine = Words { epoch: self.epoch, stay, last: self.sure, wires };
+        self.settling = Some(Settling { stay, mine, said: None, theirs: Vec::new() });
+    }
+
+    fn listen(&mut self, from: Seat, bytes: &[u8]) {
+        if !self.members.contains(&from) || from == self.me {
+            // Somebody who has been given up, and does not know: he hears it once more.
+            if let Some(words) = &self.settled {
+                self.lines.borrow_mut().say(from, &words.write());
+            }
+            return;
+        }
+        let Some(&epoch) = bytes.first() else {
+            return;
+        };
+        if epoch.wrapping_add(1) == self.epoch {
+            // He did not hear how it was settled.
+            if let Some(words) = &self.settled {
+                self.lines.borrow_mut().say(from, &words.write());
+            }
+            return;
+        }
+        let Some(words) = Words::read(bytes, self.members.len()).filter(|w| w.epoch == self.epoch && has(w.stay, from)) else {
+            return;
+        };
+        let now = self.settling.as_ref().map_or(mask(self.members.iter().copied()), |s| s.stay);
+        if !has(now, from) {
+            // He is told with everybody else that he is out.
+            return;
+        }
+        if !has(words.stay, self.me) {
+            // They go on without us.
+            self.left_out = true;
+            return self.lose(now & !mask([from]));
+        }
+        if words.stay & now != now || self.settling.is_none() {
+            self.lose(words.stay & now);
+        }
+        if let Some(settling) = &mut self.settling {
+            settling.theirs.retain(|(s, _)| *s != from);
+            settling.theirs.push((from, words));
+        }
+    }
+
+    /// Says how things stand here, and goes on once all who stay have said the same.
+    fn settle(&mut self, levels: &dyn Levels, tick: &mut Tick) {
+        let others: Vec<Seat> = self.others().collect();
+        let Some(settling) = &mut self.settling else {
+            return;
+        };
+        if settling.said.is_none_or(|t| t.elapsed() >= AGAIN) {
+            settling.said = Some(Instant::now());
+            let words = settling.mine.write();
+            others.iter().for_each(|&s| self.lines.borrow_mut().say(s, &words));
+        }
+        let stay = settling.stay;
+        let said: Vec<&Words> = settling.theirs.iter().filter(|(s, w)| has(stay, *s) && w.stay == stay).map(|(_, w)| w).collect();
+        if said.len() + 1 < stay.count_ones() as usize {
+            return;
+        }
+        // Everybody goes to the last tick that anybody is sure of.
+        let players = self.members.len();
+        let best = said.iter().copied().max_by_key(|w| w.last).filter(|w| w.last > self.sure).cloned();
+        let last = best.as_ref().map_or(self.sure, |w| w.last);
+        let missing: Option<Vec<Vec<Wire>>> = (self.sure + 1..=last).map(|f| best.as_ref()?.tick(f, players).map(<[Wire]>::to_vec)).collect();
+        let state = self.states.iter().find(|(f, _)| *f == self.sure + 1).map(|(_, run)| run.clone()).or((self.frame == self.sure + 1).then(|| self.run.clone()));
+        let (Some(missing), Some(state)) = (missing, state) else {
+            eprintln!("online: too far apart to go on together");
+            return self.part();
+        };
+        self.run = state;
+        self.back_to(self.sure + 1);
+        for wires in missing {
+            tick.noises.extend(self.advance(wires, levels));
+        }
+        self.sure = last;
+        self.certain(last, tick);
+        for seat in others.into_iter().filter(|&s| !has(stay, s)) {
+            self.run.set_control(seat.into(), Control::Partner);
+            tick.gone.push(seat);
+        }
+        let members: Vec<Seat> = self.members.iter().copied().filter(|&s| has(stay, s)).collect();
+        match connect(&self.lines, &members, self.me, self.epoch + 1, self.delay) {
+            Ok(p2p) => self.p2p = p2p,
+            Err(e) => {
+                eprintln!("online: {e}");
+                return self.part();
+            }
+        }
+        self.settled = self.settling.take().map(|s| s.mine);
+        self.leaving.retain(|s| members.contains(s));
+        self.left_out = false;
+        (self.members, self.epoch, self.base) = (members, self.epoch + 1, self.frame);
+        (self.went, self.brake) = (Instant::now(), 0);
+        self.pressed.clear();
+        self.states.clear();
+        self.keep();
     }
 
     fn certain(&mut self, frame: Frame, tick: &mut Tick) {
         while let Some((_, turn)) = self.turns.pop_front_if(|(f, _)| *f <= frame) {
             match turn {
                 Turn::Level(start) => tick.begun = Some(start),
+                Turn::Gone(other) if other != usize::from(self.me) => self.leaving.push(other as Seat),
                 end => self.end = self.end.or(Some(end)),
             }
         }
     }
 
-    fn advance(&mut self, inputs: &[(Wire, InputStatus)], levels: &dyn Levels) -> Vec<Noise> {
-        let presses: [Press; 2] = std::array::from_fn(|i| match inputs.get(i) {
-            Some((_, InputStatus::Disconnected)) | None => Press { gone: true, ..Press::default() },
-            Some((wire, _)) => wire.press(),
-        });
+    /// Plays one tick with what each of the members does.
+    fn advance(&mut self, wires: Vec<Wire>, levels: &dyn Levels) -> Vec<Noise> {
+        let mut presses = [Press::default(); MOST];
+        for (&seat, wire) in self.members.iter().zip(&wires) {
+            presses[usize::from(seat)] = wire.press();
+        }
+        self.pressed.push_back((self.frame, wires));
+        if self.pressed.len() > TOLD + KEPT {
+            self.pressed.pop_front();
+        }
         let state = |run: &Run| (run.begun(), run.controls(), matches!(run.stage(), Stage::Over(_)));
         let before = state(&self.run);
         self.run.step(&presses, levels);
@@ -302,7 +573,7 @@ impl Session {
         if after.0 != before.0 {
             self.run.play().filter(|p| p.fresh).map(|p| Turn::Level(p.start)).into_iter().for_each(&mut turn);
         }
-        (0..2).filter(|&i| after.1[i] != before.1[i]).map(Turn::Gone).for_each(&mut turn);
+        (0..after.1.len()).filter(|&i| after.1[i] != before.1[i]).map(Turn::Gone).for_each(&mut turn);
         if after.2 && !before.2 {
             turn(Turn::Over);
         }

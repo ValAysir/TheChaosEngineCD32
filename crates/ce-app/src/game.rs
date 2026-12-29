@@ -3,7 +3,8 @@
 use crate::compose::{Frame, LOW, WIDTH};
 use crate::hud;
 use crate::online::entry::{Done, Entry, What};
-use crate::online::lobby::{Lobby, Same, Step};
+use crate::online::lobby::{Deal, Lobby, Same, Step};
+use crate::online::handover::{has, mask};
 use crate::online::session::{Link, GIVE_UP};
 use crate::online::together::{Parted, Together};
 use crate::scale::{self, Fit, Shape};
@@ -20,7 +21,7 @@ use ce_data::story::{Menu, Painting};
 use ce_data::{GameData, CHARACTERS};
 use ce_sim::menu::{Choice, Line, List};
 use ce_sim::run::{self, End};
-use ce_sim::{Control, Hire, Input, Kit, Noise, Press, Run, Stock};
+use ce_sim::{Control, Few, Hire, Input, Kit, Noise, Press, Run, Stock};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
@@ -33,7 +34,6 @@ const OLD_VIEW: (i32, i32) = (320, 232);
 const SEEN_TICKS: u32 = 50;
 /// Ticks in which leaving has to be asked for twice.
 const SURE_TICKS: u32 = 150;
-const PEOPLE: [Control; 2] = [Control::Human; 2];
 /// How long a note stays.
 const NOTE_TICKS: u32 = 200;
 const PALE: u32 = 0xF0_D8_A0;
@@ -253,12 +253,7 @@ impl Game {
                 .saves
                 .iter()
                 .enumerate()
-                .map(|(n, place)| match place {
-                    Place::Saved(s) if self.hosting && s.characters.len() > 2 => {
-                        slot_line(n, place).with("ONLINE IS FOR TWO CHARACTERS SO FAR").open(false)
-                    }
-                    _ => slot_line(n, place),
-                })
+                .map(|(n, place)| slot_line(n, place))
                 .collect(),
             Page::Replace => self.saves.iter().enumerate().map(|(n, place)| slot_line(n, place).open(true)).collect(),
             Page::Options => {
@@ -289,7 +284,7 @@ impl Game {
                 let saved = self.saves.iter().any(|s| matches!(s, Place::Saved(_)));
                 let known = !self.server.is_empty();
                 vec![
-                    Line::new("HOST NEW GAME").open(known).with("YOU GET A CODE TO TELL YOUR FRIEND"),
+                    Line::new("HOST NEW GAME").open(known).with("YOU GET A CODE TO TELL YOUR FRIENDS"),
                     Line::new("HOST SAVED GAME").open(known && saved).with("YOU ARE PLAYER 1"),
                     Line::new("JOIN GAME").open(known).with("WITH THE CODE THAT YOUR FRIEND TELLS YOU"),
                     Line::new("SERVER").with(if known { &self.server } else { "TYPE THE NAME OF A SERVER FIRST" }),
@@ -477,7 +472,7 @@ impl Game {
     fn back(&mut self, page: Page) {
         self.page(match page {
             Page::Controls => Page::Options,
-            Page::Load | Page::Replace if self.hosting => Page::Online,
+            Page::Count | Page::Load | Page::Replace if self.hosting => Page::Online,
             _ => Page::Main,
         });
     }
@@ -501,8 +496,9 @@ impl Game {
         let both = run::any_of(inputs);
         if let Stage::Lobby(lobby) = &mut self.stage {
             let over = lobby.news().1;
-            match lobby.poll(Instant::now()) {
-                Step::Ready(deal) => self.together(deal.save, deal.delay)?,
+            let begin = pressed && !both.special;
+            match lobby.poll(Instant::now(), begin) {
+                Step::Ready(deal) => self.together(deal)?,
                 Step::Going if pressed && (over || both.special) => self.page(Page::Online),
                 Step::Going => {}
             }
@@ -594,12 +590,15 @@ impl Game {
         if let Some(start) = tick.begun.filter(|_| owner) {
             self.keep(start);
         }
+        for who in tick.gone {
+            self.say(format!("PLAYER {} HAS LEFT", who + 1));
+        }
         match parted {
-            Some(Parted::Alone | Parted::Over) => self.apart(),
+            Some(how @ (Parted::Alone | Parted::LeftOut | Parted::Over)) => self.apart(how),
             Some(Parted::Left) => self.page(Page::Main),
             Some(Parted::Differ) => {
                 self.page(Page::Main);
-                self.say("THE TWO GAMES DID NOT STAY THE SAME");
+                self.say("THE GAMES DID NOT STAY THE SAME");
             }
             None => {}
         }
@@ -609,31 +608,35 @@ impl Game {
     }
 
     /// The online game goes on as one at this machine.
-    fn apart(&mut self) {
+    fn apart(&mut self, how: Parted) {
         let Stage::Run(live) = &mut self.stage else {
             return;
         };
         let Core::Together(together) = &live.core else {
             return;
         };
-        let (mut run, other) = (together.run().clone(), 2 - live.me);
+        let (mut run, me, others) = (together.run().clone(), live.me, together.others());
         run.at_one_machine();
         let over = matches!(run.stage(), run::Stage::Over(_));
         let left = matches!(run.stage(), run::Stage::Over(End::Left));
         live.core = Core::Here(run);
         self.follow();
         if !over {
-            self.say(format!("PLAYER {other} HAS LEFT"));
-        } else if left && other == 1 {
+            self.say(match others[..] {
+                _ if how == Parted::LeftOut => "THE OTHERS WENT ON WITHOUT YOU".into(),
+                [one] => format!("PLAYER {} HAS LEFT", one + 1),
+                _ => "THE OTHERS HAVE LEFT".into(),
+            });
+        } else if left && me > 0 {
             // Only the one who chooses first can go back from there.
             self.say("PLAYER 1 HAS ENDED THE GAME");
         }
     }
 
-    /// Waits for the other one, as the host or with his code.
+    /// Waits for the others, as the host or with his code.
     fn lobby(&mut self, code: Option<ce_net::Code>, save: Option<Save>) {
         let same = self.data.sum().map(|data| Same { rules: crate::online::rules(), data });
-        match same.map_err(Error::from).and_then(|same| Ok(Lobby::new(&self.server, code, save, same)?)) {
+        match same.map_err(Error::from).and_then(|same| Ok(Lobby::new(&self.server, code, save, save.map_or(self.count, |s| s.characters.len()), same)?)) {
             Ok(lobby) => self.go(Stage::Lobby(Box::new(lobby))),
             Err(e) => {
                 eprintln!("online: {e}");
@@ -643,22 +646,23 @@ impl Game {
         }
     }
 
-    /// Both are there.
-    fn together(&mut self, save: Option<Save>, delay: usize) -> Result<(), Error> {
+    /// Everybody is there.
+    fn together(&mut self, deal: Deal) -> Result<(), Error> {
         let Stage::Lobby(lobby) = &mut self.stage else {
             return Ok(());
         };
-        let me = usize::from(!lobby.host());
-        let line = lobby.hand_over();
+        let (me, line) = (lobby.me(), lobby.hand_over());
         self.seats = Seats::default();
         let stock = self.stock.clone();
-        let run = match save {
-            Some(save) => Run::resume(save, PEOPLE, true, stock, &self.library),
-            None => Run::hire(PEOPLE, true, stock),
+        let people = mask(deal.members.iter().copied());
+        let controls = Few::from_fn(deal.count, |i| if has(people, i as u8) { Control::Human } else { Control::Partner });
+        let run = match deal.save {
+            Some(save) => Run::resume(save, controls, true, stock, &self.library),
+            None => Run::hire(controls, true, stock),
         };
-        match Together::new(run, me, delay, line) {
+        match Together::new(run, me, &deal.members, deal.delay, line) {
             Some(together) => {
-                self.go(Stage::Run(Box::new(Live::new(Core::Together(Box::new(together)), me, save.is_some()))));
+                self.go(Stage::Run(Box::new(Live::new(Core::Together(Box::new(together)), me, deal.save.is_some()))));
                 self.follow();
             }
             None => self.page(Page::Online),
@@ -793,11 +797,13 @@ impl Game {
 
     fn picked(&mut self, page: Page, n: usize) -> Result<(), Error> {
         match (page, n) {
-            (Page::Main, 0) => self.page(Page::Count),
-            (Page::Count, 2) => self.back(page),
-            (Page::Online, 0) | (Page::Count, _) => {
+            (Page::Main | Page::Online, 0) => {
                 self.hosting = page == Page::Online;
-                self.count = if page == Page::Count { 2 + n } else { 2 };
+                self.page(Page::Count);
+            }
+            (Page::Count, 2) => self.back(page),
+            (Page::Count, _) => {
+                self.count = 2 + n;
                 match self.saves.iter().position(|s| *s == Place::Empty) {
                 Some(free) => {
                     self.slot = free;
@@ -903,7 +909,7 @@ impl Game {
                     Page::Replace => "NO FREE PLACE. WHICH GAME MAY GO?",
                     Page::Load => "GO ON FROM",
                     Page::Count => "THE COMPUTER PLAYS THE OTHERS",
-                    Page::Online => "TWO PLAYERS, EACH AT HOME",
+                    Page::Online => "TWO OR THREE PLAYERS, EACH AT HOME",
                     _ => "",
                 };
                 self.small.centred(heading, 20, PALE, out);
@@ -944,7 +950,7 @@ impl Game {
             let mut list = list.clone();
             for line in list.lines.iter_mut().filter(|l| l.text == run::LEAVE) {
                 let detail = if live.together().is_some() {
-                    "THE OTHER ONE GOES ON WITH THE COMPUTER"
+                    "THE OTHERS GO ON WITHOUT YOU"
                 } else if !live.owner {
                     "ONLY THE HOST HAS THIS GAME SAVED"
                 } else if !live.saved {
@@ -977,12 +983,15 @@ impl Game {
             return;
         };
         out.page();
-        let other = 2 - live.me;
         match together.link() {
             Link::Starting => self.small.centred("STARTING", 120, PALE, out),
-            Link::Waiting(silent) => {
+            Link::Settling => {
                 screens::dim(out);
-                self.small.centred(&format!("WAITING FOR PLAYER {other}"), 112, 0xFF_FFFF, out);
+                self.small.centred("SOMEBODY HAS GONE. ONE MOMENT", 112, 0xFF_FFFF, out);
+            }
+            Link::Waiting(who, silent) => {
+                screens::dim(out);
+                self.small.centred(&format!("WAITING FOR PLAYER {}", who + 1), 112, 0xFF_FFFF, out);
                 let left = GIVE_UP.saturating_sub(silent).as_secs();
                 self.small.centred(&format!("THE COMPUTER TAKES OVER IN {left}"), 126, PALE, out);
             }
@@ -1031,9 +1040,18 @@ impl Game {
         out.page();
         let (news, over) = lobby.news();
         if let Some(code) = lobby.code() {
-            self.small.centred("TELL YOUR FRIEND THIS CODE", 70, PALE, out);
+            self.small.centred("TELL YOUR FRIENDS THIS CODE", 60, PALE, out);
             let wide: String = code.chars().flat_map(|c| [c, ' ']).collect();
-            text::big(&self.menu, wide.trim_end(), 100, true, false, out);
+            text::big(&self.menu, wide.trim_end(), 84, true, false, out);
+        }
+        let (there, begin) = lobby.there();
+        if !over && !there.is_empty() {
+            let all: Vec<String> = there.iter().map(|n| format!("PLAYER {}", n + 1)).collect();
+            let word = if there.len() > 1 { "ARE" } else { "IS" };
+            self.small.centred(&format!("{} {word} HERE", all.join(" AND ")), 118, 0x90_D0_F0, out);
+        }
+        if begin {
+            self.small.centred("FIRE: BEGIN WITHOUT A THIRD PERSON", 164, PALE, out);
         }
         let dots = if over { 0 } else { (self.ticks / 20 % 4) as usize };
         self.small.centred(&format!("{news}{:<3}", ".".repeat(dots)), 150, 0xFF_FFFF, out);
@@ -1055,8 +1073,8 @@ impl Game {
         let full = hire.full();
         let choose = |who: usize| format!("PLAYER {}: CHOOSE YOUR CHARACTER", who + 1);
         let ask: &str = &match hire.turn() {
-            _ if me.is_some_and(|me| me != hire.driver()) => "THE OTHER PLAYER IS CHOOSING".into(),
-            Some(_) if me.is_some() => "CHOOSE YOUR CHARACTER".into(),
+            _ if me.is_some_and(|me| me != hire.driver()) => format!("PLAYER {} IS CHOOSING", hire.driver() + 1),
+            Some((_, Control::Human)) if me.is_some() => "CHOOSE YOUR CHARACTER".into(),
             Some((who, Control::Human)) => choose(who),
             Some(_) => "NOW CHOOSE THE COMPUTER'S CHARACTER".into(),
             None => "FIRE TO BEGIN, B OR ESC TO GO BACK".into(),

@@ -1,12 +1,9 @@
-//! Two sessions over a made-up line, and one that goes back all the time.
+//! Sessions over a made-up line, and one that goes back all the time.
 
 use super::*;
 use crate::scene::Library;
 use ce_data::{GameData, CHARACTERS};
 use ce_sim::{Kit, Party, Stock};
-use ggrs::Message;
-use std::cell::RefCell;
-use std::rc::Rc;
 use std::sync::Arc;
 
 const PEOPLE: [Control; 2] = [Control::Human; 2];
@@ -51,6 +48,14 @@ fn at(level: char, stock: &Arc<Stock>, levels: &Library) -> Run {
     Run::resume(Start { level, entrance: 0, characters: [0, 4].into(), party }, PEOPLE, true, stock.clone(), levels)
 }
 
+/// Three characters, of which the first few are people's.
+fn trio(level: char, people: usize, stock: &Arc<Stock>, levels: &Library) -> Run {
+    let mut party = Party::of([&stock.kits[0], &stock.kits[4], &stock.kits[2]], 9);
+    party.treasure = 5000;
+    let controls = ce_sim::Few::from_fn(3, |i| if i < people { Control::Human } else { Control::Partner });
+    Run::resume(Start { level, entrance: 0, characters: [0, 4, 2].into(), party }, controls, true, stock.clone(), levels)
+}
+
 fn after(level: char, stock: &Arc<Stock>, levels: &Library) -> Run {
     let mut run = at(level, stock, levels);
     run.finish();
@@ -93,20 +98,21 @@ fn a_noise_played_again_is_heard_once() {
 #[ignore]
 fn going_back_all_the_time_changes_nothing() {
     let (levels, stock) = real();
-    let mut runs = vec![Run::hire(PEOPLE, true, stock.clone())];
+    let mut runs = vec![Run::hire(PEOPLE, true, stock.clone()), Run::hire([Control::Human; 3], true, stock.clone()), trio('D', 3, &stock, &levels)];
     runs.extend("AEHLP".chars().map(|l| at(l, &stock, &levels)));
     // Through the bonus and the shop to the next level.
     runs.extend("BDK".chars().map(|l| after(l, &stock, &levels)));
     for (n, mut run) in runs.into_iter().enumerate() {
+        let count = run.controls().len();
         let mut test = SessionBuilder::<Terms>::new()
-            .with_num_players(2)
+            .with_num_players(count)
             .unwrap()
             .with_max_prediction_window(8)
             .with_check_distance(7)
             .with_input_delay(1)
             .start_synctest_session()
             .unwrap();
-        let (mut dice, mut presses) = (Dice(n as u32 + 1), [Press::default(); 2]);
+        let (mut dice, mut presses) = (Dice(n as u32 + 1), vec![Press::default(); count]);
         for t in 0..5000 {
             for (i, p) in presses.iter_mut().enumerate() {
                 *p = dice.press(p, t);
@@ -117,7 +123,7 @@ fn going_back_all_the_time_changes_nothing() {
                 match request {
                     GgrsRequest::SaveGameState { cell, frame } => cell.save(frame, Some(run.clone()), Some(run.checksum().into())),
                     GgrsRequest::LoadGameState { cell, .. } => run = cell.load().unwrap(),
-                    GgrsRequest::AdvanceFrame { inputs } => run.step(&[inputs[0].0.press(), inputs[1].0.press()], &levels),
+                    GgrsRequest::AdvanceFrame { inputs } => run.step(&inputs.iter().map(|i| i.0.press()).collect::<Vec<_>>(), &levels),
                 }
             }
         }
@@ -126,107 +132,201 @@ fn going_back_all_the_time_changes_nothing() {
 }
 
 /// Messages on their way, by the tick on which they arrive.
+#[derive(Clone)]
+enum Parcel {
+    Game(u8, Message),
+    Words(Vec<u8>),
+}
+
 #[derive(Default)]
 struct Wires {
     now: u32,
-    way: [Vec<(u32, Message)>; 2],
+    /// To each, with the sender.
+    way: [Vec<(u32, Seat, Parcel)>; 3],
     dice: u32,
     delay: u32,
     uneven: u32,
     lost: u32,
-    cut: bool,
+    /// Between these two nothing passes any more, or from and to one at all.
+    cut: Vec<(Seat, Seat)>,
+    off: Vec<Seat>,
+    /// Who has said goodbye.
+    gone: Vec<Seat>,
+}
+
+impl Wires {
+    fn passes(&self, a: Seat, b: Seat) -> bool {
+        !self.off.contains(&a) && !self.off.contains(&b) && !self.cut.contains(&(a, b)) && !self.cut.contains(&(b, a))
+    }
 }
 
 struct End {
     wires: Rc<RefCell<Wires>>,
-    me: usize,
+    me: Seat,
+    heard: [Instant; 3],
+    game: Vec<(Seat, u8, Message)>,
+    words: Vec<(Seat, Vec<u8>)>,
 }
 
-impl NonBlockingSocket<Seat> for End {
-    fn send_to(&mut self, msg: &Message, _: &Seat) {
+impl End {
+    fn new(wires: &Rc<RefCell<Wires>>, me: Seat) -> End {
+        End { wires: wires.clone(), me, heard: [Instant::now(); 3], game: Vec::new(), words: Vec::new() }
+    }
+
+    fn post(&self, to: Seat, parcel: Parcel) {
         let mut w = self.wires.borrow_mut();
         let mut dice = Dice(w.dice);
-        if dice.roll(100) >= w.lost && !w.cut {
+        if dice.roll(100) >= w.lost && w.passes(self.me, to) {
             for _ in 0..1 + u32::from(dice.roll(50) == 0) {
                 let when = w.now + w.delay + dice.roll(w.uneven + 1);
-                w.way[1 - self.me].push((when, msg.clone()));
+                w.way[usize::from(to)].push((when, self.me, parcel.clone()));
             }
         }
         w.dice = dice.0;
     }
 
-    fn receive_all_messages(&mut self) -> Vec<(Seat, Message)> {
+    /// As the line does: whoever is awake greets everybody all the time.
+    fn poll(&mut self) {
         let mut w = self.wires.borrow_mut();
         let now = w.now;
-        let (here, later) = std::mem::take(&mut w.way[self.me]).into_iter().partition(|(t, _)| *t <= now);
-        w.way[self.me] = later;
-        let here: Vec<(u32, Message)> = here;
-        here.into_iter().map(|(_, m)| ((1 - self.me) as Seat, m)).collect()
+        let all = std::mem::take(&mut w.way[usize::from(self.me)]);
+        let (here, later): (Vec<_>, Vec<_>) = all.into_iter().partition(|(t, ..)| *t <= now);
+        w.way[usize::from(self.me)] = later;
+        for (_, from, parcel) in here {
+            self.heard[usize::from(from)] = Instant::now();
+            match parcel {
+                Parcel::Game(epoch, m) => self.game.push((from, epoch, m)),
+                Parcel::Words(b) => self.words.push((from, b)),
+            }
+        }
     }
 }
 
-struct Pair {
+impl Lines for End {
+    fn send(&mut self, to: Seat, epoch: u8, message: &Message) {
+        self.post(to, Parcel::Game(epoch, message.clone()));
+    }
+
+    fn receive(&mut self, epoch: u8, _: usize) -> Vec<(Seat, Message)> {
+        self.game.drain(..).filter(|m| m.1 == epoch).map(|(s, _, m)| (s, m)).collect()
+    }
+
+    fn silent(&self, who: Seat) -> Duration {
+        self.heard[usize::from(who)].elapsed()
+    }
+
+    fn gone(&self, who: Seat) -> bool {
+        self.wires.borrow().gone.contains(&who)
+    }
+
+    fn say(&mut self, to: Seat, words: &[u8]) {
+        self.post(to, Parcel::Words(words.to_vec()));
+    }
+
+    fn said(&mut self) -> Vec<(Seat, Vec<u8>)> {
+        self.words.drain(..).collect()
+    }
+}
+
+struct Group {
     wires: Rc<RefCell<Wires>>,
-    sides: [Session; 2],
-    dice: [Dice; 2],
-    presses: [Press; 2],
-    begun: [Vec<char>; 2],
-    noises: [usize; 2],
-    taken: [u32; 2],
+    ends: Vec<Rc<RefCell<End>>>,
+    sides: Vec<Session>,
+    dice: Vec<Dice>,
+    presses: Vec<Press>,
+    begun: Vec<Vec<char>>,
+    noises: Vec<usize>,
+    taken: Vec<u32>,
+    gone: Vec<Vec<Seat>>,
+    /// Nobody pauses, so that nobody leaves by the menu.
+    calm: bool,
 }
 
-impl Pair {
-    fn new(run: &Run, wires: Wires) -> Pair {
+impl Group {
+    /// As many machines as there are people.
+    fn new(run: &Run, wires: Wires) -> Group {
+        let count = run.controls().iter().filter(|c| **c == Control::Human).count();
         let wires = Rc::new(RefCell::new(wires));
-        let side = |me| Session::new(run.clone(), me, 2, End { wires: wires.clone(), me }).unwrap();
-        Pair { sides: [side(0), side(1)], wires, dice: [Dice(11), Dice(22)], presses: Default::default(), begun: Default::default(), noises: [0; 2], taken: [0; 2] }
+        let members: Vec<Seat> = (0..count as Seat).collect();
+        let ends: Vec<_> = members.iter().map(|&me| Rc::new(RefCell::new(End::new(&wires, me)))).collect();
+        let sides = ends.iter().enumerate().map(|(me, end)| Session::new(run.clone(), me, &members, 2, end.clone()).unwrap()).collect();
+        Group {
+            sides,
+            ends,
+            wires,
+            dice: (0..count as u32).map(|n| Dice(11 * n + 11)).collect(),
+            presses: vec![Press::default(); count],
+            begun: vec![Vec::new(); count],
+            noises: vec![0; count],
+            taken: vec![0; count],
+            gone: vec![Vec::new(); count],
+            calm: false,
+        }
     }
 
-    /// `who` is awake. Ticks go by faster than in play.
-    fn tick(&mut self, who: [bool; 2], idle: bool, levels: &Library) {
+    fn step(&mut self, i: usize, press: &Press, levels: &Library) -> bool {
+        self.ends[i].borrow_mut().poll();
+        let tick = self.sides[i].tick(press, levels);
+        self.noises[i] += tick.noises.len();
+        self.begun[i].extend(tick.begun.map(|s| s.level));
+        self.gone[i].extend(tick.gone);
+        tick.taken
+    }
+
+    /// `awake`: who plays on. Ticks go by faster than in play.
+    fn tick(&mut self, awake: &[bool], idle: bool, levels: &Library) {
         self.wires.borrow_mut().now += 1;
-        for i in 0..2 {
-            if who[i] {
-                let press = if idle { Press::default() } else { self.presses[i] };
-                let tick = self.sides[i].tick(&press, levels);
-                if tick.taken {
+        for i in 0..self.sides.len() {
+            if awake[i] {
+                let mut press = if idle { Press::default() } else { self.presses[i] };
+                press.pause &= !self.calm;
+                if self.step(i, &press, levels) {
                     self.taken[i] += 1;
                     self.presses[i] = self.dice[i].press(&self.presses[i], self.taken[i]);
                 }
-                self.noises[i] += tick.noises.len();
-                self.begun[i].extend(tick.begun.map(|s| s.level));
             }
         }
         std::thread::sleep(Duration::from_micros(700));
     }
 
     fn alike(&self) {
-        assert!(!self.sides[0].differs() && !self.sides[1].differs());
+        assert!(self.sides.iter().all(|s| !s.differs()));
     }
 }
 
 #[test]
 #[ignore]
-fn two_machines_stay_alike_over_any_line() {
+fn machines_stay_alike_over_any_line() {
     let (levels, stock) = real();
-    for (delay, uneven, lost) in [(0, 0, 0), (2, 1, 1), (4, 3, 5), (8, 6, 20)] {
-        let run = if delay == 2 { after('D', &stock, &levels) } else { Run::hire(PEOPLE, true, stock.clone()) };
-        let mut pair = Pair::new(&run, Wires { dice: 3, delay, uneven, lost, ..Wires::default() });
-        for _ in 0..6000 {
-            pair.tick([true; 2], false, &levels);
-            pair.alike();
+    for (n, (delay, uneven, lost)) in [(0, 0, 0), (2, 1, 1), (4, 3, 5), (8, 6, 20), (0, 0, 0), (2, 1, 1), (4, 3, 5), (8, 6, 20)].into_iter().enumerate() {
+        let run = match (n < 4, delay == 2) {
+            (true, true) => after('D', &stock, &levels),
+            (true, false) => Run::hire(PEOPLE, true, stock.clone()),
+            (false, true) => {
+                let mut run = trio('D', 3, &stock, &levels);
+                run.finish();
+                run
+            }
+            (false, false) => Run::hire([Control::Human; 3], true, stock.clone()),
+        };
+        let mut group = Group::new(&run, Wires { dice: 3, delay, uneven, lost, ..Wires::default() });
+        let all = vec![true; group.sides.len()];
+        for _ in 0..5000 {
+            group.tick(&all, false, &levels);
+            group.alike();
         }
-        println!("{delay} {uneven} {lost}%: {:?} ticks, {:?} noises, {:?}", pair.taken, pair.noises, pair.begun);
-        assert!(pair.taken[0].abs_diff(pair.taken[1]) < 20 && pair.taken[0] > 1000, "{:?}", pair.taken);
-        // Time to agree on the last of it.
-        for _ in 0..100 {
-            pair.tick([true; 2], true, &levels);
-        }
-        assert_eq!(pair.begun[0], pair.begun[1]);
-        assert!(!pair.begun[0].is_empty());
+        println!("{delay} {uneven} {lost}%: {:?} ticks, {:?} noises, {:?}", group.taken, group.noises, group.begun);
+        let (least, most) = (group.taken.iter().min().unwrap(), group.taken.iter().max().unwrap());
+        assert!(most - least < 20 && *least > 800, "{:?}", group.taken);
         if delay < 4 {
-            assert!(pair.taken[0] > 5000, "a good line does not slow it down");
+            assert!(*least > 4000, "a good line does not slow it down");
         }
+        // Time to agree on the last of it.
+        for _ in 0..150 {
+            group.tick(&all, true, &levels);
+        }
+        assert!(group.begun.iter().all(|b| *b == group.begun[0] && !b.is_empty()));
+        assert!(group.gone.iter().all(Vec::is_empty));
     }
 }
 
@@ -234,19 +334,19 @@ fn two_machines_stay_alike_over_any_line() {
 #[ignore]
 fn one_stands_still_and_comes_back() {
     let (levels, stock) = real();
-    let mut pair = Pair::new(&at('A', &stock, &levels), Wires { delay: 2, ..Wires::default() });
+    let mut pair = Group::new(&at('A', &stock, &levels), Wires { delay: 2, ..Wires::default() });
     for _ in 0..300 {
-        pair.tick([true; 2], false, &levels);
+        pair.tick(&[true; 2], false, &levels);
     }
     let before = pair.taken[0];
     let slept = Instant::now();
     while slept.elapsed() < Duration::from_millis(1500) {
-        pair.tick([true, false], false, &levels);
+        pair.tick(&[true, false], false, &levels);
     }
     assert!(pair.taken[0] - before <= AHEAD as u32 + 4);
-    assert!(matches!(pair.sides[0].link(), Link::Waiting(t) if t > PATIENCE));
+    assert!(matches!(pair.sides[0].link(), Link::Waiting(1, t) if t > PATIENCE));
     for _ in 0..500 {
-        pair.tick([true; 2], false, &levels);
+        pair.tick(&[true; 2], false, &levels);
     }
     assert!(pair.taken[0] - before > 300 && pair.sides[0].link() == Link::Good);
     pair.alike();
@@ -258,30 +358,59 @@ fn one_goes_and_the_other_plays_on() {
     let (levels, stock) = real();
     for who in 0..2 {
         for cut in [false, true] {
-            let mut pair = Pair::new(&at('A', &stock, &levels), Wires { delay: 3, ..Wires::default() });
+            let mut pair = Group::new(&at('A', &stock, &levels), Wires { delay: 3, ..Wires::default() });
             for _ in 0..300 {
-                pair.tick([true; 2], false, &levels);
+                pair.tick(&[true; 2], false, &levels);
             }
             let mut awake = [true; 2];
             awake[who] = false;
             let stays = 1 - who;
+            let start = Instant::now();
             if cut {
-                pair.wires.borrow_mut().cut = true;
-                let start = Instant::now();
+                pair.wires.borrow_mut().off.push(who as Seat);
                 while !pair.sides[stays].deserted() {
-                    pair.tick(awake, false, &levels);
+                    pair.tick(&awake, false, &levels);
                     assert!(start.elapsed() < GIVE_UP + Duration::from_secs(2));
                 }
                 assert!(start.elapsed() > GIVE_UP / 2);
             } else {
-                pair.sides[stays].part();
-                for _ in 0..20 {
-                    pair.tick(awake, false, &levels);
-                }
+                pair.wires.borrow_mut().gone.push(who as Seat);
+                pair.tick(&awake, false, &levels);
                 assert!(pair.sides[stays].deserted());
             }
             assert_eq!(pair.sides[stays].run().controls()[who], Control::Partner);
         }
+    }
+}
+
+/// Presses this until it has been taken once, and then nothing for a while.
+fn tap(group: &mut Group, who: usize, press: &Press, levels: &Library) {
+    let mut taken = false;
+    for _ in 0..40 {
+        group.wires.borrow_mut().now += 1;
+        for i in 0..group.sides.len() {
+            let now = if i == who && !taken { *press } else { Press::default() };
+            let went = group.step(i, &now, levels);
+            taken |= i == who && went;
+        }
+        std::thread::sleep(Duration::from_micros(700));
+    }
+}
+
+const FIRE: Press = Press {
+    input: Input { walk: None, aim: None, fire: true, lock: false, special: false, switch: false },
+    ask: false,
+    confirm: false,
+    pause: false,
+    undo: false,
+    gone: false,
+};
+
+/// Out by the pause menu.
+fn leave(group: &mut Group, who: usize, levels: &Library) {
+    let up = Press { input: Input { walk: Some(Dir8::N), ..Input::default() }, ..Press::default() };
+    for p in [Press { pause: true, ..Press::default() }, up, FIRE] {
+        tap(group, who, &p, levels);
     }
 }
 
@@ -290,40 +419,33 @@ fn one_goes_and_the_other_plays_on() {
 fn a_long_line_does_not_keep_anybody_from_leaving() {
     let (levels, stock) = real();
     // Longer than presses are held back: the last ticks are guesses all the time.
-    for delay in [4, 6, 8] {
-        let mut pair = Pair::new(&after('C', &stock, &levels), Wires { delay, ..Wires::default() });
-        while pair.taken.iter().any(|&t| t < 100) {
-            pair.tick([true; 2], true, &levels);
+    for (delay, count) in [(4, 2), (6, 2), (8, 2), (1, 3), (6, 3), (8, 3)] {
+        let run = if count == 2 {
+            after('C', &stock, &levels)
+        } else {
+            let mut run = trio('C', 3, &stock, &levels);
+            run.finish();
+            run
+        };
+        let mut group = Group::new(&run, Wires { delay, ..Wires::default() });
+        while group.taken.iter().any(|&t| t < 100) {
+            group.tick(&vec![true; count], true, &levels);
         }
         // Through the bonus screen, for a level that is saved.
-        let press = |fire| Press { input: Input { fire, ..Input::default() }, ..Press::default() };
-        pair.presses[0] = press(true);
-        for fire in [true, false] {
-            let p = press(fire);
-            for _ in 0..40 {
-                pair.wires.borrow_mut().now += 1;
-                for i in 0..2 {
-                    let mine = if i == 0 { p } else { Press::default() };
-                    let tick = pair.sides[i].tick(&mine, &levels);
-                    pair.begun[i].extend(tick.begun.map(|s| s.level));
-                }
-                std::thread::sleep(Duration::from_micros(700));
-            }
+        tap(&mut group, 0, &FIRE, &levels);
+        tap(&mut group, 0, &Press::default(), &levels);
+        assert!(group.begun.iter().all(|b| *b == ['D']), "{delay}: {:?}", group.begun);
+        leave(&mut group, 0, &levels);
+        for _ in 0..60 {
+            group.tick(&vec![true; count], true, &levels);
         }
-        assert_eq!(pair.begun, [vec!['D'], vec!['D']], "{delay}");
-        // Out by the pause menu.
-        let up = Press { input: Input { walk: Some(Dir8::N), ..Input::default() }, ..Press::default() };
-        for p in [Press { pause: true, ..Press::default() }, up, press(true)] {
-            let mut taken = false;
-            for _ in 0..40 {
-                pair.wires.borrow_mut().now += 1;
-                taken |= pair.sides[0].tick(&if taken { Press::default() } else { p }, &levels).taken;
-                pair.sides[1].tick(&Press::default(), &levels);
-                std::thread::sleep(Duration::from_micros(700));
-            }
+        assert!(group.sides[0].left(), "{delay} {count}");
+        assert!(group.sides[1..].iter().all(|s| !s.left() && s.run().controls()[0] == Control::Partner));
+        if count == 2 {
+            assert!(group.sides[1].deserted() && !group.sides[0].left_out());
+        } else {
+            assert!(group.sides[1..].iter().all(|s| !s.deserted()) && group.gone[1..] == [[0], [0]]);
         }
-        assert!(pair.sides[0].left() && pair.sides[1].deserted(), "{delay}");
-        assert!(!pair.sides[0].deserted() && !pair.sides[1].left());
     }
 }
 
@@ -332,14 +454,14 @@ fn a_long_line_does_not_keep_anybody_from_leaving() {
 fn a_goodbye_is_understood_at_any_moment() {
     let (levels, stock) = real();
     for n in 0..40u32 {
-        let mut pair = Pair::new(&at('A', &stock, &levels), Wires { delay: n % 5, dice: n, uneven: n % 3, ..Wires::default() });
+        let mut pair = Group::new(&at('A', &stock, &levels), Wires { delay: n % 5, dice: n, uneven: n % 3, ..Wires::default() });
         // From the very beginning on.
         for _ in 0..n * 3 {
-            pair.tick([true; 2], false, &levels);
+            pair.tick(&[true; 2], false, &levels);
         }
-        pair.sides[0].part();
+        pair.wires.borrow_mut().gone.push(1);
         for _ in 0..3 {
-            pair.tick([true, false], false, &levels);
+            pair.tick(&[true, false], false, &levels);
         }
         assert!(pair.sides[0].deserted());
         let mut run = pair.sides[0].run().clone();
@@ -356,14 +478,177 @@ fn a_goodbye_is_understood_at_any_moment() {
 fn a_difference_is_noticed() {
     let (levels, stock) = real();
     let wires = Rc::new(RefCell::new(Wires { delay: 1, ..Wires::default() }));
-    let side = |me: usize, level| Session::new(at(level, &stock, &levels), me, 1, End { wires: wires.clone(), me }).unwrap();
+    let ends = [0, 1].map(|me| Rc::new(RefCell::new(End::new(&wires, me))));
+    let side = |me: usize, level| Session::new(at(level, &stock, &levels), me, &[0, 1], 1, ends[me].clone()).unwrap();
     let mut sides = [side(0, 'A'), side(1, 'B')];
     for _ in 0..500 {
         wires.borrow_mut().now += 1;
-        for s in &mut sides {
+        for (s, e) in sides.iter_mut().zip(&ends) {
+            e.borrow_mut().poll();
             s.tick(&Press::default(), &levels);
         }
         std::thread::sleep(Duration::from_micros(700));
     }
     assert!(sides[0].differs() && sides[1].differs());
+}
+
+/// Those who stay go on alike: they play on for a while, and the copies are the same.
+fn go_on(group: &mut Group, stay: &[usize], levels: &Library, what: &str) {
+    let awake: Vec<bool> = (0..3).map(|i| stay.contains(&i)).collect();
+    let before = group.taken.clone();
+    group.calm = true;
+    let start = Instant::now();
+    // The two shake hands again by the clock, not by ticks.
+    while stay.iter().any(|&i| group.taken[i] - before[i] < 500) {
+        group.tick(&awake, false, levels);
+        assert!(start.elapsed() < Duration::from_secs(10), "{what}: {:?} {before:?}", group.taken);
+    }
+    for _ in 0..150 {
+        group.tick(&awake, true, levels);
+    }
+    let [a, b] = stay else { panic!() };
+    for &i in stay {
+        let s = &group.sides[i];
+        assert!(!s.deserted() && !s.differs() && s.epoch == 1 && s.members.len() == 2, "{what}: {i}");
+        assert_eq!(group.gone[i].len(), 1, "{what}");
+    }
+    // At a tick of which both are sure.
+    let (a, b) = (&group.sides[*a], &group.sides[*b]);
+    let sure = a.sure.min(b.sure) + 1;
+    let now = |s: &Session| (s.frame == sure).then(|| s.run.checksum());
+    let sum = |s: &Session| s.states.iter().find(|(f, _)| *f == sure).map(|(_, r)| r.checksum()).or(now(s));
+    assert!(sum(a).is_some() && sum(a) == sum(b), "{what}: not the same at {sure}: {:?} {:?}, {:?} {:?}", sum(a), sum(b), (a.sure, a.frame, a.over(), a.left()), (b.sure, b.frame, b.over(), b.left()));
+}
+
+#[test]
+#[ignore]
+fn when_one_of_three_goes_two_go_on_together() {
+    let (levels, stock) = real();
+    let mut dice = Dice(77);
+    for n in 0..60u32 {
+        let who = n as usize % 3;
+        let mut run = match n % 5 {
+            0 => Run::hire([Control::Human; 3], true, stock.clone()),
+            1 | 2 => trio('A', 3, &stock, &levels),
+            _ => trio('N', 3, &stock, &levels),
+        };
+        if n % 5 == 2 {
+            // In the shop.
+            run = trio('B', 3, &stock, &levels);
+            run.finish();
+        }
+        let wires = Wires { dice: n, delay: dice.roll(8), uneven: dice.roll(5), lost: dice.roll(15), ..Wires::default() };
+        let what = format!("{n}: {who} at {} {} {}%", wires.delay, wires.uneven, wires.lost);
+        let mut group = Group::new(&run, wires);
+        let ticks = 30 + dice.roll(400);
+        for _ in 0..ticks {
+            group.tick(&[true; 3], false, &levels);
+        }
+        // His last presses reach one and not the other.
+        let stay: Vec<usize> = (0..3).filter(|&i| i != who).collect();
+        group.wires.borrow_mut().cut.push((who as Seat, stay[n as usize / 3 % 2] as Seat));
+        for _ in 0..dice.roll(12) {
+            group.tick(&[true; 3], false, &levels);
+        }
+        {
+            let mut w = group.wires.borrow_mut();
+            w.off.push(who as Seat);
+            w.gone.push(who as Seat);
+        }
+        go_on(&mut group, &stay, &levels, &what);
+    }
+}
+
+#[test]
+#[ignore]
+fn one_of_three_is_cut_off_without_a_word() {
+    let (levels, stock) = real();
+    for who in 0..3 {
+        let mut group = Group::new(&trio('E', 3, &stock, &levels), Wires { delay: 3, uneven: 2, lost: 5, ..Wires::default() });
+        for _ in 0..300 {
+            group.tick(&[true; 3], false, &levels);
+        }
+        let mut awake = [true; 3];
+        // The first of them stands still, while everything still comes to him; the others are awake
+        // and only hear nothing.
+        awake[who] = who != 0;
+        if who != 0 {
+            group.wires.borrow_mut().off.push(who as Seat);
+        }
+        let (start, stay) = (Instant::now(), (0..3).filter(|&i| i != who).collect::<Vec<_>>());
+        while group.sides[stay[0]].epoch == 0 || group.sides[stay[1]].epoch == 0 {
+            group.tick(&awake, false, &levels);
+            assert!(start.elapsed() < GIVE_UP + Duration::from_secs(3), "{who}");
+        }
+        assert!(start.elapsed() > GIVE_UP - Duration::from_secs(1));
+        go_on(&mut group, &stay, &levels, &format!("{who}"));
+        // He is there again: he hears that they have gone on, or has given them up himself.
+        group.wires.borrow_mut().off.clear();
+        for _ in 0..200 {
+            group.tick(&[true; 3], true, &levels);
+        }
+        assert!(group.sides[who].deserted() && (who != 0 || group.sides[who].left_out()), "{who}");
+        assert_eq!(group.sides[who].run().controls().iter().filter(|c| **c == Control::Human).count(), 1);
+    }
+}
+
+#[test]
+#[ignore]
+fn all_the_others_go_one_after_the_other_or_at_once() {
+    let (levels, stock) = real();
+    for at_once in [false, true] {
+        let mut group = Group::new(&trio('A', 3, &stock, &levels), Wires { delay: 3, ..Wires::default() });
+        for _ in 0..200 {
+            group.tick(&[true; 3], false, &levels);
+        }
+        group.wires.borrow_mut().gone.push(1);
+        if !at_once {
+            for _ in 0..2 {
+                group.tick(&[true, false, true], false, &levels);
+            }
+        }
+        // The other one goes in the middle of settling it.
+        group.wires.borrow_mut().gone.push(2);
+        for _ in 0..20 {
+            group.tick(&[true, false, false], false, &levels);
+        }
+        assert!(group.sides[0].deserted());
+        assert_eq!(group.sides[0].run().controls(), [Control::Human, Control::Partner, Control::Partner]);
+    }
+}
+
+#[test]
+#[ignore]
+fn two_who_do_not_hear_each_other_do_not_split_three() {
+    let (levels, stock) = real();
+    let mut group = Group::new(&trio('A', 3, &stock, &levels), Wires { delay: 2, ..Wires::default() });
+    for _ in 0..200 {
+        group.tick(&[true; 3], false, &levels);
+    }
+    group.wires.borrow_mut().cut.push((0, 1));
+    let start = Instant::now();
+    while start.elapsed() < GIVE_UP + Duration::from_secs(3) {
+        group.tick(&[true; 3], false, &levels);
+    }
+    // The third one goes on with one of them, and the other one alone.
+    let alone: Vec<usize> = (0..3).filter(|&i| group.sides[i].deserted()).collect();
+    assert_eq!(alone.len(), 1);
+    assert!(alone[0] < 2);
+    assert!((0..3).filter(|i| !alone.contains(i)).all(|i| group.sides[i].epoch == 1 && !group.sides[i].differs()));
+}
+
+#[test]
+#[ignore]
+fn made_up_words_do_nothing() {
+    let (levels, stock) = real();
+    let mut group = Group::new(&trio('A', 3, &stock, &levels), Wires { delay: 1, ..Wires::default() });
+    let mut dice = Dice(5);
+    for t in 0..2000 {
+        group.tick(&[true; 3], false, &levels);
+        // Not from a player: a player can end his part in the game in any case.
+        let bytes: Vec<u8> = (0..dice.roll(40)).map(|_| dice.roll(256) as u8).collect();
+        group.ends[t % 3].borrow_mut().words.push((dice.roll(3) as Seat, [&[0, 255][..], &bytes].concat()));
+    }
+    assert!(group.sides.iter().all(|s| s.epoch == 0 && !s.deserted() && !s.differs()));
+    assert!(group.taken.iter().all(|&t| t > 1500), "{:?}", group.taken);
 }

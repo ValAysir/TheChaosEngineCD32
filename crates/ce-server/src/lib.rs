@@ -1,7 +1,7 @@
-//! Brings the two players of a game together by a code, and passes their packets on where they
+//! Brings the players of a game together by a code, and passes their packets on where they
 //! cannot reach each other. No sockets in here: packets and the time go in, packets come out.
 
-use ce_net::{Code, Cookie, Packet, Refusal, Secret, Token, Wrong, CODE, LETTERS, LONGEST, ROUND};
+use ce_net::{Code, Cookie, Packet, Refusal, Secret, Token, Wrong, CODE, LETTERS, LONGEST, PLACES, ROUND};
 use std::collections::hash_map::RandomState;
 use std::collections::HashMap;
 use std::hash::BuildHasher;
@@ -20,9 +20,9 @@ const TRIES_IN: Duration = Duration::from_secs(60);
 const REMEMBERED: usize = 100_000;
 /// A cookie is good for one to two of these.
 const COOKIE: Duration = Duration::from_secs(60);
-/// Passed on for each player: packets and bytes a second. A game needs about a tenth of it.
-const PACKETS: u32 = 400;
-const BYTES: usize = 100_000;
+/// Passed on for each player: packets and bytes a second. A game needs about a fifth of it.
+const PACKETS: u32 = 800;
+const BYTES: usize = 200_000;
 
 struct Place {
     token: Token,
@@ -36,9 +36,15 @@ struct Place {
 }
 
 struct Room {
-    secret: Secret,
-    host: Place,
-    guest: Option<Place>,
+    /// Who opened it, and for how many.
+    owner: Ipv4Addr,
+    most: usize,
+    /// The host's is the first. Later ones may be free while somebody sits further on.
+    places: [Option<Place>; PLACES],
+    /// What the two in these places know each other by: 0 and 1, 0 and 2, 1 and 2.
+    secrets: [Secret; PLACES],
+    /// The game goes on: nobody else comes in, and it lasts as long as anybody is there.
+    closed: bool,
 }
 
 pub struct Rooms {
@@ -85,14 +91,40 @@ impl Place {
 }
 
 impl Room {
-    /// The one with this token, and the other.
-    fn places(&mut self, token: &Token) -> Option<(&mut Place, Option<&mut Place>)> {
-        if self.host.token == *token {
-            return Some((&mut self.host, self.guest.as_mut()));
-        }
-        let guest = self.guest.as_mut().filter(|g| g.token == *token)?;
-        Some((guest, Some(&mut self.host)))
+    fn seat(&self, token: &Token) -> Option<usize> {
+        self.places.iter().position(|p| p.as_ref().is_some_and(|p| p.token == *token))
     }
+
+    /// For somebody new.
+    fn free(&self) -> Option<usize> {
+        (1..self.most).find(|&n| self.places[n].is_none() && !self.closed)
+    }
+
+    /// Whoever was here before does not know the new ones.
+    fn renew(&mut self, seat: usize) {
+        (0..PLACES).filter(|&n| n != seat).for_each(|n| self.secrets[pair(n, seat)] = random());
+    }
+
+    /// Tells the one in this place how things stand: the host his code, and everybody of the others.
+    fn tell(&self, code: Code, seat: usize, send: &mut dyn FnMut(SocketAddrV4, &[u8])) {
+        let Some(me) = &self.places[seat] else {
+            return;
+        };
+        if seat == 0 {
+            send(me.public, &Packet::Room { code }.encode());
+        }
+        for (n, other) in self.places.iter().enumerate().filter(|&(n, _)| n != seat) {
+            if let Some(o) = other {
+                let secret = self.secrets[pair(n, seat)];
+                send(me.public, &Packet::Paired { seat: seat as u8, other: n as u8, secret, public: o.public, local: o.local }.encode());
+            }
+        }
+    }
+}
+
+/// Two different places, in either order.
+fn pair(a: usize, b: usize) -> usize {
+    a + b - 1
 }
 
 impl Rooms {
@@ -137,12 +169,12 @@ impl Rooms {
             Err(_) => return,
         };
         match packet {
-            Packet::Host { token, cookie, local } => {
+            Packet::Host { token, cookie, local, places } => {
                 if !self.tokens.contains_key(&token) {
                     if !self.is_there(from, &cookie, now) {
                         return send(from, &Packet::Cookie(self.cookie(from, now, 0)).encode());
                     }
-                    let same = self.rooms.values().filter(|r| r.host.public.ip() == from.ip()).count();
+                    let same = self.rooms.values().filter(|r| r.owner == *from.ip()).count();
                     if self.rooms.len() >= ROOMS || same >= ROOMS_EACH || !self.may_try(*from.ip(), now) {
                         return send(from, &Packet::Refused(Refusal::Busy).encode());
                     }
@@ -150,7 +182,9 @@ impl Rooms {
                         return send(from, &Packet::Refused(Refusal::Busy).encode());
                     };
                     self.tokens.insert(token, code);
-                    self.rooms.insert(code, Room { secret: random(), host: Place::new(token, from, local, now), guest: None });
+                    let host = Some(Place::new(token, from, local, now));
+                    let room = Room { owner: *from.ip(), most: usize::from(places), places: [host, None, None], secrets: [random(), random(), random()], closed: false };
+                    self.rooms.insert(code, room);
                 }
                 self.state(&token, from, now, send);
             }
@@ -163,27 +197,25 @@ impl Rooms {
                     if !self.may_try(*from.ip(), now) {
                         return send(from, &Packet::Refused(Refusal::Busy).encode());
                     }
-                    let why = match self.rooms.get_mut(&code) {
-                        Some(room) if room.guest.is_none() => {
-                            // Whoever was here before does not know the new one.
-                            room.secret = random();
-                            room.guest = Some(Place::new(token, from, local, now));
-                            self.tokens.insert(token, code);
-                            None
-                        }
-                        Some(_) => Some(Refusal::Full),
-                        None => Some(Refusal::NoRoom),
+                    let Some(room) = self.rooms.get_mut(&code) else {
+                        return send(from, &Packet::Refused(Refusal::NoRoom).encode());
                     };
-                    if let Some(why) = why {
-                        return send(from, &Packet::Refused(why).encode());
-                    }
-                    if let Some(room) = self.rooms.get(&code) {
-                        paired(room, &room.host.token, send);
-                    }
+                    let Some(seat) = room.free() else {
+                        return send(from, &Packet::Refused(Refusal::Full).encode());
+                    };
+                    room.renew(seat);
+                    room.places[seat] = Some(Place::new(token, from, local, now));
+                    self.tokens.insert(token, code);
+                    (0..PLACES).filter(|&n| n != seat).for_each(|n| room.tell(code, n, send));
                 }
                 self.state(&token, from, now, send);
             }
-            Packet::Alive { token } => {
+            Packet::Alive { token } | Packet::Close { token } => {
+                let closes = matches!(packet, Packet::Close { .. });
+                let room = self.tokens.get(&token).and_then(|code| self.rooms.get_mut(code));
+                if let Some(room) = room.filter(|r| closes && r.seat(&token) == Some(0)) {
+                    room.closed = true;
+                }
                 if self.tokens.contains_key(&token) {
                     self.state(&token, from, now, send);
                 } else {
@@ -191,14 +223,22 @@ impl Rooms {
                 }
             }
             Packet::Leave { token } => self.remove(&token),
-            Packet::Relay { token, inside } => {
-                let places = self.tokens.get(&token).and_then(|code| self.rooms.get_mut(code)).and_then(|r| r.places(&token));
-                let Some((me, Some(other))) = places else {
+            Packet::Relay { token, to, inside } => {
+                let Some(room) = self.tokens.get(&token).and_then(|code| self.rooms.get_mut(code)) else {
+                    return;
+                };
+                let Some(seat) = room.seat(&token).filter(|&s| s != usize::from(to)) else {
+                    return;
+                };
+                let Some(other) = room.places[usize::from(to)].as_ref().map(|p| p.public) else {
+                    return;
+                };
+                let Some(me) = room.places[seat].as_mut() else {
                     return;
                 };
                 if inside.len() <= LONGEST && me.may(inside.len() + ROUND, now) {
                     (me.public, me.heard) = (from, now);
-                    send(other.public, &Packet::Relayed { inside }.encode());
+                    send(other, &Packet::Relayed { inside }.encode());
                 }
             }
             // The rest is not for a server.
@@ -214,17 +254,20 @@ impl Rooms {
         let Some(room) = self.rooms.get_mut(&code) else {
             return;
         };
-        if let Some((me, _)) = room.places(token) {
+        let Some(seat) = room.seat(token) else {
+            return;
+        };
+        if let Some(me) = &mut room.places[seat] {
             (me.public, me.heard) = (from, now);
         }
-        if room.guest.is_some() {
-            paired(room, token, send);
-        } else {
-            send(from, &Packet::Room { code }.encode());
+        if seat > 0 && room.places.iter().flatten().count() == 1 {
+            // Nobody else is left; it is still his place.
+            return;
         }
+        room.tell(code, seat, send);
     }
 
-    /// Without its host a room is closed; without the guest it is free again.
+    /// Before the game a room is closed without its host, and a guest's place is free again.
     fn remove(&mut self, token: &Token) {
         let Some(code) = self.tokens.remove(token) else {
             return;
@@ -232,12 +275,14 @@ impl Rooms {
         let Some(room) = self.rooms.get_mut(&code) else {
             return;
         };
-        if room.host.token == *token {
-            if let Some(guest) = self.rooms.remove(&code).and_then(|r| r.guest) {
-                self.tokens.remove(&guest.token);
+        let seat = room.seat(token);
+        if let Some(seat) = seat {
+            room.places[seat] = None;
+        }
+        if seat == Some(0) && !room.closed || room.places.iter().all(Option::is_none) {
+            for left in self.rooms.remove(&code).into_iter().flat_map(|r| r.places).flatten() {
+                self.tokens.remove(&left.token);
             }
-        } else {
-            room.guest = None;
         }
     }
 
@@ -245,19 +290,10 @@ impl Rooms {
     pub fn tidy(&mut self, now: Instant) {
         let silent = |p: &Place| now.duration_since(p.heard) > SILENCE;
         let gone: Vec<Token> =
-            self.rooms.values().flat_map(|r| [Some(&r.host), r.guest.as_ref()]).flatten().filter(|p| silent(p)).map(|p| p.token).collect();
+            self.rooms.values().flat_map(|r| r.places.iter().flatten()).filter(|p| silent(p)).map(|p| p.token).collect();
         gone.iter().for_each(|t| self.remove(t));
         self.tries.retain(|_, (since, _)| now.duration_since(*since) < TRIES_IN);
     }
-}
-
-/// Tells the one with this token about the other.
-fn paired(room: &Room, token: &Token, send: &mut dyn FnMut(SocketAddrV4, &[u8])) {
-    let Some(guest) = &room.guest else {
-        return;
-    };
-    let (me, other) = if room.host.token == *token { (&room.host, guest) } else { (guest, &room.host) };
-    send(me.public, &Packet::Paired { secret: room.secret, public: other.public, local: other.local }.encode());
 }
 
 #[cfg(test)]
@@ -307,7 +343,7 @@ mod tests {
         }
 
         fn host(&mut self, from: SocketAddrV4, token: Token) -> Code {
-            let out = self.say(from, Packet::Host { token, cookie: NONE, local: HOME });
+            let out = self.say(from, Packet::Host { token, cookie: NONE, local: HOME, places: 2 });
             assert_eq!((out.len(), out[0].0), (1, from));
             let Ok(Packet::Room { code }) = Packet::decode(&out[0].1) else { panic!("{out:?}") };
             code
@@ -332,18 +368,18 @@ mod tests {
         assert_eq!(s.say(at(1, 1000), Packet::Alive { token: A }).len(), 1);
         let join = Packet::Join { token: B, cookie: NONE, code, local: HOME };
         let out = s.say(at(2, 2000), join.clone());
-        assert_eq!(out.iter().map(|o| o.0).collect::<Vec<_>>(), [at(1, 1000), at(2, 2000)]);
+        assert_eq!(out.iter().map(|o| o.0).collect::<Vec<_>>(), [at(1, 1000), at(1, 1000), at(2, 2000)]);
         let told: Vec<_> = out.iter().map(|o| Packet::decode(&o.1).unwrap()).collect();
-        let [Packet::Paired { secret: one, public: guest, .. }, Packet::Paired { secret: two, public: host, local }] = told[..] else { panic!("{told:?}") };
+        let [Packet::Room { .. }, Packet::Paired { seat: 0, other: 1, secret: one, public: guest, .. }, Packet::Paired { seat: 1, other: 0, secret: two, public: host, local }] = told[..] else { panic!("{told:?}") };
         assert_eq!((one, guest, host, local), (two, at(2, 2000), at(1, 1000), HOME));
         // Lost on the way, it is told again to whoever asks.
-        assert_eq!(s.say(at(2, 2000), join.clone())[0], out[1]);
-        assert_eq!(s.say(at(1, 1000), Packet::Alive { token: A })[0], out[0]);
+        assert_eq!(s.say(at(2, 2000), join.clone())[0], out[2]);
+        assert_eq!(s.say(at(1, 1000), Packet::Alive { token: A }), out[..2]);
         assert_eq!(s.refused(at(3, 1), Packet::Join { token: C, cookie: NONE, code, local: HOME }), Refusal::Full);
         // The guest goes, and another may come, with another secret.
         s.say(at(2, 2000), Packet::Leave { token: B });
         let out = s.say(at(3, 1), Packet::Join { token: C, cookie: NONE, code, local: HOME });
-        let Ok(Packet::Paired { secret, .. }) = Packet::decode(&out[0].1) else { panic!() };
+        let Ok(Packet::Paired { secret, .. }) = Packet::decode(&out[1].1) else { panic!() };
         assert_ne!(secret, one);
         // The host goes, and that is the end of it.
         s.say(at(1, 1000), Packet::Leave { token: A });
@@ -356,23 +392,87 @@ mod tests {
     fn passes_on_between_the_two_only() {
         let mut s = Server::new();
         let code = s.host(at(1, 1000), A);
-        assert_eq!(s.say(at(1, 1000), Packet::Relay { token: A, inside: b"hello" }), []);
+        assert_eq!(s.say(at(1, 1000), Packet::Relay { token: A, to: 1, inside: b"hello" }), []);
         s.say(at(2, 2000), Packet::Join { token: B, cookie: NONE, code, local: HOME });
         let relayed = Packet::Relayed { inside: b"hello" }.encode();
-        assert_eq!(s.say(at(1, 1000), Packet::Relay { token: A, inside: b"hello" }), [(at(2, 2000), relayed.clone())]);
-        assert_eq!(s.say(at(3, 1), Packet::Relay { token: C, inside: b"hello" }), []);
+        assert_eq!(s.say(at(1, 1000), Packet::Relay { token: A, to: 1, inside: b"hello" }), [(at(2, 2000), relayed.clone())]);
+        assert_eq!(s.say(at(3, 1), Packet::Relay { token: C, to: 0, inside: b"hello" }), []);
         // From another address, but it is him: answers go there now.
-        s.say(at(1, 1001), Packet::Relay { token: A, inside: b"hello" });
-        assert_eq!(s.say(at(2, 2000), Packet::Relay { token: B, inside: b"hello" }), [(at(1, 1001), relayed)]);
+        s.say(at(1, 1001), Packet::Relay { token: A, to: 1, inside: b"hello" });
+        assert_eq!(s.say(at(2, 2000), Packet::Relay { token: B, to: 0, inside: b"hello" }), [(at(1, 1001), relayed)]);
         // Not without end.
-        let passed = (0..2000).filter(|_| !s.say(at(1, 1000), Packet::Relay { token: A, inside: b"x" }).is_empty()).count();
-        assert!(passed < 400);
+        let passed = (0..2000).filter(|_| !s.say(at(1, 1000), Packet::Relay { token: A, to: 1, inside: b"x" }).is_empty()).count();
+        assert!(passed < 800);
         s.now += Duration::from_secs(1);
         let big = [0; 1200];
-        let passed = (0..300).filter(|_| !s.say(at(1, 1000), Packet::Relay { token: A, inside: &big }).is_empty()).count();
-        assert!((50..100).contains(&passed), "{passed}");
+        let passed = (0..300).filter(|_| !s.say(at(1, 1000), Packet::Relay { token: A, to: 1, inside: &big }).is_empty()).count();
+        assert!((100..200).contains(&passed), "{passed}");
         s.now += Duration::from_secs(1);
-        assert_eq!(s.say(at(1, 1000), Packet::Relay { token: A, inside: b"x" }).len(), 1);
+        assert_eq!(s.say(at(1, 1000), Packet::Relay { token: A, to: 1, inside: b"x" }).len(), 1);
+    }
+
+    fn join(s: &mut Server, from: SocketAddrV4, token: Token, code: Code) -> Vec<(SocketAddrV4, Packet<'static>)> {
+        let out = s.say(from, Packet::Join { token, cookie: NONE, code, local: HOME });
+        out.into_iter().map(|(to, b)| (to, Packet::decode(b.leak()).unwrap())).collect()
+    }
+
+    #[test]
+    fn three_find_each_other() {
+        let mut s = Server::new();
+        let out = s.say(at(1, 1), Packet::Host { token: A, cookie: NONE, local: HOME, places: 3 });
+        let Ok(Packet::Room { code }) = Packet::decode(&out[0].1) else { panic!() };
+        join(&mut s, at(2, 2), B, code);
+        let out = join(&mut s, at(3, 3), C, code);
+        // Everybody hears of each other one; each two have a secret of their own.
+        let mut pairs: Vec<_> = out
+            .iter()
+            .filter_map(|(to, p)| match p {
+                Packet::Paired { seat, other, secret, public, .. } => {
+                    assert_eq!((*to, *public), (at(seat + 1, u16::from(*seat) + 1), at(other + 1, u16::from(*other) + 1)));
+                    Some(((*seat).min(*other), (*seat).max(*other), *secret))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(pairs.len(), 6);
+        pairs.sort_unstable();
+        pairs.dedup();
+        assert_eq!(pairs.iter().map(|p| (p.0, p.1)).collect::<Vec<_>>(), [(0, 1), (0, 2), (1, 2)]);
+        assert_eq!(s.refused(at(4, 4), Packet::Join { token: [4; 8], cookie: NONE, code, local: HOME }), Refusal::Full);
+        // What is passed on goes to one of them.
+        let relayed = Packet::Relayed { inside: b"x" }.encode();
+        for (from, token, to) in [(1, A, 1), (1, A, 2), (2, B, 2), (3, C, 0)] {
+            let out = s.say(at(from, from.into()), Packet::Relay { token, to, inside: b"x" });
+            assert_eq!(out, [(at(to + 1, u16::from(to) + 1), relayed.clone())]);
+        }
+        assert_eq!(s.say(at(2, 2), Packet::Relay { token: B, to: 1, inside: b"x" }), [], "to himself");
+        // The second goes, and somebody else gets that place; the third one keeps his.
+        s.say(at(2, 2), Packet::Leave { token: B });
+        let out = join(&mut s, at(5, 5), [5; 8], code);
+        assert!(out.iter().any(|(to, p)| *to == at(5, 5) && matches!(p, Packet::Paired { seat: 1, other: 2, .. })));
+        // Without the host there is no game before it has begun.
+        s.say(at(1, 1), Packet::Leave { token: A });
+        assert_eq!((s.rooms.count(), s.rooms.tokens.len()), (0, 0));
+    }
+
+    #[test]
+    fn a_game_goes_on_without_its_host() {
+        let mut s = Server::new();
+        let out = s.say(at(1, 1), Packet::Host { token: A, cookie: NONE, local: HOME, places: 3 });
+        let Ok(Packet::Room { code }) = Packet::decode(&out[0].1) else { panic!() };
+        join(&mut s, at(2, 2), B, code);
+        // Only the host can close it.
+        s.say(at(2, 2), Packet::Close { token: B });
+        join(&mut s, at(3, 3), C, code);
+        s.say(at(1, 1), Packet::Close { token: A });
+        s.say(at(1, 1), Packet::Leave { token: A });
+        assert_eq!(s.say(at(2, 2), Packet::Relay { token: B, to: 2, inside: b"x" }).len(), 1);
+        assert_eq!(s.refused(at(4, 4), Packet::Join { token: [4; 8], cookie: NONE, code, local: HOME }), Refusal::Full);
+        s.say(at(2, 2), Packet::Leave { token: B });
+        assert_eq!(s.say(at(3, 3), Packet::Alive { token: C }), []);
+        assert_eq!(s.rooms.count(), 1);
+        s.say(at(3, 3), Packet::Leave { token: C });
+        assert_eq!((s.rooms.count(), s.rooms.tokens.len()), (0, 0));
     }
 
     #[test]
@@ -385,7 +485,7 @@ mod tests {
             s.say(at(1, 1000), Packet::Alive { token: A });
             s.rooms.tidy(s.now);
         }
-        assert!(s.rooms.rooms[&code].guest.is_none());
+        assert!(s.rooms.rooms[&code].places[1].is_none());
         s.now += SILENCE * 2;
         s.rooms.tidy(s.now);
         assert_eq!((s.rooms.count(), s.rooms.tokens.len(), s.rooms.tries.len()), (0, 0, 0));
@@ -397,7 +497,7 @@ mod tests {
         for n in 0..ROOMS_EACH as u8 {
             s.host(at(1, 1000 + u16::from(n)), [n; 8]);
         }
-        assert_eq!(s.refused(at(1, 1), Packet::Host { token: [99; 8], cookie: NONE, local: HOME }), Refusal::Busy);
+        assert_eq!(s.refused(at(1, 1), Packet::Host { token: [99; 8], cookie: NONE, local: HOME, places: 2 }), Refusal::Busy);
         s.host(at(2, 1), [99; 8]);
         // Trying one code after the other.
         let answers: Vec<_> = (0..60).map(|n| s.refused(at(3, 1), Packet::Join { token: [100 + n; 8], cookie: NONE, code: *b"AAAAA", local: HOME })).collect();
@@ -412,10 +512,10 @@ mod tests {
         let mut s = Server::new();
         for n in 0..ROOMS as u32 {
             let from = SocketAddrV4::new(Ipv4Addr::from(n), 1);
-            s.say(from, Packet::Host { token: u64::from(n).to_be_bytes(), cookie: NONE, local: HOME });
+            s.say(from, Packet::Host { token: u64::from(n).to_be_bytes(), cookie: NONE, local: HOME, places: 2 });
         }
         assert_eq!(s.rooms.count(), ROOMS);
-        assert_eq!(s.refused(at(9, 9), Packet::Host { token: [99; 8], cookie: NONE, local: HOME }), Refusal::Busy);
+        assert_eq!(s.refused(at(9, 9), Packet::Host { token: [99; 8], cookie: NONE, local: HOME, places: 2 }), Refusal::Busy);
     }
 
     #[test]
@@ -423,10 +523,10 @@ mod tests {
         let mut s = Server::new();
         let code = s.host(at(1, 1000), A);
         let samples = [
-            Packet::Host { token: B, cookie: NONE, local: HOME }.encode(),
+            Packet::Host { token: B, cookie: NONE, local: HOME, places: 3 }.encode(),
             Packet::Join { token: B, cookie: NONE, code, local: HOME }.encode(),
             Packet::Alive { token: A }.encode(),
-            Packet::Relay { token: A, inside: &[7; 60] }.encode(),
+            Packet::Relay { token: A, to: 1, inside: &[7; 60] }.encode(),
         ];
         let mut seed = 1u32;
         let mut roll = |n: usize| {
@@ -463,13 +563,13 @@ mod tests {
         let mut s = Server::new();
         for n in 0..60_000u32 {
             let from = SocketAddrV4::new(Ipv4Addr::from(n), 1);
-            let out = s.once(from, &Packet::Host { token: u64::from(n).to_be_bytes(), cookie: [n as u8; 8], local: HOME });
+            let out = s.once(from, &Packet::Host { token: u64::from(n).to_be_bytes(), cookie: [n as u8; 8], local: HOME, places: 3 });
             assert!(matches!(Packet::decode(&out[0].1), Ok(Packet::Cookie(_))));
         }
         assert_eq!((s.rooms.count(), s.rooms.tries.len()), (0, 0));
         // One is good for its own address only, and not for ever.
         let theirs = s.rooms.cookie(at(1, 1), s.now, 0);
-        let host = Packet::Host { token: A, cookie: theirs, local: HOME };
+        let host = Packet::Host { token: A, cookie: theirs, local: HOME, places: 2 };
         assert!(matches!(Packet::decode(&s.once(at(2, 1), &host)[0].1), Ok(Packet::Cookie(_))));
         s.now += COOKIE * 3;
         assert!(matches!(Packet::decode(&s.once(at(1, 1), &host)[0].1), Ok(Packet::Cookie(_))));

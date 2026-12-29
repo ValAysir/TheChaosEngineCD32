@@ -1,8 +1,7 @@
 //! An online game as it goes on: the session, the line under it, and how it ends.
 
-use super::link::Mouth;
 use super::lobby::Shared;
-use super::session::{Link, Session, Tick};
+use super::session::{Link, Seat, Session, Tick};
 use ce_sim::{Levels, Press, Run};
 use std::collections::VecDeque;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -14,11 +13,13 @@ const LINGER: Duration = Duration::from_millis(400);
 const LOOK_BACK: usize = 100;
 const POOR: usize = 8;
 
-/// How it ends for this machine.
+/// How it ends for this machine, unless others are still there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Parted {
-    /// The other one has gone, and the computer plays for him.
+    /// Everybody else has gone, and the computer plays for them.
     Alone,
+    /// The others go on together without this one, who was away for too long.
+    LeftOut,
     /// This one chose to go.
     Left,
     /// The run is over for both.
@@ -37,17 +38,26 @@ pub struct Together {
 }
 
 impl Together {
-    pub fn new(run: Run, me: usize, delay: usize, line: Shared) -> Option<Together> {
+    /// `members`: the places of all who play, this one among them.
+    pub fn new(run: Run, me: usize, members: &[Seat], delay: usize, line: Shared) -> Option<Together> {
         line.borrow_mut().play();
-        let how = if line.borrow().direct(Instant::now()) { "straight" } else { "through the server" };
+        for &other in members.iter().filter(|&&s| usize::from(s) != me) {
+            let how = if line.borrow().direct(other.into(), Instant::now()) { "straight" } else { "through the server" };
+            println!("player {}: {how}", other + 1);
+        }
         let ping = line.borrow().ping().unwrap_or(0);
-        println!("online as player {}, {how}, {ping} ms there and back, {delay} ticks of delay", me + 1);
-        let session = Session::new(run, me, delay, Mouth(line.clone())).map_err(|e| eprintln!("online: {e}")).ok()?;
+        println!("online as player {}, {ping} ms there and back, {delay} ticks of delay", me + 1);
+        let session = Session::new(run, me, members, delay, line.clone()).map_err(|e| eprintln!("online: {e}")).ok()?;
         Some(Together { session, line, me, ending: None, waited: VecDeque::new() })
     }
 
     pub fn me(&self) -> usize {
         self.me
+    }
+
+    /// The places of the others who were there to the end.
+    pub fn others(&self) -> Vec<usize> {
+        self.session.others().map(usize::from).collect()
     }
 
     pub fn run(&self) -> &Run {
@@ -65,15 +75,12 @@ impl Together {
     pub fn tick(&mut self, mine: &Press, levels: &dyn Levels) -> (Tick, Option<Parted>) {
         let now = Instant::now();
         self.line.borrow_mut().poll(now);
-        if self.line.borrow().gone() {
-            self.session.part();
-        }
         let mine = if self.ending.is_some() { Press::default() } else { *mine };
-        // Whatever the other one sends: a broken game ends, and not the program.
+        // Whatever the others send: a broken game ends, and not the program.
         let session = &mut self.session;
         let Ok(tick) = catch_unwind(AssertUnwindSafe(|| session.tick(&mine, levels))) else {
             // The run itself is whole at any time, and can be gone on with.
-            eprintln!("online: something from the other player could not be made sense of");
+            eprintln!("online: something from another player could not be made sense of");
             self.session.part();
             return (Tick::default(), Some(Parted::Alone));
         };
@@ -90,7 +97,7 @@ impl Together {
             } else if self.session.over() {
                 Some(Parted::Over)
             } else if self.session.deserted() {
-                return (tick, Some(Parted::Alone));
+                return (tick, Some(if self.session.left_out() { Parted::LeftOut } else { Parted::Alone }));
             } else {
                 None
             };

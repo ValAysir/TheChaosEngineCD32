@@ -1,12 +1,11 @@
-//! The way to the other player: found with the server's help, straight if there is a straight
+//! The ways to the other players: found with the server's help, straight if there is a straight
 //! way, and through the server if not.
 
-use ce_net::{Body, Code, Cookie, Packet, Refusal, Secret, Token, LONGEST};
-use ggrs::{Message, NonBlockingSocket};
-use std::cell::RefCell;
+use super::session::{Lines, Seat};
+use ce_net::{Body, Code, Cookie, Packet, Refusal, Secret, Token, LONGEST, PLACES};
+use ggrs::Message;
 use std::collections::VecDeque;
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, ToSocketAddrs, UdpSocket};
-use std::rc::Rc;
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
@@ -125,10 +124,19 @@ pub enum State {
     Asking,
     /// The host waits for somebody who knows this.
     Waiting(Code),
-    /// The two are looking for the best way.
+    /// The best way to somebody is still being looked for.
     Reaching,
+    /// There is a way to everybody who is there.
     Connected,
     Failed(Why),
+}
+
+/// What a guest says to what is to be played.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Answer {
+    pub answer: u8,
+    /// His longest way to anybody.
+    pub ping: u16,
 }
 
 struct Other {
@@ -148,12 +156,34 @@ struct Other {
     echoed: u32,
     /// The last few round trips in milliseconds.
     trips: VecDeque<u32>,
+    /// There has been a way to him.
+    connected: bool,
+    /// He said that he goes.
+    gone: bool,
+    /// When he was last told what is to be played, and what he says to that.
+    told: Option<Instant>,
+    answer: Option<Answer>,
 }
 
 impl Other {
     fn new(secret: Secret, near: SocketAddrV4, far: SocketAddrV4, now: Instant) -> Other {
-        let (heard, reached) = ([None; 3], [None; 3]);
-        Other { secret, near, far, since: now, heard, reached, greeted: None, stamp: None, newest: 0, echoed: 0, trips: VecDeque::new() }
+        Other {
+            secret,
+            near,
+            far,
+            since: now,
+            heard: [None; 3],
+            reached: [None; 3],
+            greeted: None,
+            stamp: None,
+            newest: 0,
+            echoed: 0,
+            trips: VecDeque::new(),
+            connected: false,
+            gone: false,
+            told: None,
+            answer: None,
+        }
     }
 
     fn last(&self) -> Instant {
@@ -182,7 +212,11 @@ pub struct Line<P> {
     token: Token,
     /// The code to join with; the host has none.
     join: Option<Code>,
-    state: State,
+    /// Players in this game at most, if this is the host.
+    places: u8,
+    /// The host's, once the server has given it.
+    code: Option<Code>,
+    failed: Option<Why>,
     start: Instant,
     asked: Option<Instant>,
     answered: Option<Instant>,
@@ -190,23 +224,25 @@ pub struct Line<P> {
     looked: Option<Instant>,
     /// What the server wants to see again before it does anything for us.
     cookie: Cookie,
-    other: Option<Other>,
-    /// Somebody who has gone: the server may still speak of him.
-    past: Option<Secret>,
+    /// Our own place; a guest learns it from the server.
+    me: Option<usize>,
+    /// By place.
+    others: [Option<Other>; PLACES],
+    /// Those who have gone: the server may still speak of them.
+    past: VecDeque<Secret>,
     /// Once the game goes on nobody else can come in.
     playing: bool,
-    /// He said that he goes.
-    gone: bool,
-    offer: Option<Vec<u8>>,
-    offer_sent: Option<Instant>,
-    offered: Option<Vec<u8>>,
+    /// What the host says is to be played; and the same as it has come to a guest.
+    offer: Option<(u8, Vec<u8>)>,
+    offered: Option<(u8, Vec<u8>)>,
     answer: Option<u8>,
-    ready: Option<u8>,
-    inbox: VecDeque<Vec<u8>>,
+    inbox: VecDeque<(usize, u8, Vec<u8>)>,
+    words: VecDeque<(usize, Vec<u8>)>,
 }
 
 impl<P: Post> Line<P> {
-    pub fn new(post: P, server: Receiver<Option<SocketAddrV4>>, join: Option<Code>, now: Instant) -> Line<P> {
+    /// With a code to join, or without one as the host of a game for so many.
+    pub fn new(post: P, server: Receiver<Option<SocketAddrV4>>, join: Option<Code>, places: usize, now: Instant) -> Line<P> {
         let mut token = [0; 8];
         if getrandom::fill(&mut token).is_err() {
             // It only has to differ from everybody else's.
@@ -217,78 +253,121 @@ impl<P: Post> Line<P> {
             server: Err(server),
             token,
             join,
-            state: State::Asking,
+            places: places.clamp(2, PLACES) as u8,
+            code: None,
+            failed: None,
             start: now,
             asked: None,
             answered: None,
             looked: None,
             cookie: Cookie::default(),
-            other: None,
-            past: None,
+            me: join.is_none().then_some(0),
+            others: [None, None, None],
+            past: VecDeque::new(),
             playing: false,
-            gone: false,
             offer: None,
-            offer_sent: None,
             offered: None,
             answer: None,
-            ready: None,
             inbox: VecDeque::new(),
+            words: VecDeque::new(),
         }
     }
 
     pub fn state(&self) -> State {
-        self.state
+        let there = || self.others.iter().flatten();
+        match (self.failed, self.code) {
+            (Some(why), _) => State::Failed(why),
+            _ if there().next().is_some() => if there().all(|o| o.connected) { State::Connected } else { State::Reaching },
+            (_, Some(code)) => State::Waiting(code),
+            _ => State::Asking,
+        }
     }
 
-    /// Whether the other one has said goodbye.
-    pub fn gone(&self) -> bool {
-        self.gone
+    pub fn code(&self) -> Option<Code> {
+        self.code
     }
 
-    /// Round trip in milliseconds.
+    pub fn me(&self) -> Option<usize> {
+        self.me
+    }
+
+    /// The places of those to whom there is a way.
+    pub fn connected(&self) -> Vec<usize> {
+        (0..PLACES).filter(|&n| self.others[n].as_ref().is_some_and(|o| o.connected)).collect()
+    }
+
+    /// Whether he has said goodbye, or is not there at all.
+    pub fn gone(&self, who: usize) -> bool {
+        self.others.get(who).and_then(Option::as_ref).is_none_or(|o| o.gone)
+    }
+
+    pub fn silent(&self, who: usize) -> Duration {
+        let last = self.others.get(who).and_then(Option::as_ref).map_or(self.start, Other::last);
+        self.now().saturating_duration_since(last)
+    }
+
+    /// The longest round trip to anybody, in milliseconds.
     pub fn ping(&self) -> Option<u32> {
-        self.other.as_ref()?.ping()
+        self.others.iter().flatten().filter_map(Other::ping).max()
     }
 
     /// Whether packets go straight to him.
-    pub fn direct(&self, now: Instant) -> bool {
-        self.other.as_ref().is_some_and(|o| o.way(now) != RELAY)
+    pub fn direct(&self, who: usize, now: Instant) -> bool {
+        self.others.get(who).and_then(Option::as_ref).is_some_and(|o| o.way(now) != RELAY)
     }
 
     /// From the host: what is to be played. It is said until there is an answer.
     pub fn offer(&mut self, what: Vec<u8>) {
-        if self.offer.as_ref() != Some(&what) {
-            (self.offer, self.offer_sent, self.ready) = (Some(what), None, None);
+        if self.offer.as_ref().is_none_or(|(_, now)| *now != what) {
+            let serial = self.offer.as_ref().map_or(0, |(n, _)| n.wrapping_add(1));
+            self.offer = Some((serial, what));
+            for other in self.others.iter_mut().flatten() {
+                (other.told, other.answer) = (None, None);
+            }
         }
     }
 
     /// What the host has said.
     pub fn offered(&self) -> Option<&[u8]> {
-        self.offered.as_deref()
+        self.offered.as_ref().map(|(_, what)| what.as_slice())
     }
 
     pub fn answer(&mut self, answer: u8) {
-        self.answer = Some(answer);
-        self.say(&Body::Ready(answer));
-    }
-
-    /// The guest's answer.
-    pub fn ready(&self) -> Option<u8> {
-        self.ready
-    }
-
-    pub fn play(&mut self) {
-        self.playing = true;
-    }
-
-    fn fail(&mut self, why: Why) {
-        if !matches!(self.state, State::Failed(_)) {
-            self.state = State::Failed(why);
+        if self.answer != Some(answer) {
+            self.answer = Some(answer);
+            self.say_answer();
         }
     }
 
+    fn say_answer(&mut self) {
+        let ping = self.ping().unwrap_or(0).min(u16::MAX.into()) as u16;
+        if let (Some((serial, _)), Some(answer)) = (&self.offered, self.answer) {
+            let body = Body::Ready { serial: *serial, answer, ping };
+            self.say(0, &body);
+        }
+    }
+
+    /// What this guest says to the last offer.
+    pub fn ready(&self, who: usize) -> Option<Answer> {
+        self.others.get(who)?.as_ref()?.answer
+    }
+
+    /// Whether somebody has begun to play.
+    pub fn begun(&self) -> bool {
+        !self.inbox.is_empty()
+    }
+
+    pub fn play(&mut self) {
+        // The server hears of it at once.
+        (self.playing, self.asked) = (true, None);
+    }
+
+    fn fail(&mut self, why: Why) {
+        self.failed.get_or_insert(why);
+    }
+
     pub fn poll(&mut self, now: Instant) {
-        if matches!(self.state, State::Failed(_)) {
+        if self.failed.is_some() {
             return;
         }
         if let Err(looked_up) = &self.server {
@@ -311,15 +390,22 @@ impl<P: Post> Line<P> {
             self.take(from, &bytes, now);
         }
         self.ask(now);
-        self.greet(now);
+        (0..PLACES).for_each(|n| self.greet(n, now));
         self.look(now);
+    }
+
+    fn who(&self, secret: Secret) -> Option<usize> {
+        self.others.iter().position(|o| o.as_ref().is_some_and(|o| o.secret == secret))
     }
 
     fn take(&mut self, from: SocketAddrV4, bytes: &[u8], now: Instant) {
         let server = self.server.as_ref().ok().copied();
         match Packet::decode(bytes) {
             Ok(Packet::Peer { secret, body }) => {
-                let Some(other) = self.other.as_mut().filter(|o| o.secret == secret) else {
+                let Some(who) = self.who(secret) else {
+                    return;
+                };
+                let Some(other) = &mut self.others[who] else {
                     return;
                 };
                 let way = if from == other.near { NEAR } else { FAR };
@@ -327,12 +413,12 @@ impl<P: Post> Line<P> {
                     // His router may show another address to us than to the server.
                     other.far = from;
                 }
-                self.hear(way, body, now);
+                self.hear(who, way, body, now);
             }
             Ok(Packet::Relayed { inside }) if Some(from) == server => {
                 if let Ok(Packet::Peer { secret, body }) = Packet::decode(inside) {
-                    if self.other.as_ref().is_some_and(|o| o.secret == secret) {
-                        self.hear(RELAY, body, now);
+                    if let Some(who) = self.who(secret) {
+                        self.hear(who, RELAY, body, now);
                     }
                 }
             }
@@ -347,17 +433,21 @@ impl<P: Post> Line<P> {
     /// From the server.
     fn told(&mut self, packet: Packet, now: Instant) {
         match packet {
-            Packet::Cookie(cookie) => (self.cookie, self.asked, self.answered) = (cookie, None, self.answered),
-            Packet::Room { code } if self.other.is_none() && !self.playing => self.state = State::Waiting(code),
-            Packet::Paired { secret, public, local } => {
-                let known = self.past == Some(secret) || self.other.as_ref().is_some_and(|o| o.secret == secret);
-                if !known && !self.playing {
-                    self.other = Some(Other::new(secret, local, public, now));
-                    (self.state, self.offer, self.ready, self.offered, self.answer) = (State::Reaching, None, None, None, None);
+            Packet::Cookie(cookie) => (self.cookie, self.asked) = (cookie, None),
+            Packet::Room { code } if self.join.is_none() => self.code = Some(code),
+            Packet::Paired { seat, other, secret, public, local } => {
+                let (seat, other) = (usize::from(seat), usize::from(other));
+                let known = self.past.contains(&secret) || self.who(secret).is_some();
+                if known || self.playing || seat == other || seat >= PLACES || other >= PLACES || self.me.is_some_and(|me| me != seat) {
+                    return;
+                }
+                self.me = Some(seat);
+                if let Some(old) = self.others[other].replace(Other::new(secret, local, public, now)) {
+                    self.past.push_back(old.secret);
                 }
             }
             // Once there is a way, what the server thinks does not matter.
-            Packet::Refused(why) if !self.playing && self.state != State::Connected => self.fail(match (why, self.join) {
+            Packet::Refused(why) if !self.playing && self.state() != State::Connected => self.fail(match (why, self.join) {
                 (Refusal::NoRoom, Some(_)) => Why::BadCode,
                 (Refusal::NoRoom, None) => Why::NoAnswer,
                 (Refusal::Full, _) => Why::Full,
@@ -368,10 +458,10 @@ impl<P: Post> Line<P> {
         }
     }
 
-    /// From the other one.
-    fn hear(&mut self, way: usize, body: Body, now: Instant) {
+    /// From another player.
+    fn hear(&mut self, who: usize, way: usize, body: Body, now: Instant) {
         let start = self.start;
-        let Some(other) = &mut self.other else {
+        let Some(other) = &mut self.others[who] else {
             return;
         };
         other.heard[way] = Some(now);
@@ -395,34 +485,48 @@ impl<P: Post> Line<P> {
                     }
                 }
             }
-            Body::Setup(what) if self.join.is_some() => {
-                if !self.playing && self.offered.as_deref() != Some(what) {
-                    (self.offered, self.answer) = (Some(what.to_vec()), None);
+            // Only the host has a say in this.
+            Body::Setup(what) if self.join.is_some() && who == 0 => {
+                let Some((&serial, what)) = what.split_first() else {
+                    return;
+                };
+                if !self.playing && self.offered.as_ref().is_none_or(|(n, w)| (*n, w.as_slice()) != (serial, what)) {
+                    (self.offered, self.answer) = (Some((serial, what.to_vec())), None);
                 }
                 // He has not had the answer yet.
-                if let Some(answer) = self.answer {
-                    self.say(&Body::Ready(answer));
-                }
+                self.say_answer();
             }
-            Body::Ready(answer) if self.offer.is_some() => self.ready = Some(answer),
-            Body::Game(bytes) => {
+            Body::Ready { serial, answer, ping } if self.offer.as_ref().is_some_and(|(n, _)| *n == serial) => {
+                other.answer = Some(Answer { answer, ping });
+            }
+            Body::Game { epoch, bytes } => {
                 if self.inbox.len() < MOST_WAITING {
-                    self.inbox.push_back(bytes.to_vec());
+                    self.inbox.push_back((who, epoch, bytes.to_vec()));
                 }
             }
-            Body::Bye if self.playing => self.gone = true,
-            Body::Bye => self.part(),
+            Body::Words(bytes) => {
+                if self.playing && self.words.len() < MOST_WAITING {
+                    self.words.push_back((who, bytes.to_vec()));
+                }
+            }
+            Body::Bye if self.playing => other.gone = true,
+            Body::Bye => self.part(who),
             _ => {}
         }
     }
 
-    /// He has gone before the game: the host may wait for another.
-    fn part(&mut self) {
-        self.past = self.other.take().map(|o| o.secret);
-        if self.join.is_some() {
+    /// He has gone before the game: the host may wait for another. Without the host there is none.
+    fn part(&mut self, who: usize) {
+        if let Some(old) = self.others[who].take() {
+            self.past.push_back(old.secret);
+            if self.past.len() > 50 {
+                self.past.pop_front();
+            }
+        }
+        if self.join.is_some() && who == 0 {
             self.fail(Why::Gone);
         } else {
-            (self.state, self.asked) = (State::Asking, None);
+            self.asked = None;
         }
     }
 
@@ -430,24 +534,27 @@ impl<P: Post> Line<P> {
         let Ok(server) = self.server else {
             return;
         };
+        let alone = self.others.iter().all(Option::is_none);
         let missing = self.answered.is_none() || self.asked > self.answered;
-        let every = if self.state == State::Asking || missing && self.other.is_none() { ASK } else { ALIVE };
+        let known = if self.join.is_some() { !alone } else { self.code.is_some() };
+        let every = if !known || missing && alone { ASK } else { ALIVE };
         if self.asked.is_some_and(|t| now.duration_since(t) < every) {
             return;
         }
         self.asked = Some(now);
-        let (token, cookie) = (self.token, self.cookie);
+        let (token, cookie, places) = (self.token, self.cookie, self.places);
         let packet = match self.join {
-            Some(code) if self.other.is_none() => Packet::Join { token, cookie, code, local: self.post.local(server) },
-            None if self.state == State::Asking && self.other.is_none() => Packet::Host { token, cookie, local: self.post.local(server) },
+            Some(code) if !known => Packet::Join { token, cookie, code, local: self.post.local(server) },
+            None if !known => Packet::Host { token, cookie, local: self.post.local(server), places },
+            None if self.playing => Packet::Close { token },
             _ => Packet::Alive { token },
         };
         self.post.send(server, &packet.encode());
     }
 
-    fn greet(&mut self, now: Instant) {
+    fn greet(&mut self, who: usize, now: Instant) {
         let stamp = now.duration_since(self.start).as_millis() as u32 + 1;
-        let Some(other) = &mut self.other else {
+        let Some(other) = &mut self.others[who] else {
             return;
         };
         let every = if now.duration_since(other.since) < KNOCKING { KNOCK } else { GREET };
@@ -465,40 +572,44 @@ impl<P: Post> Line<P> {
         let hello = Body::Hello { seen, stamp, echo, held };
         // An address in his network that never answers is left alone after a while.
         let near = other.heard[NEAR].is_some() || now.duration_since(other.since) < LOST;
-        for way in [NEAR, FAR, RELAY].into_iter().filter(|&w| w != NEAR || near) {
-            self.send(way, &hello);
+        let due = other.answer.is_none() && other.told.is_none_or(|t| now.duration_since(t) >= GREET);
+        if due {
+            other.told = Some(now);
         }
-        let due = self.offer_sent.is_none_or(|t| now.duration_since(t) >= GREET);
-        if let Some(offer) = self.offer.clone().filter(|_| due && self.ready.is_none()) {
-            self.offer_sent = Some(now);
-            self.say(&Body::Setup(&offer));
+        for way in [NEAR, FAR, RELAY].into_iter().filter(|&w| w != NEAR || near) {
+            self.send(who, way, &hello);
+        }
+        if let Some((serial, what)) = self.offer.clone().filter(|_| due) {
+            self.say(who, &Body::Setup(&[&[serial], &what[..]].concat()));
         }
     }
 
     /// Where things stand, and what has taken too long.
     fn look(&mut self, now: Instant) {
-        let since = |t: Option<Instant>| now.duration_since(t.unwrap_or(self.start));
-        let Some(other) = &self.other else {
-            let most = if self.state == State::Asking { NO_SERVER } else { SERVER_LOST };
-            if since(self.answered) > most {
+        if self.others.iter().all(Option::is_none) {
+            let since = now.duration_since(self.answered.unwrap_or(self.start));
+            if since > if self.state() == State::Asking { NO_SERVER } else { SERVER_LOST } {
                 self.fail(Why::NoAnswer);
             }
             return;
-        };
+        }
         if self.playing {
             return;
         }
-        if now.duration_since(other.last()) > LOST {
-            return self.part();
-        }
-        let ready = other.ping().is_some() && (other.way(now) != RELAY || now.duration_since(other.since) > LOOK);
-        if self.state == State::Reaching && ready {
-            self.state = State::Connected;
+        for who in 0..PLACES {
+            let Some(other) = &mut self.others[who] else {
+                continue;
+            };
+            if now.duration_since(other.last()) > LOST {
+                self.part(who);
+            } else if other.ping().is_some() && (other.way(now) != RELAY || now.duration_since(other.since) > LOOK) {
+                other.connected = true;
+            }
         }
     }
 
-    fn send(&mut self, way: usize, body: &Body) {
-        let (Some(other), Ok(server)) = (&self.other, &self.server) else {
+    fn send(&mut self, who: usize, way: usize, body: &Body) {
+        let (Some(other), Ok(server)) = (&self.others[who], &self.server) else {
             return;
         };
         let packet = Packet::Peer { secret: other.secret, body: body.clone() }.encode();
@@ -509,29 +620,27 @@ impl<P: Post> Line<P> {
             NEAR => self.post.send(other.near, &packet),
             FAR if other.far != other.near => self.post.send(other.far, &packet),
             FAR => {}
-            _ => self.post.send(*server, &Packet::Relay { token: self.token, inside: &packet }.encode()),
+            _ => self.post.send(*server, &Packet::Relay { token: self.token, to: who as u8, inside: &packet }.encode()),
         }
     }
 
     /// On the best way there is.
-    fn say(&mut self, body: &Body) {
-        let way = self.other.as_ref().map(|o| o.way(self.now()));
+    fn say(&mut self, who: usize, body: &Body) {
+        let way = self.others.get(who).and_then(Option::as_ref).map(|o| o.way(self.now()));
         if let Some(way) = way {
-            self.send(way, body);
+            self.send(who, way, body);
         }
     }
 
     /// The time of the last look round; what is said in between goes by it.
     fn now(&self) -> Instant {
-        self.asked.into_iter().chain(self.other.as_ref().and_then(|o| o.greeted)).max().unwrap_or(self.start)
+        self.looked.unwrap_or(self.start)
     }
 
     /// Tells everybody, a few times since it may be lost.
     pub fn leave(&mut self) {
-        for _ in 0..3 {
-            for way in [NEAR, FAR, RELAY] {
-                self.send(way, &Body::Bye);
-            }
+        for (who, way) in (0..3 * 9).map(|n| (n / 3 % 3, n % 3)) {
+            self.send(who, way, &Body::Bye);
         }
         if let Ok(server) = self.server {
             self.post.send(server, &Packet::Leave { token: self.token }.encode());
@@ -539,20 +648,32 @@ impl<P: Post> Line<P> {
     }
 }
 
-/// What GGRS sends and receives through.
-pub struct Mouth<P>(pub Rc<RefCell<Line<P>>>);
-
-impl<P: Post> NonBlockingSocket<super::session::Seat> for Mouth<P> {
-    fn send_to(&mut self, msg: &Message, _: &super::session::Seat) {
-        if let Ok(bytes) = postcard::to_stdvec(msg) {
-            self.0.borrow_mut().say(&Body::Game(&bytes));
+impl<P: Post> Lines for Line<P> {
+    fn send(&mut self, to: Seat, epoch: u8, message: &Message) {
+        if let Ok(bytes) = postcard::to_stdvec(message) {
+            Line::say(self, to.into(), &Body::Game { epoch, bytes: &bytes });
         }
     }
 
-    fn receive_all_messages(&mut self) -> Vec<(super::session::Seat, Message)> {
-        let mut line = self.0.borrow_mut();
-        let seat = u8::from(line.join.is_none());
-        line.inbox.drain(..).filter_map(|b| Some((seat, super::check::message(&b)?))).collect()
+    fn receive(&mut self, epoch: u8, players: usize) -> Vec<(Seat, Message)> {
+        // Those of an earlier line-up are of no use, and those of a later one come again.
+        self.inbox.drain(..).filter(|(_, e, _)| *e == epoch).filter_map(|(who, _, b)| Some((who as Seat, super::check::message(&b, players)?))).collect()
+    }
+
+    fn silent(&self, who: Seat) -> Duration {
+        Line::silent(self, who.into())
+    }
+
+    fn gone(&self, who: Seat) -> bool {
+        Line::gone(self, who.into())
+    }
+
+    fn say(&mut self, to: Seat, words: &[u8]) {
+        Line::say(self, to.into(), &Body::Words(words));
+    }
+
+    fn said(&mut self) -> Vec<(Seat, Vec<u8>)> {
+        self.words.drain(..).map(|(who, b)| (who as Seat, b)).collect()
     }
 }
 

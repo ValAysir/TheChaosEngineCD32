@@ -61,12 +61,12 @@ fn runs(bytes: &[u8]) -> bool {
     at == bytes.len()
 }
 
-/// A message that GGRS can be given.
-pub fn message(bytes: &[u8]) -> Option<Message> {
+/// A message that GGRS can be given, in a game of so many.
+pub fn message(bytes: &[u8], players: usize) -> Option<Message> {
     let shape: Shape = postcard::from_bytes(bytes).ok()?;
     if let Body::Input { status, start, disconnect, bytes, .. } = &shape.body {
         // Ours never says that of itself: it says goodbye instead.
-        let sound = status.len() == 2 && !disconnect && status.iter().all(|s| !s.0) && *start < i32::MAX / 2;
+        let sound = status.len() == players && !disconnect && status.iter().all(|s| !s.0) && *start < i32::MAX / 2;
         if !sound || !runs(bytes) {
             return None;
         }
@@ -95,18 +95,19 @@ mod tests {
 
     #[test]
     fn claims_of_great_length_are_turned_away() {
-        assert!(message(&input(&[])).is_some());
-        assert!(message(&input(&number(4 << 2 | 1))).is_some());
-        assert!(message(&input(&[8, 1, 2, 3, 4])).is_some());
+        assert!(message(&input(&[]), 2).is_some());
+        assert!(message(&input(&number(4 << 2 | 1)), 2).is_some());
+        assert!(message(&input(&[8, 1, 2, 3, 4]), 2).is_some());
+        assert!(message(&input(&[]), 3).is_none(), "of another game");
         for length in [MOST + 1, 50_000_000, 1 << 40, u64::MAX >> 2] {
-            assert!(message(&input(&number(length << 2 | 1))).is_none(), "{length}");
-            assert!(message(&input(&number(length << 1))).is_none(), "{length}");
+            assert!(message(&input(&number(length << 2 | 1)), 2).is_none(), "{length}");
+            assert!(message(&input(&number(length << 1)), 2).is_none(), "{length}");
         }
         // Many that are each allowed.
-        assert!(message(&input(&number(1000 << 2 | 1).repeat(3))).is_none());
+        assert!(message(&input(&number(1000 << 2 | 1).repeat(3)), 2).is_none());
         // Ending in the middle.
         for bad in [&[128][..], &[8, 1, 2], &[255; 20]] {
-            assert!(message(&input(bad)).is_none(), "{bad:?}");
+            assert!(message(&input(bad), 2).is_none(), "{bad:?}");
         }
     }
 
@@ -123,7 +124,7 @@ mod tests {
                 let at = roll(bytes.len());
                 bytes[at] = roll(256) as u8;
             }
-            message(&bytes);
+            message(&bytes, 2);
         }
     }
 }
