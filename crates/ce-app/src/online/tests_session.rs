@@ -18,7 +18,8 @@ impl Dice {
 
     /// Somebody who walks about and presses everything.
     fn press(&mut self, before: &Press, t: u32) -> Press {
-        let mut p = Press { confirm: self.roll(300) == 0, pause: self.roll(1500) == 0, undo: self.roll(500) == 0, ..*before };
+        // One who has gone is gone for good unless he sits beside somebody.
+        let mut p = Press { gone: false, back: false, confirm: self.roll(300) == 0, pause: self.roll(1500) == 0, undo: self.roll(500) == 0, ..*before };
         if t % 9 == 0 {
             p.input.walk = Dir8::ALL.get(self.roll(10) as usize).copied();
             p.input.aim = Dir8::ALL.get(self.roll(30) as usize).copied();
@@ -70,12 +71,12 @@ fn presses_survive_the_wire() {
     let mut p = Press::default();
     assert_eq!(Wire::new(&p), Wire::default());
     for t in 0..2000 {
-        p = dice.press(&p, t);
+        p = Press { gone: t % 7 == 0, back: t % 5 == 0, ..dice.press(&p, t) };
         assert_eq!(Wire::new(&p).press(), p);
         let guess = Guess::predict(Wire::new(&p)).press();
-        assert_eq!(guess, Press { confirm: false, pause: false, undo: false, ..p });
+        assert_eq!(guess, Press { confirm: false, pause: false, undo: false, gone: false, back: false, ..p });
     }
-    for bits in (0..1 << 21).chain([u32::MAX]) {
+    for bits in (0..1 << 23).chain([u32::MAX]) {
         Wire(bits).press();
     }
 }
@@ -245,11 +246,15 @@ struct Group {
     ends: Vec<Rc<RefCell<End>>>,
     sides: Vec<Session>,
     dice: Vec<Dice>,
+    /// For each player.
     presses: Vec<Press>,
+    /// Who sits at each machine.
+    here: Vec<Vec<usize>>,
     begun: Vec<Vec<char>>,
     noises: Vec<usize>,
     taken: Vec<u32>,
-    gone: Vec<Vec<Seat>>,
+    gone: Vec<Vec<usize>>,
+    back: Vec<Vec<usize>>,
     /// Nobody pauses, so that nobody leaves by the menu.
     calm: bool,
 }
@@ -257,31 +262,40 @@ struct Group {
 impl Group {
     /// As many machines as there are people.
     fn new(run: &Run, wires: Wires) -> Group {
-        let count = run.controls().iter().filter(|c| **c == Control::Human).count();
+        let homes: Vec<Option<Seat>> = run.controls().iter().enumerate().map(|(i, c)| (*c == Control::Human).then_some(i as Seat)).collect();
+        Group::at(run, &homes, wires)
+    }
+
+    /// `homes`: the machine of each player.
+    fn at(run: &Run, homes: &[Option<Seat>], wires: Wires) -> Group {
+        let count = usize::from(homes.iter().flatten().copied().max().unwrap()) + 1;
+        let here = (0..count).map(|m| (0..homes.len()).filter(|&i| homes[i] == Some(m as Seat)).collect()).collect();
         let wires = Rc::new(RefCell::new(wires));
-        let members: Vec<Seat> = (0..count as Seat).collect();
-        let ends: Vec<_> = members.iter().map(|&me| Rc::new(RefCell::new(End::new(&wires, me)))).collect();
-        let sides = ends.iter().enumerate().map(|(me, end)| Session::new(run.clone(), me, &members, 2, end.clone()).unwrap()).collect();
+        let ends: Vec<_> = (0..count as Seat).map(|me| Rc::new(RefCell::new(End::new(&wires, me)))).collect();
+        let sides = ends.iter().enumerate().map(|(me, end)| Session::new(run.clone(), me as Seat, homes, 2, end.clone()).unwrap()).collect();
         Group {
             sides,
             ends,
             wires,
-            dice: (0..count as u32).map(|n| Dice(11 * n + 11)).collect(),
-            presses: vec![Press::default(); count],
+            here,
+            dice: (0..homes.len() as u32).map(|n| Dice(11 * n + 11)).collect(),
+            presses: vec![Press::default(); homes.len()],
             begun: vec![Vec::new(); count],
             noises: vec![0; count],
             taken: vec![0; count],
             gone: vec![Vec::new(); count],
+            back: vec![Vec::new(); count],
             calm: false,
         }
     }
 
-    fn step(&mut self, i: usize, press: &Press, levels: &Library) -> bool {
+    fn step(&mut self, i: usize, presses: &[Press], levels: &Library) -> bool {
         self.ends[i].borrow_mut().poll();
-        let tick = self.sides[i].tick(press, levels);
+        let tick = self.sides[i].tick(presses, levels);
         self.noises[i] += tick.noises.len();
         self.begun[i].extend(tick.begun.map(|s| s.level));
         self.gone[i].extend(tick.gone);
+        self.back[i].extend(tick.back);
         tick.taken
     }
 
@@ -290,11 +304,15 @@ impl Group {
         self.wires.borrow_mut().now += 1;
         for i in 0..self.sides.len() {
             if awake[i] {
-                let mut press = if idle { Press::default() } else { self.presses[i] };
-                press.pause &= !self.calm;
-                if self.step(i, &press, levels) {
+                let presses: Vec<Press> = self.here[i].iter().map(|&p| {
+                    let press = if idle { Press::default() } else { self.presses[p] };
+                    Press { pause: press.pause && !self.calm, ..press }
+                }).collect();
+                if self.step(i, &presses, levels) {
                     self.taken[i] += 1;
-                    self.presses[i] = self.dice[i].press(&self.presses[i], self.taken[i]);
+                    for &p in &self.here[i] {
+                        self.presses[p] = self.dice[p].press(&self.presses[p], self.taken[i]);
+                    }
                 }
             }
         }
@@ -395,15 +413,16 @@ fn one_goes_and_the_other_plays_on() {
     }
 }
 
-/// Presses this until it has been taken once, and then nothing for a while.
+/// One player presses this until it has been taken once, and then nothing for a while.
 fn tap(group: &mut Group, who: usize, press: &Press, levels: &Library) {
     let mut taken = false;
     for _ in 0..40 {
         group.wires.borrow_mut().now += 1;
         for i in 0..group.sides.len() {
-            let now = if i == who && !taken { *press } else { Press::default() };
+            let his = group.here[i].contains(&who);
+            let now: Vec<Press> = group.here[i].iter().map(|&p| if p == who && !taken { *press } else { Press::default() }).collect();
             let went = group.step(i, &now, levels);
-            taken |= i == who && went;
+            taken |= his && went;
         }
         std::thread::sleep(Duration::from_micros(700));
     }
@@ -416,6 +435,7 @@ const FIRE: Press = Press {
     pause: false,
     undo: false,
     gone: false,
+    back: false,
 };
 
 /// Out by the pause menu.
@@ -491,13 +511,13 @@ fn a_difference_is_noticed() {
     let (levels, stock) = real();
     let wires = Rc::new(RefCell::new(Wires { delay: 1, ..Wires::default() }));
     let ends = [0, 1].map(|me| Rc::new(RefCell::new(End::new(&wires, me))));
-    let side = |me: usize, level| Session::new(at(level, &stock, &levels), me, &[0, 1], 1, ends[me].clone()).unwrap();
+    let side = |me: usize, level| Session::new(at(level, &stock, &levels), me as Seat, &[Some(0), Some(1)], 1, ends[me].clone()).unwrap();
     let mut sides = [side(0, 'A'), side(1, 'B')];
     for _ in 0..500 {
         wires.borrow_mut().now += 1;
         for (s, e) in sides.iter_mut().zip(&ends) {
             e.borrow_mut().poll();
-            s.tick(&Press::default(), &levels);
+            s.tick(&[Press::default()], &levels);
         }
         std::thread::sleep(Duration::from_micros(700));
     }
@@ -708,7 +728,7 @@ fn whoever_chose_to_leave_has_left_however_late_he_hears_of_it() {
             tap(&mut group, who, &Press { pause: true, ..Press::default() }, &levels);
             tap(&mut group, who, &up, &levels);
             // Pressed, and then he stands still for a moment.
-            while !group.step(who, &FIRE, &levels) {
+            while !group.step(who, &[FIRE], &levels) {
                 group.tick(&vec![true; count], true, &levels);
             }
             let mut awake = vec![true; count];
@@ -758,4 +778,96 @@ fn once_it_is_settled_nobody_talks_about_it() {
         group.tick(&[true, true, false], false, &levels);
     }
     assert_eq!(said(&group), before);
+}
+
+/// Two at one machine and one at another, either way round.
+const PAIRS: [[Option<Seat>; 3]; 2] = [[Some(0), Some(0), Some(1)], [Some(0), Some(1), Some(1)]];
+
+#[test]
+#[ignore]
+fn a_pair_and_a_friend_stay_alike_over_any_line() {
+    let (levels, stock) = real();
+    for (n, (delay, uneven, lost)) in [(0, 0, 0), (2, 1, 1), (4, 3, 5), (8, 6, 20)].into_iter().enumerate() {
+        for homes in PAIRS {
+            let run = if n % 2 == 0 {
+                Run::hire([Control::Human; 3], true, stock.clone())
+            } else {
+                let mut run = trio('D', 3, &stock, &levels);
+                run.finish();
+                run
+            };
+            let mut group = Group::at(&run, &homes, Wires { dice: 3 + n as u32, delay, uneven, lost, ..Wires::default() });
+            // The second one of the pair goes and comes all the time.
+            let second = if homes[1] == Some(0) { 1 } else { 2 };
+            for t in 0..5000 {
+                group.presses[second].gone = t / 200 % 5 == 3;
+                group.presses[second].back = t / 200 % 5 == 4;
+                group.tick(&[true; 2], false, &levels);
+                group.alike();
+            }
+            println!("{homes:?} {delay} {uneven} {lost}%: {:?} ticks, {:?}, {:?} {:?}", group.taken, group.begun, group.gone, group.back);
+            let (least, most) = (group.taken.iter().min().unwrap(), group.taken.iter().max().unwrap());
+            assert!(most - least < 20 && *least > if delay < 4 { 4000 } else { 800 }, "{:?}", group.taken);
+            for _ in 0..150 {
+                group.tick(&[true; 2], true, &levels);
+            }
+            assert!(group.begun[0] == group.begun[1] && !group.begun[0].is_empty());
+            assert!(group.gone[0] == group.gone[1] && group.back[0] == group.back[1]);
+            assert!(group.gone[0].len() > 3 && group.gone[0].iter().chain(&group.back[0]).all(|&p| p == second));
+            assert!(group.sides.iter().all(|s| !s.left() && !s.deserted()));
+        }
+    }
+}
+
+#[test]
+#[ignore]
+fn whoever_is_left_of_a_pair_and_a_friend_plays_on() {
+    use Control::{Human, Partner};
+    let (levels, stock) = real();
+    for homes in PAIRS {
+        for (goes, cut) in [(0, false), (1, false), (0, true), (1, true)] {
+            let mut group = Group::at(&trio('A', 3, &stock, &levels), &homes, Wires { delay: 3, ..Wires::default() });
+            for _ in 0..200 {
+                group.tick(&[true; 2], false, &levels);
+            }
+            if cut {
+                group.wires.borrow_mut().off.push(goes);
+            } else {
+                group.wires.borrow_mut().gone.push(goes);
+            }
+            let stays = usize::from(1 - goes);
+            let awake = [goes != 0, goes != 1];
+            let start = Instant::now();
+            while !group.sides[stays].deserted() {
+                group.tick(&awake, false, &levels);
+                assert!(start.elapsed() < GIVE_UP + Duration::from_secs(2));
+            }
+            let left: Vec<Control> = homes.iter().map(|h| if *h == Some(goes) { Partner } else { Human }).collect();
+            assert_eq!(group.sides[stays].run().controls()[..], left[..], "{homes:?} {goes} {cut}");
+        }
+    }
+}
+
+#[test]
+#[ignore]
+fn a_pair_leaves_together() {
+    use Control::{Human, Partner};
+    let (levels, stock) = real();
+    for homes in PAIRS {
+        for who in 0..3 {
+            let mut group = Group::at(&trio('A', 3, &stock, &levels), &homes, Wires { delay: 2, ..Wires::default() });
+            for _ in 0..100 {
+                group.tick(&[true; 2], true, &levels);
+            }
+            tap(&mut group, who, &FIRE, &levels);
+            leave(&mut group, who, &levels);
+            for _ in 0..60 {
+                group.tick(&[true; 2], true, &levels);
+            }
+            let gone = usize::from(homes[who].unwrap());
+            assert!(group.sides[gone].left() && !group.sides[1 - gone].left() && group.sides[1 - gone].deserted(), "{homes:?} {who}");
+            let left: Vec<Control> = homes.iter().map(|h| if *h == homes[who] { Partner } else { Human }).collect();
+            assert_eq!(group.sides[1 - gone].run().controls()[..], left[..]);
+        }
+    }
 }

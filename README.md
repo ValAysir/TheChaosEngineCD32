@@ -108,7 +108,8 @@ hurt. Two people share one screen and cannot walk further apart than it.
 Music and effects each have their own volume on the options page; left and right change it.
 As on the CD32, the characters' guns make no sound; what they hit does.
 
-Playing over the internet needs a small server that you or a friend runs: see
+Playing over the internet, each at home or two at one machine and one elsewhere, needs a small
+server that you or a friend runs: see
 [docs/online.md](docs/online.md).
 
 ## Building

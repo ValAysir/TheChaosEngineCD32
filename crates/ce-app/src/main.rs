@@ -158,6 +158,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         for event in events.poll_iter() {
             // Player 1 has the first controller that nobody else plays with.
             let first = pads.first(|id| game.seats.owner(Device::Pad(id)) == 0);
+            game.first_pad = first;
             match event {
                 Event::Quit { .. } => return Ok(()),
                 // SDL also reports controllers that were already connected at start.

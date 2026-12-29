@@ -22,8 +22,13 @@ go on together, even without the host; but then the game is not saved any more. 
 back into a game that goes on: host again from the save. Dragging the window on Windows holds the
 game up for everybody, and after eight seconds the others go on without that one.
 
-Every machine has one player so far. (Two at one and another one online is meant to come: a place
-is a player, not a machine, in everything but the lobby.)
+**Two at one machine.** The second player joins on the "Play online" page with Start on his own
+controller; for the keyboard, choose "One player here" there. That works for the host and for a
+guest, and is always a game with three characters: the pair and one friend. In the game his own
+Start (or Enter) gives his character to the computer and takes it back, as in a game at one machine,
+and so does pulling out his controller. "Main menu" ends it for both of the pair, and the friend
+plays on. If the friend goes, the pair plays on. If more people come than there are characters, a
+pair plays with one of them.
 
 ## The server
 
@@ -79,6 +84,11 @@ seen from outside, and through the server. The first that works in both directio
 The host tells the guests what will be played, with a number; they answer to that number. Once all
 have agreed to begin, the host closes the room: from then on nobody can join, and it lasts as long
 as anybody is in it.
+
+A guest's answer also says whether two people sit there. The host then decides which character
+belongs to which machine, so that player and machine are not always the same number: the host's
+people come first. One of two who has gone keeps his place in what is sent, and can come back; for
+the server a pair is one machine like any other.
 
 **When one of three goes.** GGRS cannot take a player out at a moment that both others agree on, so
 this is done around it (`session.rs`, `handover.rs`). Whoever has lost somebody stops and says to

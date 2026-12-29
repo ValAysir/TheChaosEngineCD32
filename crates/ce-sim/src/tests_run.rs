@@ -17,6 +17,7 @@ const NONE: Press = Press {
     pause: false,
     undo: false,
     gone: false,
+    back: false,
 };
 const PAUSE: Press = Press { pause: true, ..NONE };
 
@@ -30,7 +31,9 @@ impl Levels for Made {
         let mut c = contents((40, 40));
         c.objects = vec![Object { x: 96, y: 64, kind: 3, health: 3, ..Object::default() }];
         let mut world = World::open(&level(&OPEN), start.level, c, 0);
-        world.add_player(Control::Partner);
+        for _ in 1..start.characters.len() {
+            world.add_player(Control::Partner);
+        }
         world.set_party(start.party);
         Some(world)
     }
@@ -53,7 +56,7 @@ fn begin(run: &mut Run, levels: &dyn Levels) {
     assert!(!run.play().unwrap().waits);
 }
 
-fn steps(run: &mut Run, presses: [Press; 2], ticks: u32) {
+fn steps<const N: usize>(run: &mut Run, presses: [Press; N], ticks: u32) {
     for _ in 0..ticks {
         run.step(&presses, &Made);
     }
@@ -420,4 +423,68 @@ fn who_begins_alone_is_announced_alone() {
     steps(&mut run, [NONE; 2], 20);
     steps(&mut run, [FIRE, NONE], 1);
     assert_eq!(run.noises(), [Noise::Begin { all: false }]);
+}
+
+/// Three characters, all of them people's; the ones with the same number sit at one machine.
+fn trio(homes: [u8; 3]) -> Run {
+    let mut run = Run::hire([Control::Human; 3], true, stock()).at_homes(homes);
+    for who in [0, 1, 2, 0] {
+        steps(&mut run, [NONE; 3], 20);
+        let mut presses = [NONE; 3];
+        presses[who] = FIRE;
+        steps(&mut run, presses, 1);
+    }
+    begin(&mut run, &Made);
+    run
+}
+
+fn leave_of_three(run: &mut Run, who: usize) {
+    let up = Press { input: Input { walk: Some(Dir8::N), ..NONE.input }, ..NONE };
+    for press in [PAUSE, up, FIRE] {
+        let mut presses = [NONE; 3];
+        presses[who] = press;
+        steps(run, presses, 1);
+        steps(run, [NONE; 3], 20);
+    }
+}
+
+#[test]
+fn whoever_ends_it_at_one_machine_ends_it_for_all_who_sit_there() {
+    use Control::{Human, Partner};
+    for (homes, who, left) in [
+        ([0, 0, 1], 0, [Partner, Partner, Human]),
+        ([0, 0, 1], 1, [Partner, Partner, Human]),
+        ([0, 0, 1], 2, [Human, Human, Partner]),
+        ([0, 1, 1], 2, [Human, Partner, Partner]),
+        ([0, 1, 2], 1, [Human, Partner, Human]),
+    ] {
+        let mut run = trio(homes);
+        leave_of_three(&mut run, who);
+        assert_eq!(run.controls(), left, "{homes:?} {who}");
+        assert!(run.play().unwrap().pause.is_none());
+    }
+    // Those who are left at one machine end it all.
+    let mut run = trio([0, 0, 1]);
+    leave_of_three(&mut run, 2);
+    leave_of_three(&mut run, 1);
+    assert!(matches!(run.stage(), Stage::Over(End::Left)));
+}
+
+#[test]
+fn one_of_two_at_a_machine_goes_and_comes_back() {
+    use Control::{Human, Partner};
+    let mut run = trio([0, 0, 1]);
+    let press = |p| [NONE, p, NONE];
+    let (gone, back) = (Press { gone: true, ..NONE }, Press { back: true, ..NONE });
+    steps(&mut run, press(back), 3);
+    assert_eq!(run.controls(), [Human; 3], "he is there already");
+    steps(&mut run, press(gone), 3);
+    assert_eq!(run.controls(), [Human, Partner, Human]);
+    steps(&mut run, press(back), 3);
+    assert_eq!(run.controls(), [Human; 3]);
+    assert_eq!(run.play().unwrap().world.players()[1].control, Human);
+    // Once nobody at that machine plays, nobody there can come back.
+    leave_of_three(&mut run, 0);
+    steps(&mut run, press(back), 3);
+    assert_eq!(run.controls(), [Partner, Partner, Human]);
 }

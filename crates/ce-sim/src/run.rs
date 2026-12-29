@@ -40,6 +40,8 @@ pub struct Press {
     pub undo: bool,
     /// This person is not there any more.
     pub gone: bool,
+    /// Or there again, beside somebody at the same machine who has played on.
+    pub back: bool,
 }
 
 /// How a level begins. This is what is saved.
@@ -120,6 +122,8 @@ pub struct Run {
     controls: Few<Control>,
     /// Whether they sit at different machines: one can leave without the other.
     apart: bool,
+    /// At which machine each of them sits, if so.
+    homes: Few<u8>,
     /// How many times a level has begun.
     begun: u32,
     stock: Arc<Stock>,
@@ -192,7 +196,8 @@ impl Run {
     /// From choosing the characters on.
     pub fn hire(controls: impl Into<Few<Control>>, apart: bool, stock: Arc<Stock>) -> Run {
         let controls = controls.into();
-        Run { stage: Stage::Hire(Hire::new(controls)), controls, apart, begun: 0, stock, noises: Vec::new() }
+        let homes = Few::from_fn(controls.len(), |i| i as u8);
+        Run { stage: Stage::Hire(Hire::new(controls)), controls, apart, homes, begun: 0, stock, noises: Vec::new() }
     }
 
     /// Going on with a level. There is a control for each of its characters.
@@ -251,9 +256,23 @@ impl Run {
         }
     }
 
+    /// Some of those who play apart sit together. The computer's characters are at nobody's.
+    pub fn at_homes(mut self, homes: impl Into<Few<u8>>) -> Run {
+        self.homes = homes.into();
+        self
+    }
+
     /// From now on everybody left sits at this machine.
     pub fn at_one_machine(&mut self) {
         self.apart = false;
+    }
+
+    fn at_one(&self, a: usize, b: usize) -> bool {
+        !self.apart || self.homes.get(a) == self.homes.get(b)
+    }
+
+    fn is_person(&self, i: usize) -> bool {
+        self.controls.get(i) == Some(&Control::Human)
     }
 
     /// Whether the computer has a character, so that there is somebody to give orders to.
@@ -361,8 +380,12 @@ impl Run {
     pub fn step(&mut self, presses: &[Press], levels: &dyn Levels) {
         self.noises.clear();
         for (i, press) in presses.iter().enumerate() {
-            if press.gone && self.controls.get(i) == Some(&Control::Human) {
+            if press.gone && self.is_person(i) {
                 self.set_control(i, Control::Partner);
+            } else if press.back && !press.gone && i < self.controls.len() && !self.is_person(i)
+                && (0..self.controls.len()).any(|j| self.is_person(j) && self.at_one(i, j))
+            {
+                self.set_control(i, Control::Human);
             }
         }
         // Whoever has gone does nothing any more.
@@ -486,7 +509,9 @@ impl Run {
     }
 
     fn menu(&mut self, inputs: &[Input], presses: &[Press]) {
-        let other_stays = |who: usize| self.apart && self.controls.iter().enumerate().any(|(i, &c)| i != who && c == Control::Human);
+        // Whoever sits beside him goes with him.
+        let stays = |who: usize| (0..self.controls.len()).any(|i| self.is_person(i) && !self.at_one(i, who));
+        let stays: Few<bool> = Few::from_fn(self.controls.len(), stays);
         let Stage::Play(play) = &mut self.stage else {
             return;
         };
@@ -502,7 +527,7 @@ impl Run {
                 let (leave, again) = (line == LEAVE, line == RESTART || line == AGAIN);
                 if leave {
                     let who = confirmed.or(inputs.iter().position(|i| i.fire)).unwrap_or(0);
-                    if !other_stays(who) {
+                    if !stays[who] {
                         self.stage = Stage::Over(End::Left);
                         return;
                     }
@@ -510,7 +535,9 @@ impl Run {
                     if !play.world.game_over() {
                         play.resume();
                     }
-                    self.set_control(who, Control::Partner);
+                    for i in (0..self.controls.len()).filter(|&i| self.at_one(i, who)).collect::<Vec<_>>() {
+                        self.set_control(i, Control::Partner);
+                    }
                     return;
                 }
                 play.resume();

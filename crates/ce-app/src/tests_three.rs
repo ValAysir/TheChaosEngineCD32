@@ -13,6 +13,7 @@ const NONE: Press = Press {
     pause: false,
     undo: false,
     gone: false,
+    back: false,
 };
 const FIRE: Press = Press { input: Input { fire: true, ..NONE.input }, ..NONE };
 

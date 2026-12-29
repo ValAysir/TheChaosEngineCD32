@@ -31,33 +31,42 @@ pub enum Parted {
 pub struct Together {
     session: Session,
     line: Shared,
-    me: usize,
+    me: Seat,
     /// It ends like this, once the other one has had time to hear of it.
     ending: Option<(Parted, Instant)>,
     waited: VecDeque<bool>,
 }
 
 impl Together {
-    /// `members`: the places of all who play, this one among them.
-    pub fn new(run: Run, me: usize, members: &[Seat], delay: usize, line: Shared) -> Option<Together> {
+    /// `homes`: the machine of each character's player, `me` among them.
+    pub fn new(run: Run, me: Seat, homes: &[Option<Seat>], delay: usize, line: Shared) -> Option<Together> {
         line.borrow_mut().play();
-        for &other in members.iter().filter(|&&s| usize::from(s) != me) {
-            let how = if line.borrow().direct(other.into(), Instant::now()) { "straight" } else { "through the server" };
-            println!("player {}: {how}", other + 1);
+        for (i, home) in homes.iter().enumerate() {
+            if let Some(other) = home.filter(|&s| s != me) {
+                let how = if line.borrow().direct(other.into(), Instant::now()) { "straight" } else { "through the server" };
+                println!("player {}: {how}", i + 1);
+            } else if home.is_some() {
+                println!("player {}: here", i + 1);
+            }
         }
-        let ping = line.borrow().ping().unwrap_or(0);
-        println!("online as player {}, {ping} ms there and back, {delay} ticks of delay", me + 1);
-        let session = Session::new(run, me, members, delay, line.clone()).map_err(|e| eprintln!("online: {e}")).ok()?;
+        println!("{} ms there and back, {delay} ticks of delay", line.borrow().ping().unwrap_or(0));
+        let session = Session::new(run, me, homes, delay, line.clone()).map_err(|e| eprintln!("online: {e}")).ok()?;
         Some(Together { session, line, me, ending: None, waited: VecDeque::new() })
     }
 
-    pub fn me(&self) -> usize {
-        self.me
+    /// The players at this machine, one or two.
+    pub fn own(&self) -> Vec<usize> {
+        self.at(self.me)
     }
 
-    /// The places of the others who were there to the end.
+    /// Those at another one.
+    pub fn at(&self, machine: Seat) -> Vec<usize> {
+        self.session.players(machine).collect()
+    }
+
+    /// The other players who were there to the end.
     pub fn others(&self) -> Vec<usize> {
-        self.session.others().map(usize::from).collect()
+        self.session.others().flat_map(|s| self.at(s)).collect()
     }
 
     pub fn run(&self) -> &Run {
@@ -72,13 +81,13 @@ impl Together {
         self.waited.iter().filter(|w| **w).count() >= POOR
     }
 
-    pub fn tick(&mut self, mine: &Press, levels: &dyn Levels) -> (Tick, Option<Parted>) {
+    pub fn tick(&mut self, mine: &[Press], levels: &dyn Levels) -> (Tick, Option<Parted>) {
         let now = Instant::now();
         self.line.borrow_mut().poll(now);
-        let mine = if self.ending.is_some() { Press::default() } else { *mine };
+        let mine = if self.ending.is_some() { &[] } else { mine };
         // Whatever the others send: a broken game ends, and not the program.
         let session = &mut self.session;
-        let Ok(tick) = catch_unwind(AssertUnwindSafe(|| session.tick(&mine, levels))) else {
+        let Ok(tick) = catch_unwind(AssertUnwindSafe(|| session.tick(mine, levels))) else {
             // The run itself is whole at any time, and can be gone on with.
             eprintln!("online: something from another player could not be made sense of");
             self.session.part();

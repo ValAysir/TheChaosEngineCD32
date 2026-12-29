@@ -721,6 +721,21 @@ fn three_people_come_and_go() {
 
 #[test]
 #[ignore]
+fn at_get_ready_the_second_ones_start_begins_and_he_stays() {
+    let mut p = Player::playing("second_ready");
+    let his = Key::Start(Device::Pad(2), Some(1));
+    p.game.press(his);
+    assert!(p.game.seats.two());
+    p.game.press(Key::Skip(1));
+    p.wait(20);
+    assert!(p.game.waits());
+    p.game.press(his);
+    p.wait(2);
+    assert!(!p.game.waits() && p.game.seats.two());
+}
+
+#[test]
+#[ignore]
 fn every_level_says_its_name() {
     let mut p = Player::playing("names");
     p.game.press(Key::Skip(-1));

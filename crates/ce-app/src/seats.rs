@@ -68,6 +68,11 @@ impl Seats {
         })
     }
 
+    /// Whether a second player is here.
+    pub fn two(&self) -> bool {
+        self.others[0].is_some()
+    }
+
     #[cfg(test)]
     pub fn any(&self) -> bool {
         self.others.iter().any(Option::is_some)

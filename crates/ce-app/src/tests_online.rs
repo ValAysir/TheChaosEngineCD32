@@ -162,7 +162,7 @@ impl Two {
             self.press(0, FIRE);
         }
         if self.games[0].place() == "menu Count" {
-            if self.games.len() > 2 {
+            if self.games.len() > 2 || self.games[1].seats.two() {
                 self.press(0, DOWN);
             }
             self.press(0, FIRE);
@@ -623,6 +623,223 @@ fn whoever_comes_as_it_begins_is_told() {
                 break;
             }
             assert!(start.elapsed() < Duration::from_secs(8), "{wait}: {at:?}");
+        }
+    }
+}
+
+/// The second player's controller, where the first one has another.
+const SECOND: Key = Key::Start(Device::Pad(2), Some(1));
+
+impl Two {
+    /// What the second one at this machine does.
+    fn second(&mut self, who: usize, input: Input, ticks: u32) {
+        for _ in 0..ticks {
+            for (n, g) in self.games.iter_mut().enumerate() {
+                g.tick(&[NOTHING, if n == who { input } else { NOTHING }], &[]).unwrap();
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// Two sit at one machine; all have chosen and play.
+    fn pair(tag: &str, two: usize) -> Two {
+        let mut t = Two::new(tag);
+        t.page(two);
+        t.games[two].press(SECOND);
+        assert!(t.games[two].seats.two() && t.games[two].place() == "menu Online");
+        t.shot(two, "p_page");
+        t.meet("HOST NEW GAME");
+        assert!(t.games[0].place().starts_with("lobby") || t.games[0].place() == "hire", "{:?}", t.at());
+        t.until(["hire", "hire"]);
+        t.wait(60);
+        t.shot(two, "p_hire");
+        // Host pair: 1, 2, friend. Guest pair: host, 2, 3.
+        for player in 0..3 {
+            let (who, second) = if two == 0 { (player / 2, player == 1) } else { ((player + 1) / 2, player == 2) };
+            if second {
+                t.second(who, FIRE, 3);
+                t.wait(22);
+            } else {
+                t.press(who, FIRE);
+            }
+        }
+        t.press(0, FIRE);
+        t.until(["level A", "level A"]);
+        t.wait(20);
+        t.shot(two, "p_ready");
+        t.wait(80);
+        t
+    }
+}
+
+#[test]
+#[ignore]
+fn two_here_and_one_online() {
+    use ce_sim::Control::{Human, Partner};
+    for two in 0..2 {
+        let mut t = Two::pair(&format!("pair{two}"), two);
+        assert!(t.games.iter().all(|g| g.controls() == [Human; 3]));
+        assert!(t.save(0).unwrap().contains("save 3") && t.save(1).is_none());
+        // Each moves his own character.
+        let (first, second) = if two == 0 { (0, 1) } else { (1, 2) };
+        for who in [first, second, if two == 0 { 2 } else { 0 }] {
+            let before = places(&t.games[0]);
+            let walk = Input { walk: Some(if who == 2 { Dir8::E } else { Dir8::W }), ..NOTHING };
+            if who == second {
+                t.second(two, walk, 15);
+            } else {
+                let mut inputs = [NOTHING; 2];
+                inputs[if who == first { two } else { 1 - two }] = walk;
+                (0..15).for_each(|_| t.tick(inputs));
+            }
+            t.wait(40);
+            let after = places(&t.games[0]);
+            assert_eq!((0..3).filter(|&i| after[i] != before[i]).collect::<Vec<_>>(), [who], "{two}");
+            assert_eq!(after, places(&t.games[1]));
+        }
+        t.shot(two, "p_play");
+        // The second one goes, by his own Start or because his controller does, and comes back.
+        for gone in [SECOND, Key::Lost(2)] {
+            t.games[two].press(gone);
+            t.wait(40);
+            let mut left = [Human; 3];
+            left[second] = Partner;
+            assert!(t.games.iter().all(|g| g.controls() == left && g.place() == "level A"), "{:?}", t.at());
+            t.shot(1 - two, "p_second_gone");
+            t.games[two].press(SECOND);
+            t.wait(40);
+            assert!(t.games.iter().all(|g| g.controls() == [Human; 3]));
+        }
+        // The first one's Start stops it for all.
+        t.games[two].press(Key::Start(Device::Pad(1), Some(1)));
+        t.wait(40);
+        assert_eq!(t.at(), ["paused A", "paused A"]);
+        t.games[two].press(Key::Escape);
+        t.wait(40);
+        // The friend goes; the pair plays on with the computer.
+        t.leave(1 - two);
+        t.until(if two == 0 { ["level A", "menu Main"] } else { ["menu Main", "level A"] });
+        t.wait(20);
+        let mut left = [Human; 3];
+        left[if two == 0 { 2 } else { 0 }] = Partner;
+        assert!(t.games[two].alone() && t.games[two].controls() == left);
+        let before = places(&t.games[two]);
+        t.second(two, Input { walk: Some(Dir8::S), ..NOTHING }, 20);
+        assert_ne!(places(&t.games[two])[second], before[second]);
+    }
+}
+
+#[test]
+#[ignore]
+fn a_pair_goes_and_the_friend_plays_on() {
+    use ce_sim::Control::{Human, Partner};
+    for two in 0..2 {
+        let mut t = Two::pair(&format!("goes{two}"), two);
+        t.leave(two);
+        t.until(if two == 0 { ["menu Main", "level A"] } else { ["level A", "menu Main"] });
+        t.wait(20);
+        t.shot(1 - two, "p_pair_gone");
+        assert_eq!(t.games[1 - two].controls(), if two == 0 { [Partner, Partner, Human] } else { [Human, Partner, Partner] });
+    }
+}
+
+#[test]
+#[ignore]
+fn a_second_player_joins_on_the_page_for_online_games() {
+    let mut t = Two::new("second");
+    t.page(0);
+    // Without a controller for the first one there is nothing left for a second.
+    t.point(0, "ONE PLAYER HERE");
+    t.press(0, FIRE);
+    assert_eq!(t.games[0].pointed().as_deref(), Some("ONE PLAYER HERE"));
+    t.games[0].first_pad = Some(1);
+    t.press(0, FIRE);
+    assert_eq!((t.games[0].pointed().as_deref(), t.games[0].seats.owner(Device::Keyboard)), (Some("TWO PLAYERS HERE"), 1));
+    t.press(0, FIRE);
+    assert!(!t.games[0].seats.any());
+    // Enter still chooses, and so does the first one's Start.
+    t.point(0, "SERVER");
+    t.games[0].press(Key::Start(Device::Keyboard, Some(1)));
+    t.wait(5);
+    assert_eq!(t.games[0].place(), "entry Server");
+    t.games[0].press(Key::Escape);
+    t.games[0].press(SECOND);
+    assert_eq!(t.games[0].seats.owner(Device::Pad(2)), 1);
+    t.games[0].press(Key::Lost(2));
+    assert!(!t.games[0].seats.any());
+    t.point(0, "ONE PLAYER HERE");
+    // With two here it is a game of three: there is nothing to ask.
+    t.games[0].press(SECOND);
+    t.point(0, "HOST NEW GAME");
+    t.press(0, FIRE);
+    t.until(["lobby WAITING FOR YOUR FRIEND", "title"]);
+    t.shot(0, "p_lobby");
+}
+
+#[test]
+#[ignore]
+fn a_pair_that_finds_one_place_only_plays_with_one() {
+    use ce_sim::Control::Human;
+    // The host wants two characters, and two come.
+    let mut t = Two::new("many");
+    t.page(1);
+    t.games[1].press(SECOND);
+    t.page(0);
+    t.press(0, FIRE);
+    t.press(0, FIRE);
+    t.until(["lobby WAITING FOR YOUR FRIEND", "menu Online"]);
+    let start = Instant::now();
+    while t.games[0].code().is_none() {
+        t.wait(1);
+        assert!(start.elapsed() < Duration::from_secs(5));
+    }
+    let code = t.games[0].code().unwrap();
+    t.join(1, &code);
+    t.until(["hire", "hire"]);
+    t.shot(1, "p_one_place");
+    assert!(t.games.iter().all(|g| g.controls() == [Human; 2]) && !t.games[1].seats.any());
+    // Two pairs: the host's is complete.
+    let mut t = Two::new("four");
+    for who in 0..2 {
+        t.page(who);
+        t.games[who].press(SECOND);
+    }
+    t.meet("HOST NEW GAME");
+    t.until(["hire", "hire"]);
+    assert!(t.games.iter().all(|g| g.controls() == [Human; 3]) && t.games[0].seats.any() && !t.games[1].seats.any());
+}
+
+#[test]
+#[ignore]
+fn a_pair_goes_on_with_a_save_for_three_only() {
+    let t = Two::pair("save3", 0);
+    let three = t.save(0).unwrap();
+    for (text, there) in [(three.replace("level A", "level C"), true), (String::new(), false)] {
+        let mut again = Two::new("save3b");
+        std::fs::create_dir_all(&again.dirs[0]).unwrap();
+        let text = if there { text } else {
+            let mut one = Two::new("save2");
+            one.meet("HOST NEW GAME");
+            one.hire();
+            one.save(0).unwrap()
+        };
+        std::fs::write(again.dirs[0].join("save1.txt"), text).unwrap();
+        let data = std::env::var_os("CHAOS_DATA").unwrap();
+        let mut host = Game::new(GameData::open(std::path::Path::new(&data)).unwrap(), Slots(Some(again.dirs[0].clone())), Sound::new(None).0).unwrap();
+        host.server = format!("127.0.0.1:{}", again.server.port);
+        host.press(Key::Escape);
+        again.games[0] = host;
+        again.page(0);
+        again.games[0].press(SECOND);
+        if there {
+            again.meet("HOST SAVED GAME");
+            again.until(["level C", "level C"]);
+        } else {
+            again.point(0, "JOIN GAME");
+            for _ in 0..8 {
+                again.press(0, UP);
+                assert_ne!(again.games[0].pointed().as_deref(), Some("HOST SAVED GAME"));
+            }
         }
     }
 }

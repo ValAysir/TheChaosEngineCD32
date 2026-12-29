@@ -1,9 +1,9 @@
-//! One run on two or three machines. Each answers its own person at once and guesses what the others
+//! One run on two or three machines. Each answers its own people at once and guesses what the others
 //! do; where a guess was wrong it goes back and plays those ticks again.
 
 use super::handover::{has, mask, Words, TOLD};
 use ce_sim::run::Stage;
-use ce_sim::{Control, Dir8, Input, Levels, Noise, Press, Run, Start, MOST};
+use ce_sim::{Control, Dir8, Few, Input, Levels, Noise, Press, Run, Start, MOST};
 use ggrs::{DesyncDetection, Frame, GgrsError, GgrsEvent, GgrsRequest, InputPredictor, InputStatus, Message, NonBlockingSocket, P2PSession, PlayerType, SessionBuilder, SessionState};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
@@ -31,7 +31,8 @@ const AGAIN: Duration = Duration::from_millis(100);
 /// Copies of the run that are kept: from any tick that may still have to be gone back to.
 const KEPT: usize = 2 * AHEAD + 4;
 
-/// A player, counted from 0.
+/// A machine, counted from 0: the host's is the first. Mostly one player sits at each, and has the
+/// same number.
 pub type Seat = u8;
 
 /// What there is between this machine and the others.
@@ -66,7 +67,7 @@ impl NonBlockingSocket<Seat> for Mouth {
     }
 }
 
-/// A press in twenty-one bits.
+/// A press in twenty-three bits.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Wire(u32);
 
@@ -79,7 +80,7 @@ impl Wire {
         let buttons = [i.fire, i.lock, i.special, i.switch, p.ask, p.confirm, p.pause, p.undo, i.back];
         let bits = buttons.iter().enumerate().fold(0, |all, (n, &on)| all | u32::from(on) << n);
         // Turned over, so that no bits at all mean nothing pressed.
-        Wire(bits << 8 | (way(i.walk) ^ NO_WAY) | (way(i.aim) ^ NO_WAY) << 4 | (way(i.pad) ^ NO_WAY) << 17)
+        Wire(bits << 8 | (way(i.walk) ^ NO_WAY) | (way(i.aim) ^ NO_WAY) << 4 | (way(i.pad) ^ NO_WAY) << 17 | u32::from(p.gone) << 21 | u32::from(p.back) << 22)
     }
 
     /// Any bits are a press of some sort.
@@ -87,7 +88,7 @@ impl Wire {
         let way = |bits: u32| Dir8::ALL.get((bits & 15 ^ NO_WAY) as usize).copied();
         let on = |n: u32| self.0 >> (8 + n) & 1 == 1;
         let input = Input { walk: way(self.0), aim: way(self.0 >> 4), fire: on(0), lock: on(1), special: on(2), switch: on(3), back: on(8), pad: way(self.0 >> 17) };
-        Press { input, ask: on(4), confirm: on(5), pause: on(6), undo: on(7), gone: false }
+        Press { input, ask: on(4), confirm: on(5), pause: on(6), undo: on(7), gone: on(13), back: on(14) }
     }
 }
 
@@ -97,7 +98,7 @@ pub struct Guess;
 
 impl InputPredictor<Wire> for Guess {
     fn predict(before: Wire) -> Wire {
-        Wire(before.0 & !0xE000)
+        Wire(before.0 & !0x60_E000)
     }
 }
 
@@ -152,16 +153,21 @@ pub struct Tick {
     pub noises: Vec<Noise>,
     /// A level that has begun, and this is certain.
     pub begun: Option<Start>,
-    /// Those whom the computer plays for from now on, while others are still there.
-    pub gone: Vec<Seat>,
+    /// Players for whom the computer plays from now on, while others are still there.
+    pub gone: Vec<usize>,
+    /// And those who are back.
+    pub back: Vec<usize>,
 }
 
 /// Something after which it goes on differently.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Turn {
     Level(Start),
-    /// The computer plays for this one from now on.
-    Gone(usize),
+    /// Nobody plays at this machine any more.
+    Left(Seat),
+    /// One of two at a machine has gone, or is back.
+    Out(usize),
+    In(usize),
     Over,
 }
 
@@ -181,8 +187,11 @@ pub struct Session {
     delay: usize,
     run: Run,
     me: Seat,
-    /// Everybody who still plays, in order. The computer has the other characters.
+    /// The machines that are still there, in order.
     members: Vec<Seat>,
+    /// Who sits at them, by player, and where. The computer has the other characters. One of two at
+    /// a machine who has gone still counts: he may come back.
+    people: Vec<(usize, Seat)>,
     /// How many times somebody has gone, and the tick with which the present line-up began.
     epoch: u8,
     base: Frame,
@@ -217,9 +226,9 @@ pub struct Session {
     differs: bool,
 }
 
-fn connect(lines: &Rc<RefCell<dyn Lines>>, members: &[Seat], me: Seat, epoch: u8, delay: usize) -> Result<P2PSession<Terms>, GgrsError> {
+fn connect(lines: &Rc<RefCell<dyn Lines>>, people: &[(usize, Seat)], me: Seat, epoch: u8, delay: usize) -> Result<P2PSession<Terms>, GgrsError> {
     let mut builder = SessionBuilder::<Terms>::new()
-        .with_num_players(members.len())?
+        .with_num_players(people.len())?
         .with_fps(RATE)?
         .with_max_prediction_window(AHEAD)
         .with_input_delay(delay)
@@ -227,26 +236,30 @@ fn connect(lines: &Rc<RefCell<dyn Lines>>, members: &[Seat], me: Seat, epoch: u8
         .with_disconnect_timeout(Duration::from_secs(1 << 30))
         .with_disconnect_notify_delay(Duration::from_secs(1 << 29))
         .with_desync_detection_mode(DesyncDetection::On { interval: COMPARE });
-    for (handle, &seat) in members.iter().enumerate() {
+    for (handle, &(_, seat)) in people.iter().enumerate() {
         builder = builder.add_player(if seat == me { PlayerType::Local } else { PlayerType::Remote(seat) }, handle)?;
     }
-    builder.start_p2p_session(Mouth { lines: lines.clone(), epoch, players: members.len() })
+    builder.start_p2p_session(Mouth { lines: lines.clone(), epoch, players: people.len() })
 }
 
 impl Session {
-    /// `members` are the seats of those who play, `me` among them; the run has a person in each of
-    /// them. `delay`: ticks before a press counts, the same for all.
-    pub fn new(run: Run, me: usize, members: &[Seat], delay: usize, lines: Rc<RefCell<dyn Lines>>) -> Result<Session, GgrsError> {
-        let (me, mut members) = (me as Seat, members.to_vec());
+    /// `homes`: the machine at which each character's player sits, `me` among them; the others are
+    /// the computer's. `delay`: ticks before a press counts, the same for all.
+    pub fn new(run: Run, me: Seat, homes: &[Option<Seat>], delay: usize, lines: Rc<RefCell<dyn Lines>>) -> Result<Session, GgrsError> {
+        let people: Vec<(usize, Seat)> = homes.iter().enumerate().filter_map(|(i, home)| Some((i, (*home)?))).collect();
+        let mut members: Vec<Seat> = people.iter().map(|p| p.1).collect();
         members.sort_unstable();
+        members.dedup();
+        let run = run.at_homes(Few::from_fn(homes.len(), |i| homes[i].unwrap_or(Seat::MAX)));
         Ok(Session {
-            p2p: connect(&lines, &members, me, 0, delay)?,
+            p2p: connect(&lines, &people, me, 0, delay)?,
             lines,
             delay,
             states: VecDeque::from([(0, run.clone())]),
             run,
             me,
             members,
+            people,
             epoch: 0,
             base: 0,
             frame: 0,
@@ -287,9 +300,9 @@ impl Session {
         self.left_out
     }
 
-    /// Whether this person has chosen to leave.
+    /// Whether those at this machine have chosen to leave.
     pub fn left(&self) -> bool {
-        self.end == Some(Turn::Gone(self.me.into()))
+        self.end == Some(Turn::Left(self.me))
     }
 
     /// Whether the run is over, and that is certain.
@@ -299,6 +312,19 @@ impl Session {
 
     pub fn others(&self) -> impl Iterator<Item = Seat> + '_ {
         self.members.iter().copied().filter(|&s| s != self.me)
+    }
+
+    /// The players at one machine, one or two.
+    pub fn players(&self, at: Seat) -> impl Iterator<Item = usize> + '_ {
+        self.people.iter().filter(move |p| p.1 == at).map(|p| p.0)
+    }
+
+    /// The computer plays for everybody at this machine.
+    fn give_up(&mut self, at: Seat) {
+        let controls = self.run.controls();
+        for i in self.players(at).filter(|&i| controls.get(i) == Some(&Control::Human)).collect::<Vec<_>>() {
+            self.run.set_control(i, Control::Partner);
+        }
     }
 
     /// The others have gone. What has been played on guesses is as good as anything now.
@@ -314,7 +340,7 @@ impl Session {
             self.parted = true;
             self.settling = None;
             for other in self.others().collect::<Vec<_>>() {
-                self.run.set_control(other.into(), Control::Partner);
+                self.give_up(other);
             }
         }
     }
@@ -334,7 +360,8 @@ impl Session {
         silent.map_or(Link::Good, |(time, seat)| Link::Waiting(seat, time))
     }
 
-    pub fn tick(&mut self, mine: &Press, levels: &dyn Levels) -> Tick {
+    /// `mine`: a press for each player here, in order.
+    pub fn tick(&mut self, mine: &[Press], levels: &dyn Levels) -> Tick {
         let mut tick = Tick::default();
         if !self.parted {
             self.look_round();
@@ -372,9 +399,11 @@ impl Session {
             self.brake -= 1;
             return tick;
         }
-        let handle = self.members.iter().position(|&s| s == self.me).unwrap_or(0);
-        if self.p2p.add_local_input(handle, Wire::new(mine)).is_err() {
-            return tick;
+        let here = self.people.iter().enumerate().filter(|(_, p)| p.1 == self.me);
+        for ((handle, _), n) in here.zip(0..) {
+            if self.p2p.add_local_input(handle, mine.get(n).map(Wire::new).unwrap_or_default()).is_err() {
+                return tick;
+            }
         }
         let before = self.frame;
         let Ok(requests) = self.p2p.advance_frame() else {
@@ -489,7 +518,7 @@ impl Session {
         if !self.members.contains(&from) || from == self.me {
             return;
         }
-        let Some(words) = Words::read(bytes, self.members.len()).filter(|w| w.epoch == self.epoch && has(w.stay, from)) else {
+        let Some(words) = Words::read(bytes, self.people.len()).filter(|w| w.epoch == self.epoch && has(w.stay, from)) else {
             return;
         };
         let now = self.settling.as_ref().map_or(mask(self.members.iter().copied()), |s| s.stay);
@@ -501,7 +530,7 @@ impl Session {
             // They go on without us, perhaps because we asked for that.
             self.left_out = !has(words.chose, self.me);
             if !self.left_out {
-                self.end = self.end.or(Some(Turn::Gone(self.me.into())));
+                self.end = self.end.or(Some(Turn::Left(self.me)));
             }
             return self.lose(now & !mask([from]));
         }
@@ -531,7 +560,7 @@ impl Session {
             return;
         }
         // Everybody goes to the last tick that anybody is sure of.
-        let players = self.members.len();
+        let players = self.people.len();
         let best = said.iter().copied().max_by_key(|w| w.last).filter(|w| w.last > self.sure).cloned();
         let last = best.as_ref().map_or(self.sure, |w| w.last);
         let missing: Option<Vec<Vec<Wire>>> = (self.sure + 1..=last).map(|f| best.as_ref()?.tick(f, players).map(<[Wire]>::to_vec)).collect();
@@ -548,11 +577,12 @@ impl Session {
         self.sure = last;
         self.certain(last, tick);
         for seat in others.into_iter().filter(|&s| !has(stay, s)) {
-            self.run.set_control(seat.into(), Control::Partner);
-            tick.gone.push(seat);
+            self.give_up(seat);
+            tick.gone.extend(self.players(seat));
         }
         let members: Vec<Seat> = self.members.iter().copied().filter(|&s| has(stay, s)).collect();
-        match connect(&self.lines, &members, self.me, self.epoch + 1, self.delay) {
+        self.people.retain(|p| has(stay, p.1));
+        match connect(&self.lines, &self.people, self.me, self.epoch + 1, self.delay) {
             Ok(p2p) => self.p2p = p2p,
             Err(e) => {
                 eprintln!("online: {e}");
@@ -573,17 +603,19 @@ impl Session {
         while let Some((_, turn)) = self.turns.pop_front_if(|(f, _)| *f <= frame) {
             match turn {
                 Turn::Level(start) => tick.begun = Some(start),
-                Turn::Gone(other) if other != usize::from(self.me) => self.leaving.push(other as Seat),
+                Turn::Left(other) if other != self.me => self.leaving.push(other),
+                Turn::Out(who) => tick.gone.push(who),
+                Turn::In(who) => tick.back.push(who),
                 end => self.end = self.end.or(Some(end)),
             }
         }
     }
 
-    /// Plays one tick with what each of the members does.
+    /// Plays one tick with what each of the people does.
     fn advance(&mut self, wires: Vec<Wire>, levels: &dyn Levels) -> Vec<Noise> {
         let mut presses = [Press::default(); MOST];
-        for (&seat, wire) in self.members.iter().zip(&wires) {
-            presses[usize::from(seat)] = wire.press();
+        for (&(who, _), wire) in self.people.iter().zip(&wires) {
+            presses[who] = wire.press();
         }
         self.pressed.push_back((self.frame, wires));
         if self.pressed.len() > TOLD + KEPT {
@@ -597,7 +629,16 @@ impl Session {
         if after.0 != before.0 {
             self.run.play().filter(|p| p.fresh).map(|p| Turn::Level(p.start)).into_iter().for_each(&mut turn);
         }
-        (0..after.1.len()).filter(|&i| after.1[i] != before.1[i]).map(Turn::Gone).for_each(&mut turn);
+        let person = |i: usize| after.1.get(i) == Some(&Control::Human);
+        for &seat in &self.members {
+            let mut here = self.people.iter().filter(|p| p.1 == seat).map(|p| p.0);
+            let changed = here.clone().filter(|&i| after.1.get(i) != before.1.get(i));
+            if changed.clone().next().is_some() && !here.any(person) {
+                turn(Turn::Left(seat));
+            } else {
+                changed.map(|i| if person(i) { Turn::In(i) } else { Turn::Out(i) }).for_each(&mut turn);
+            }
+        }
         if after.2 && !before.2 {
             turn(Turn::Over);
         }
