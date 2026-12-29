@@ -24,7 +24,7 @@ fn how_a_partner_does() {
             let mut w = World::open(&data.level(letter).unwrap(), letter, data.contents(letter).unwrap(), 0);
             w.add_player(Control::Partner);
             let member = |c: usize| Member { power: (letter as u8 - b'A') / 2, wisdom, ..Member::plain(data.stamina(c).unwrap(), 9) };
-            w.set_party(Party { members: [member(4), member(0)].into(), treasure: 0 });
+            w.set_party(Party { members: [member(4), member(0)].into(), treasure: 0, ..Party::default() });
             w.set_weapon(0, data.weapon(4).unwrap());
             w.set_weapon(1, data.weapon(0).unwrap());
             for t in 0..6000u32 {

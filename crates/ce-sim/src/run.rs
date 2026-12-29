@@ -2,8 +2,8 @@
 //! put the same presses in, tick by tick, have the same run: online play rests on that.
 
 use crate::menu::{Choice, Line, List};
-use crate::orders::{Orders, Pad};
-use crate::{partner, tuning, Control, Dir8, Few, Hire, Input, Interlude, Kit, Noise, Party, World};
+use crate::orders::Pad;
+use crate::{partner, tuning, Control, Difficulty, Dir8, Few, Hire, Input, Interlude, Kit, Noise, Party, World};
 use ce_data::contents::Exit;
 use ce_data::shop::Prices;
 use std::hash::{Hash, Hasher};
@@ -16,8 +16,6 @@ const LOST_TICKS: u32 = 50;
 const WON_TICKS: u32 = 150;
 /// Two people who both press pause mean the same.
 const TOGETHER: u32 = 25;
-/// Ticks after an order in which another one is for the same character.
-const STAYS: u8 = 100;
 /// Money for each on skipping a level.
 const GIFT: u32 = 500;
 /// Lines of the pause menu.
@@ -31,8 +29,6 @@ const LAST: char = 'P';
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct Press {
     pub input: Input,
-    /// The button for the computer's ability.
-    pub ask: bool,
     /// Chooses in lists.
     pub confirm: bool,
     pub pause: bool,
@@ -95,16 +91,11 @@ pub struct Play {
     paused: u32,
     /// Ticks since it was all over, one way or the other.
     over: u32,
-    /// What people have told the computer: one for each who can, or one for whoever is alone.
-    orders: Vec<Orders>,
-    order: Input,
+    /// What people have told the computer, by character.
+    orders: Vec<Input>,
     /// By player.
     pads: Vec<Pad>,
-    /// Which of the computer's characters does it.
-    ordered: Option<usize>,
-    /// Ticks for which he stays the one, whoever comes nearer.
-    stays: u8,
-    /// Buttons of all players, and the one for the computer, that were held as a menu closed:
+    /// Buttons of all players that were held as a menu closed:
     /// they count again once they have been let go.
     muted: Vec<bool>,
 }
@@ -124,6 +115,8 @@ pub struct Run {
     apart: bool,
     /// At which machine each of them sits, if so.
     homes: Few<u8>,
+    /// Of the game that begins once the characters have been chosen.
+    difficulty: Difficulty,
     /// How many times a level has begun.
     begun: u32,
     stock: Arc<Stock>,
@@ -132,27 +125,18 @@ pub struct Run {
 }
 
 impl Play {
-    /// Which of the computer's characters does what people tell it.
-    pub fn ordered(&self) -> Option<usize> {
-        self.ordered
-    }
-
     fn resume(&mut self) {
-        (self.pause, self.order) = (None, Input::default());
+        self.pause = None;
         self.muted.fill(true);
-        self.orders.fill(Orders::default());
+        self.orders.fill(Input::default());
     }
 
-    fn mute(&mut self, inputs: &mut [Input], asks: &mut [bool]) {
+    fn mute(&mut self, inputs: &mut [Input]) {
         for (input, muted) in inputs.iter_mut().zip(&mut self.muted) {
-            *muted &= input.fire || input.special || input.switch || input.pad.is_some();
+            *muted &= input.fire || input.special || input.switch || input.back || input.pad.is_some();
             if *muted {
-                *input = Input { fire: false, special: false, switch: false, pad: None, ..*input };
+                *input = Input { fire: false, special: false, switch: false, back: false, pad: None, ..*input };
             }
-        }
-        if let Some(muted) = self.muted.last_mut() {
-            *muted &= asks.iter().any(|&a| a);
-            asks.iter_mut().for_each(|a| *a &= !*muted);
         }
     }
 
@@ -177,7 +161,7 @@ pub fn any_of(inputs: &[Input]) -> Input {
         walk: a.walk.or(b.steered().walk),
         aim: a.aim.or(b.aim),
         fire: a.fire || b.fire,
-        special: a.special || b.special,
+        back: a.back || b.back,
         ..Input::default()
     })
 }
@@ -197,7 +181,7 @@ impl Run {
     pub fn hire(controls: impl Into<Few<Control>>, apart: bool, stock: Arc<Stock>) -> Run {
         let controls = controls.into();
         let homes = Few::from_fn(controls.len(), |i| i as u8);
-        Run { stage: Stage::Hire(Hire::new(controls)), controls, apart, homes, begun: 0, stock, noises: Vec::new() }
+        Run { stage: Stage::Hire(Hire::new(controls)), controls, apart, homes, difficulty: Difficulty::Normal, begun: 0, stock, noises: Vec::new() }
     }
 
     /// Going on with a level. There is a control for each of its characters.
@@ -246,14 +230,18 @@ impl Run {
             Stage::Hire(hire) => hire.set_control(i, control),
             Stage::Play(play) => {
                 play.world.set_control(i, control);
-                (play.order, play.ordered) = Default::default();
-                play.orders.fill(Orders::default());
+                play.orders.fill(Input::default());
                 if let Some((it, _)) = &mut play.between {
                     it.set_control(i, control);
                 }
             }
             Stage::Over(_) => {}
         }
+    }
+
+    /// Before the characters have been chosen.
+    pub fn as_hard_as(self, difficulty: Difficulty) -> Run {
+        Run { difficulty, ..self }
     }
 
     /// Some of those who play apart sit together. The computer's characters are at nobody's.
@@ -273,11 +261,6 @@ impl Run {
 
     fn is_person(&self, i: usize) -> bool {
         self.controls.get(i) == Some(&Control::Human)
-    }
-
-    /// Whether the computer has a character, so that there is somebody to give orders to.
-    fn has_computer(&self) -> bool {
-        self.controls.contains(&Control::Partner)
     }
 
     /// Stops it, or goes on after that.
@@ -367,12 +350,9 @@ impl Run {
             paused_by: None,
             paused: 0,
             over: 0,
-            orders: vec![Orders::default(); if count > 2 { count } else { 1 }],
-            order: Input::default(),
+            orders: vec![Input::default(); count],
             pads: vec![Pad::default(); count],
-            ordered: None,
-            stays: 0,
-            muted: vec![true; count + 1],
+            muted: vec![true; count],
         }));
     }
 
@@ -403,7 +383,7 @@ impl Run {
                 inputs[driver].fire |= presses[driver].confirm;
                 hire.step(&inputs);
                 if let Some(characters) = hire.chosen() {
-                    let party = Party::of(characters.map(|c| &self.stock.kits[c]), self.stock.lives);
+                    let party = Party { difficulty: self.difficulty, ..Party::of(characters.map(|c| &self.stock.kits[c]), self.stock.lives) };
                     self.enter(Start { level: 'A', entrance: 0, characters, party }, true, levels);
                 } else if hire.back() {
                     self.stage = Stage::Over(End::Left);
@@ -426,7 +406,7 @@ impl Run {
     }
 
     fn play_on(&mut self, mut inputs: Few<Input>, presses: &[Press], levels: &dyn Levels) {
-        let (controls, listens) = (self.controls, self.has_computer());
+        let controls = self.controls;
         let people = || (0..controls.len()).filter(|&i| controls[i] == Control::Human);
         let prices = self.stock.prices;
         let Stage::Play(play) = &mut self.stage else {
@@ -435,28 +415,25 @@ impl Run {
         if play.pause.is_some() {
             return self.menu(&inputs, presses);
         }
-        let mut asks: Few<bool> = Few::from_fn(controls.len(), |i| listens && presses[i].ask);
-        play.mute(&mut inputs, &mut asks);
-        if listens {
-            let mut order = Input { switch: false, back: false, ..play.order };
-            for i in people() {
-                let mut own = Input::default();
-                let orders = if play.orders.len() > 1 { i } else { 0 };
-                play.orders[orders].read(asks[i], &mut inputs[i], &mut own);
-                (order.special, order.switch) = (order.special || own.special, order.switch || own.switch);
-            }
-            play.order = order;
-        }
+        play.mute(&mut inputs);
+        let mut computers = (0..controls.len()).filter(|&i| controls[i] == Control::Partner);
+        let (first, second) = (computers.next(), computers.next());
         for i in people() {
-            // Left and right are for one's own abilities, up and down for the computer's.
-            let way = play.pads[i].pressed(inputs[i].pad);
-            inputs[i].switch |= way == Some(Dir8::E);
-            inputs[i].back |= way == Some(Dir8::W);
-            play.order.switch |= listens && way == Some(Dir8::S);
-            play.order.back |= listens && way == Some(Dir8::N);
+            // Left and up are for the first of the computer's characters, right and down for the
+            // second: to change their ability, and to use it.
+            let (whom, uses) = match play.pads[i].pressed(inputs[i].pad) {
+                Some(Dir8::W) => (first, false),
+                Some(Dir8::N) => (first, true),
+                Some(Dir8::E) => (second, false),
+                Some(Dir8::S) => (second, true),
+                _ => continue,
+            };
+            if let Some(order) = whom.map(|w| &mut play.orders[w]) {
+                (order.special, order.switch) = (order.special || uses, order.switch || !uses);
+            }
         }
         if let Some((it, exit)) = &mut play.between {
-            play.order = Input::default();
+            play.orders.fill(Input::default());
             it.step(&inputs.map(Input::steered));
             if it.done() {
                 let start = Start { level: exit.level, entrance: exit.entrance as u8, characters: play.start.characters, party: it.party() };
@@ -466,8 +443,8 @@ impl Run {
         }
         if play.waits {
             play.waited = play.waited.saturating_add(1);
-            play.order = Input::default();
-            let pressed = |i: usize| inputs[i].fire || inputs[i].special || inputs[i].switch || asks[i] || presses[i].confirm;
+            play.orders.fill(Input::default());
+            let pressed = |i: usize| inputs[i].fire || inputs[i].special || inputs[i].switch || inputs[i].back || presses[i].confirm;
             if play.waited > READY_TICKS && people().any(pressed) {
                 play.waits = false;
                 // That press does nothing else.
@@ -488,17 +465,9 @@ impl Run {
             }
             return;
         }
-        // An order goes to one of them, and so does the next one if it comes soon.
-        let busy = play.order.special || play.order.switch || play.order.back || asks.iter().any(|&a| a);
-        play.stays = if busy { STAYS } else { play.stays.saturating_sub(1) };
-        if play.stays == 0 || !play.ordered.is_some_and(|i| play.world.obeys(i)) {
-            play.ordered = play.world.ordered(people().next().unwrap_or(0));
-        }
         for i in (0..controls.len()).filter(|&i| controls[i] == Control::Partner) {
             inputs[i] = partner::think(&play.world, i);
-            if play.ordered.is_none_or(|o| o == i) {
-                partner::obey(&play.world, i, &mut inputs[i], &mut play.order);
-            }
+            partner::obey(&play.world, i, &mut inputs[i], &mut play.orders[i]);
         }
         play.world.step(&inputs);
         self.noises.extend(play.world.noises());
@@ -518,7 +487,7 @@ impl Run {
         let Some(list) = &mut play.pause else {
             return;
         };
-        play.order = Input::default();
+        play.orders.fill(Input::default());
         play.paused = play.paused.saturating_add(1);
         let confirmed = presses.iter().position(|p| p.confirm);
         match list.step(&any_of(inputs)).or(list.confirm().filter(|_| confirmed.is_some())) {
@@ -556,17 +525,13 @@ impl Run {
     /// Two runs that have come to differ differ in this, too.
     pub fn checksum(&self) -> u64 {
         let mut h = Fnv(0xcbf2_9ce4_8422_2325);
-        (self.controls, self.apart, self.begun).hash(&mut h);
+        (self.controls, self.apart, self.begun, self.difficulty).hash(&mut h);
         match &self.stage {
             Stage::Hire(hire) => (0u8, hire).hash(&mut h),
             Stage::Play(p) => {
                 (1u8, p.start, p.world.checksum(), &p.between, p.waits, p.waited, p.fresh, &p.pause).hash(&mut h);
                 (p.paused_by, p.paused, p.over).hash(&mut h);
-                p.orders.iter().for_each(|o| o.hash(&mut h));
-                (p.order, &p.pads, &p.muted).hash(&mut h);
-                if self.controls.len() > 2 {
-                    (p.ordered, p.stays).hash(&mut h);
-                }
+                (&p.orders, &p.pads, &p.muted).hash(&mut h);
             }
             Stage::Over(end) => (2u8, end).hash(&mut h),
         }

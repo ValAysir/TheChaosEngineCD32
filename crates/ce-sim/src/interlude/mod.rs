@@ -59,13 +59,13 @@ pub struct Interlude {
 struct Keys {
     walk: Option<Dir8>,
     fire: bool,
-    special: bool,
+    back: bool,
 }
 
 impl Keys {
     fn of(input: &Input) -> Keys {
         // Either stick will do.
-        Keys { walk: input.walk.or(input.aim), fire: input.fire, special: input.special }
+        Keys { walk: input.walk.or(input.aim), fire: input.fire, back: input.back }
     }
 }
 
@@ -111,7 +111,7 @@ impl Interlude {
             member.money = member.money.saturating_add(share);
         }
         // Nothing that is held as the level ends counts here.
-        let held = Keys { walk: None, fire: true, special: true };
+        let held = Keys { walk: None, fire: true, back: true };
         Interlude {
             party,
             kits,
@@ -202,7 +202,7 @@ impl Interlude {
             *c = control;
         }
         // Whatever they were holding does not count.
-        self.last = self.controls.map(|_| Keys { walk: None, fire: true, special: true });
+        self.last = self.controls.map(|_| Keys { walk: None, fire: true, back: true });
     }
 
     /// The player whose controls count for character `i`.
@@ -221,7 +221,7 @@ impl Interlude {
         let last = std::mem::replace(&mut self.last, keys);
         let ready = self.ticks > SETTLE;
         let fire = |i: usize| ready && keys[i].fire && !last[i].fire;
-        let special = |i: usize| ready && keys[i].special && !last[i].special;
+        let back = |i: usize| ready && keys[i].back && !last[i].back;
         let controls = self.controls;
         let people = || (0..controls.len()).filter(move |&i| controls[i] == Control::Human);
         let anyone = |pressed: &dyn Fn(usize) -> bool| people().any(pressed);
@@ -230,7 +230,7 @@ impl Interlude {
             Phase::Revive(i) => {
                 let turned = |dir: Dir8| dir.step().0;
                 let moved = people().filter_map(|i| keys[i].walk.map(turned)).find(|&dx| dx != 0);
-                let (yes, no) = (anyone(&fire), anyone(&special));
+                let (yes, no) = (anyone(&fire), anyone(&back));
                 let refuse = self.may_refuse(i);
                 self.yes = self.can_revive(i) && (!refuse || moved.map_or(self.yes, |dx| dx < 0));
                 if yes || no && refuse {
@@ -247,7 +247,7 @@ impl Interlude {
                 if let Some(dir) = keys[d].walk.filter(|_| self.holding == 0 || again) {
                     self.cursor = self.cursor.next(dir, self.kits[i].abilities.len());
                 }
-                if special(d) || fire(d) && self.cursor == Item::Exit {
+                if back(d) || fire(d) && self.cursor == Item::Exit {
                     self.to_shop(i + 1);
                 } else if fire(d) {
                     let result = self.buy(i, self.cursor);

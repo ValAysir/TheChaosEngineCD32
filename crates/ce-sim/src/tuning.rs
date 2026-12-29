@@ -152,5 +152,12 @@ pub const REPEL_REACH: i32 = 170;
 pub const COMPOSED: u8 = 60;
 /// Monsters this near are trouble for the computer.
 pub const TROUBLE: i32 = 90;
+/// In an easy game monsters and their shots go at this part of their pace.
+pub const EASY_PACE: (u8, u8) = (2, 3);
+/// In a hard one there is another for each so many that walk about from the start; dens send this
+/// many times as many, and so many may be about; and how far from the first the other one stands.
+pub const TWIN: usize = 2;
+pub const MORE: (usize, usize) = (3, 2);
+pub const TWIN_NEAR: i32 = 20;
 /// Effects shown at once.
 pub const MOST_SIGHTS: usize = 120;

@@ -191,6 +191,42 @@ fn real_levels_can_be_played_through() {
     assert_eq!(never, []);
 }
 
+/// A hard game has more monsters on every level, none of them stuck, and most of them get about.
+#[test]
+#[ignore]
+fn a_hard_game_on_real_levels() {
+    let dir = std::env::var_os("CHAOS_DATA").expect("set CHAOS_DATA");
+    let data = ce_data::GameData::open(std::path::Path::new(&dir)).unwrap();
+    let mut slowest = std::time::Duration::ZERO;
+    for letter in 'A'..='P' {
+        let world = |difficulty| {
+            let mut w = World::open(&data.level(letter).unwrap(), letter, data.contents(letter).unwrap(), 0);
+            w.add_player(Control::Partner);
+            w.add_player(Control::Partner);
+            w.set_party(Party { difficulty, ..Party::new([200; 3], 3) });
+            (0..3).for_each(|i| w.set_weapon(i, data.weapon(i).unwrap()));
+            w
+        };
+        let count = |w: &World| (w.monsters.len(), w.dens.iter().filter_map(den::DenState::left).map(usize::from).sum::<usize>(), w.dens.iter().filter(|d| d.left().is_none()).count());
+        let (normal, mut hard) = (world(Difficulty::Normal), world(Difficulty::Hard));
+        println!("{letter}: {:?} {:?}", count(&normal), count(&hard));
+        assert!(hard.monsters.len() > normal.monsters.len() || normal.monsters.iter().all(|m| !m.moves() || m.event != 0), "{letter}");
+        for t in 0..3000 {
+            hard.players.iter_mut().for_each(|p| p.health = 200);
+            let mut inputs = [partner::think(&hard, 0), partner::think(&hard, 1), partner::think(&hard, 2)];
+            inputs[0].walk = Some(Dir8::ALL[t / 50 * 5 % 8]);
+            let start = std::time::Instant::now();
+            hard.step(&inputs);
+            slowest = slowest.max(start.elapsed());
+            for m in hard.monsters.iter().filter(|m| m.moves()) {
+                assert!(hard.map.fits(&m.body).is_some(), "{letter}: {m:?} is stuck in something");
+            }
+        }
+    }
+    println!("slowest tick {slowest:?}");
+    assert!(slowest.as_millis() < 10);
+}
+
 /// What the monsters do to someone who walks and shoots like the computer's character,
 /// and how long a tick takes at its worst.
 #[test]
@@ -302,7 +338,7 @@ fn dens_on_real_levels() {
             let mut w = World::open(&level, letter, contents.clone(), 0);
             w.add_player(Control::Partner);
             let member = |character| Member { power: (letter as u8 - b'A').min(9), ..Member::plain(data.stamina(character).unwrap(), 3) };
-            w.set_party(Party { members: [member(4), member(0)].into(), treasure: 0 });
+            w.set_party(Party { members: [member(4), member(0)].into(), treasure: 0, ..Party::default() });
             w.set_weapon(0, data.weapon(4).unwrap());
             w.set_weapon(1, data.weapon(0).unwrap());
             w.monsters.clear();

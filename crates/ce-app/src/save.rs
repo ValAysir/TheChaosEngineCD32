@@ -2,7 +2,7 @@
 
 use crate::scale::Shape;
 use ce_data::CHARACTERS;
-use ce_sim::{tuning, Few, Member, Party};
+use ce_sim::{tuning, Difficulty, Few, Member, Party};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -11,6 +11,7 @@ pub const SLOTS: usize = 3;
 /// Volumes at first, and at most.
 const LOUD: u8 = 8;
 pub const LOUDEST: u8 = 10;
+const DIFFICULTIES: [&str; 3] = ["easy", "normal", "hard"];
 /// By the number of characters.
 const VERSIONS: [(usize, &str); 2] = [(2, "chaos-engine-save 1"), (3, "chaos-engine-save 3")];
 
@@ -32,13 +33,15 @@ pub struct Options {
     pub effects: u8,
     /// Of a level on the screen.
     pub shape: Shape,
+    /// Whoever fires stands still, as in the original.
+    pub stand: bool,
 }
 
 const SHAPES: [(Shape, &str); 3] = [(Shape::Auto, "auto"), (Shape::Wide, "16:9"), (Shape::Tall, "16:10")];
 
 impl Default for Options {
     fn default() -> Options {
-        Options { full_screen: false, story: true, music: LOUD, effects: LOUD, shape: Shape::Auto }
+        Options { full_screen: false, story: true, music: LOUD, effects: LOUD, shape: Shape::Auto, stand: false }
     }
 }
 
@@ -52,14 +55,19 @@ impl Text for Save {
         let version = VERSIONS.iter().find(|(n, _)| *n == self.characters.len()).map_or("", |v| v.1);
         let characters: Vec<String> = self.characters.iter().map(usize::to_string).collect();
         let members: Vec<String> = self.party.members.iter().map(|&m| member(m)).collect();
+        // Older games have no such line: they are normal ones.
+        let difficulty = match self.party.difficulty {
+            Difficulty::Normal => String::new(),
+            other => format!("difficulty {}\n", DIFFICULTIES[other as usize]),
+        };
         format!(
-            "{version}\nlevel {} {}\ncharacters {}\ntreasure {}\n{}\nend\n",
+            "{version}\nlevel {} {}\ncharacters {}\ntreasure {}\n{difficulty}{}\nend\n",
             self.level, self.entrance, characters.join(" "), self.party.treasure, members.join("\n")
         )
     }
 
     fn read(text: &str) -> Option<Save> {
-        let mut lines = text.lines();
+        let mut lines = text.lines().peekable();
         let version = lines.next()?;
         let count = VERSIONS.iter().find(|(_, v)| *v == version)?.0;
         let mut words = |name: &str| -> Option<Vec<&str>> {
@@ -75,10 +83,18 @@ impl Text for Save {
             return None;
         }
         let treasure = *numbers(&words("treasure")?)?.first()?;
+        let difficulty = match lines.next_if(|l| l.starts_with("difficulty ")) {
+            Some(line) => Difficulty::ALL[DIFFICULTIES.iter().position(|d| line.ends_with(&format!(" {d}")))?],
+            None => Difficulty::Normal,
+        };
+        let mut words = |name: &str| -> Option<Vec<&str>> {
+            let mut words = lines.next()?.split(' ');
+            (words.next()? == name).then(|| words.collect())
+        };
         let all: Option<Vec<Member>> = (0..count).map(|_| member(&words("member")?)).collect();
         let members = Few::of(&all?)?;
         words("end")?;
-        let party = Party { members, treasure };
+        let party = Party { members, treasure, difficulty };
         members.iter().any(|m| m.lives > 0).then_some(Save { level, entrance, characters, party })
     }
 }
@@ -157,7 +173,7 @@ impl Slots {
             word.and_then(|w| w.parse().ok()).map_or(LOUD, |n: u8| n.min(LOUDEST))
         };
         let shape = SHAPES.iter().find(|(_, name)| has(&format!("shape {name}"))).map_or(Shape::Auto, |s| s.0);
-        Options { full_screen: has("full_screen on"), story: !has("story off"), music: volume("music"), effects: volume("effects"), shape }
+        Options { full_screen: has("full_screen on"), story: !has("story off"), music: volume("music"), effects: volume("effects"), shape, stand: has("stand on") }
     }
 
     /// Where to find other players: a name or address, perhaps with a port.
@@ -169,7 +185,7 @@ impl Slots {
     pub fn set_options(&self, o: Options, server: &str) -> io::Result<()> {
         let word = |on: bool| if on { "on" } else { "off" };
         let shape = SHAPES.iter().find(|s| s.0 == o.shape).map_or("auto", |s| s.1);
-        let text = format!("full_screen {}\nstory {}\nmusic {}\neffects {}\nshape {shape}\nserver {server}\n", word(o.full_screen), word(o.story), o.music, o.effects);
+        let text = format!("full_screen {}\nstory {}\nmusic {}\neffects {}\nshape {shape}\nstand {}\nserver {server}\n", word(o.full_screen), word(o.story), o.music, o.effects, word(o.stand));
         self.put("options.txt", &text)
     }
 
@@ -244,6 +260,19 @@ mod tests {
     }
 
     #[test]
+    fn how_hard_it_is_comes_back_and_older_ones_are_normal() {
+        assert!(!save().write().contains("difficulty"));
+        for difficulty in Difficulty::ALL {
+            let mut hard = save();
+            hard.party.difficulty = difficulty;
+            assert_eq!(Save::read(&hard.write()), Some(hard));
+        }
+        let mut hard = save();
+        hard.party.difficulty = Difficulty::Hard;
+        assert_eq!(Save::read(&hard.write().replace("hard", "harder")), None);
+    }
+
+    #[test]
     fn damaged_or_newer_is_ignored() {
         let whole = save().write();
         assert_eq!(Save::read(&whole), Some(save()));
@@ -279,7 +308,7 @@ mod tests {
     fn options_are_kept() {
         let (_t, slots) = Temp::new("options");
         assert_eq!(slots.options(), Options::default());
-        let o = Options { full_screen: true, story: false, music: 0, effects: 10, shape: Shape::Tall };
+        let o = Options { full_screen: true, story: false, music: 0, effects: 10, shape: Shape::Tall, stand: true };
         slots.set_options(o, "PLAY.EXAMPLE.COM:99").unwrap();
         assert_eq!((slots.options(), slots.server().as_str()), (o, "PLAY.EXAMPLE.COM:99"));
         // From before there was sound, and by somebody's own hand.
@@ -287,7 +316,7 @@ mod tests {
             slots.put("options.txt", text).unwrap();
             slots.options()
         };
-        assert_eq!(old("full_screen on\nstory off\n"), Options { music: 8, effects: 8, shape: Shape::Auto, ..o });
+        assert_eq!(old("full_screen on\nstory off\n"), Options { music: 8, effects: 8, shape: Shape::Auto, stand: false, ..o });
         assert_eq!(old("music 99\neffects -3\nmusical 1\n"), Options { music: 10, ..Options::default() });
     }
 }

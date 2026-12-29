@@ -13,7 +13,7 @@ use std::path::PathBuf;
 
 const FIRE: Input = Input { walk: None, aim: None, fire: true, lock: false, special: false, switch: false, back: false, pad: None };
 const NOTHING: Input = Input { fire: false, ..FIRE };
-const BACK: Input = Input { special: true, ..NOTHING };
+const BACK: Input = Input { back: true, ..NOTHING };
 const DOWN: Input = Input { walk: Some(Dir8::S), ..NOTHING };
 
 /// A Steam Deck's screen.
@@ -43,7 +43,7 @@ impl Player {
     fn wait(&mut self, ticks: u32) {
         for t in 0..ticks {
             let begins = t == 30 && ticks >= 60 && self.game.waits();
-            self.game.tick(&[if begins { FIRE } else { NOTHING }, NOTHING], &[]).unwrap();
+            self.game.tick(&[if begins { FIRE } else { NOTHING }, NOTHING]).unwrap();
             if t % 20 == 0 {
                 self.game.draw(DECK, &mut self.frame);
             }
@@ -53,13 +53,13 @@ impl Player {
     /// Lets everything go, then presses this.
     fn press(&mut self, input: Input) {
         self.wait(30);
-        self.game.tick(&[input, NOTHING], &[]).unwrap();
+        self.game.tick(&[input, NOTHING]).unwrap();
         self.game.draw(DECK, &mut self.frame);
     }
 
     fn hire(&mut self) {
         // With the number of characters asked about first.
-        for _ in 0..if self.at() == "menu Count" { 4 } else { 3 } {
+        for _ in 0..if self.at() == "menu Count" { 5 } else { 3 } {
             self.press(FIRE);
         }
     }
@@ -107,6 +107,7 @@ fn from_the_story_to_a_saved_game_and_back() {
     p.press(FIRE);
     assert_eq!(p.at(), "menu Main");
     p.shot("f_menu");
+    p.press(FIRE);
     p.press(FIRE);
     p.press(FIRE);
     assert_eq!(p.at(), "hire");
@@ -180,7 +181,7 @@ fn every_menu_page_can_be_left() {
         p.press(FIRE);
         assert_eq!(p.at(), "menu Options");
         p.shot("f_options");
-        for _ in 0..5 {
+        for _ in 0..6 {
             p.press(DOWN);
         }
         p.press(FIRE);
@@ -254,13 +255,14 @@ fn a_second_person_joins_while_hiring() {
     p.press(FIRE);
     p.press(FIRE);
     p.press(FIRE);
+    p.press(FIRE);
     p.game.press(Key::Start(Device::Pad(2), Some(1)));
     assert!(p.game.seats.any());
     p.press(FIRE);
     p.press(FIRE);
     assert_eq!(p.at(), "hire", "the second pick is not the first player's");
     p.wait(30);
-    p.game.tick(&[NOTHING, FIRE], &[]).unwrap();
+    p.game.tick(&[NOTHING, FIRE]).unwrap();
     p.press(FIRE);
     assert_eq!(p.at(), "level A");
     p.game.press(Key::Lost(2));
@@ -300,6 +302,8 @@ fn a_fourth_game_asks_which_to_replace() {
         }
         assert_eq!(p.at(), "menu Count");
         p.press(FIRE);
+        assert_eq!((p.at().as_str(), p.game.pointed().as_deref()), ("menu Level", Some("NORMAL")));
+        p.press(FIRE);
         if n == 3 {
             assert_eq!(p.at(), "menu Replace");
             p.press(FIRE);
@@ -320,7 +324,7 @@ fn a_fourth_game_asks_which_to_replace() {
 impl Player {
     fn hold(&mut self, input: Input, ticks: u32) {
         for _ in 0..ticks {
-            self.game.tick(&[input, NOTHING], &[]).unwrap();
+            self.game.tick(&[input, NOTHING]).unwrap();
         }
     }
 
@@ -343,10 +347,12 @@ fn what_closes_a_menu_does_nothing_else() {
     let mut p = Player::playing("closes");
     p.game.press(Key::Pause);
     p.wait(20);
-    p.hold(BACK, 8);
+    // On the keyboard one key is both.
+    const BOTH: Input = Input { special: true, ..BACK };
+    p.hold(BOTH, 8);
     assert_eq!((p.at().as_str(), p.game.first().special), ("level B", 6));
     p.wait(1);
-    p.hold(BACK, 2);
+    p.hold(BOTH, 2);
     assert_eq!(p.game.first().special, 5, "but the next press counts");
     p.game.press(Key::Finish);
     p.wait(60);
@@ -412,7 +418,7 @@ fn start_and_enter_answer_the_front_screens() {
     for device in [Device::Pad(1), Device::Keyboard] {
         let mut p = Player::new(if device == Device::Keyboard { "enter" } else { "start" });
         let first = (device != Device::Keyboard).then_some(1);
-        for place in ["title", "menu Main", "menu Count", "hire", "hire", "hire", "level A"] {
+        for place in ["title", "menu Main", "menu Count", "menu Level", "hire", "hire", "hire", "level A"] {
             p.game.press(Key::Start(device, first));
             p.wait(20);
             assert_eq!(p.at(), place);
@@ -459,6 +465,7 @@ fn music_goes_with_what_is_shown() {
     p.press(FIRE);
     p.press(BACK);
     assert_eq!((p.at().as_str(), p.said().len()), ("menu Main", 0));
+    p.press(FIRE);
     p.press(FIRE);
     p.press(FIRE);
     assert_eq!(p.at(), "hire");
@@ -514,7 +521,7 @@ fn effects_and_music_of_a_level() {
     let mut all = Vec::new();
     for t in 0..3000u32 {
         let way = Dir8::ALL[(t / 90 * 3 % 8) as usize];
-        p.game.tick(&[Input { walk: Some(way), fire: true, ..NOTHING }, NOTHING], &[]).unwrap();
+        p.game.tick(&[Input { walk: Some(way), fire: true, ..NOTHING }, NOTHING]).unwrap();
         all.extend(p.said());
         if p.at() != "level A" {
             break;
@@ -573,14 +580,14 @@ fn a_held_direction_runs_through_the_volumes() {
     p.press(DOWN);
     p.wait(20);
     for _ in 0..70 {
-        p.game.tick(&[Input { walk: Some(Dir8::W), ..NOTHING }, NOTHING], &[]).unwrap();
+        p.game.tick(&[Input { walk: Some(Dir8::W), ..NOTHING }, NOTHING]).unwrap();
     }
     assert_eq!(p.game.options.music, 0);
     // And quick taps all count.
     for _ in 0..4 {
         p.wait(3);
         for _ in 0..3 {
-            p.game.tick(&[Input { walk: Some(Dir8::E), ..NOTHING }, NOTHING], &[]).unwrap();
+            p.game.tick(&[Input { walk: Some(Dir8::E), ..NOTHING }, NOTHING]).unwrap();
         }
     }
     assert_eq!(p.game.options.music, 4);
@@ -612,10 +619,11 @@ fn a_level_has_the_shape_that_is_chosen() {
     p.press(FIRE);
     p.shot("w_count");
     p.press(FIRE);
+    p.press(FIRE);
     assert_eq!(p.at(), "hire");
     p.shot("w_hire");
     p.wait(30);
-    p.game.tick(&[Input { switch: true, ..NOTHING }, NOTHING], &[]).unwrap();
+    p.game.tick(&[Input { switch: true, ..NOTHING }, NOTHING]).unwrap();
     p.shot("w_about");
     p.hire();
     p.wait(20);
@@ -642,7 +650,7 @@ fn a_level_has_the_shape_that_is_chosen() {
     p.game.press(Key::Mute);
     p.game.press(Key::Skip(1));
     for t in 0..700 {
-        p.game.tick(&[Input { walk: Some(if t / 40 % 2 == 0 { Dir8::N } else { Dir8::NE }), ..FIRE }, NOTHING], &[]).unwrap();
+        p.game.tick(&[Input { walk: Some(if t / 40 % 2 == 0 { Dir8::N } else { Dir8::NE }), ..FIRE }, NOTHING]).unwrap();
     }
     p.shot("w_level_deck");
     p.game.draw(monitor, &mut p.frame);
@@ -672,12 +680,13 @@ fn three_people_come_and_go() {
     p.press(FIRE);
     p.press(DOWN);
     p.press(FIRE);
+    p.press(FIRE);
     assert_eq!(p.at(), "hire");
     p.shot("t_hire0");
     p.game.press(Key::Start(Device::Pad(2), Some(1)));
     p.press(FIRE);
     p.wait(30);
-    p.game.tick(&[NOTHING, FIRE], &[]).unwrap();
+    p.game.tick(&[NOTHING, FIRE]).unwrap();
     p.shot("t_hire2");
     // The first one picks for the computer, and begins.
     p.press(FIRE);
@@ -762,7 +771,7 @@ fn three_with_their_frames() {
         assert!(p.game.three.hud.is_some());
     }
     p.game.press(Key::Escape);
-    for input in [FIRE, FIRE, DOWN, FIRE, FIRE, FIRE, FIRE, FIRE] {
+    for input in [FIRE, FIRE, DOWN, FIRE, FIRE, FIRE, FIRE, FIRE, FIRE] {
         p.press(input);
     }
     assert_eq!(p.at(), "level A");
@@ -771,7 +780,7 @@ fn three_with_their_frames() {
         // Into whatever comes, so that somebody is hurt.
         for t in 0..900 {
             let walk = Some([ce_sim::Dir8::W, ce_sim::Dir8::N, ce_sim::Dir8::E, ce_sim::Dir8::N][t / 60 % 4]);
-            p.game.tick(&[Input { walk, ..NOTHING }], &[]).unwrap();
+            p.game.tick(&[Input { walk, ..NOTHING }]).unwrap();
         }
         p.keep_in((1280, 800), &format!("{name}_deck"));
         p.keep_in((1920, 1080), &format!("{name}_wide"));
@@ -779,6 +788,80 @@ fn three_with_their_frames() {
     }
     p.wait(100);
     p.keep_in((1280, 800), "h_last");
+}
+
+#[test]
+#[ignore]
+fn how_hard_is_asked_kept_and_shown() {
+    let mut p = Player::new("hard");
+    if let Some(dir) = std::env::var_os("CHAOS_SCREENS") {
+        p.game.three = crate::three::Three::find(&[PathBuf::from(dir)]);
+    }
+    p.game.press(Key::Escape);
+    p.press(FIRE);
+    assert_eq!(p.at(), "menu Main");
+    p.press(FIRE);
+    p.press(FIRE);
+    p.shot("d_level");
+    // One up from normal.
+    p.press(Input { walk: Some(ce_sim::Dir8::N), ..NOTHING });
+    assert_eq!(p.game.pointed().as_deref(), Some("EASY"));
+    for _ in 0..4 {
+        p.press(FIRE);
+    }
+    assert_eq!(p.at(), "level A");
+    p.wait(30);
+    p.keep_in((1280, 800), "d_easy");
+    p.game.press(Key::Menu);
+    let text = std::fs::read_to_string(p.dir.join("save1.txt")).unwrap();
+    assert!(text.contains("difficulty easy"));
+    assert_eq!(Slots(Some(p.dir.clone())).read()[0], p.game.save_of(0));
+    let mut p2 = Player::new("hard2");
+    p2.game.press(Key::Escape);
+    p2.press(FIRE);
+    p2.press(DOWN);
+    p2.press(DOWN);
+    p2.press(FIRE);
+    p2.shot("d_options");
+    for _ in 0..5 {
+        p2.press(DOWN);
+    }
+    assert_eq!(p2.game.pointed().as_deref(), Some("FIRE WHILE RUNNING"));
+    p2.press(FIRE);
+    assert!(p2.game.options.stand && p2.game.pointed().as_deref() == Some("STAND TO FIRE"));
+    p2.shot("d_stand");
+    p2.press(DOWN);
+    p2.press(FIRE);
+    assert_eq!(p2.at(), "menu Controls");
+    p2.shot("d_controls");
+}
+
+/// With the option, whoever fires stands and turns; strafing holds even that.
+#[test]
+#[ignore]
+fn as_in_the_original_nobody_runs_and_fires() {
+    let mut p = Player::playing("stand");
+    p.wait(20);
+    p.press(FIRE);
+    p.wait(20);
+    let run = Input { walk: Some(ce_sim::Dir8::E), ..NOTHING };
+    for stand in [false, true] {
+        p.game.options.stand = stand;
+        let at = |p: &Player| (p.game.first().body.x, p.game.first().body.y);
+        let before = at(&p);
+        for _ in 0..10 {
+            p.game.tick(&[run]).unwrap();
+        }
+        assert_ne!(at(&p), before, "it runs without firing");
+        for way in [ce_sim::Dir8::W, ce_sim::Dir8::S] {
+            let before = at(&p);
+            for _ in 0..10 {
+                p.game.tick(&[Input { fire: true, walk: Some(way), ..NOTHING }]).unwrap();
+            }
+            assert_eq!((at(&p) == before, p.game.first().body.facing), (stand, way));
+            assert!(p.game.first().firing);
+        }
+    }
 }
 
 impl Player {

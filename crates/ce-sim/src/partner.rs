@@ -28,6 +28,7 @@ struct Target {
     wall: i32,
     /// Where it is going, in half pixels per tick.
     goes: (i32, i32),
+    slow: bool,
 }
 
 impl Target {
@@ -38,6 +39,7 @@ impl Target {
     /// Where it will be when a shot gets there.
     fn ahead(&self) -> (i32, i32) {
         let ticks = self.far() / BULLET_SPEED;
+        let ticks = if self.slow { ticks * i32::from(tuning::EASY_PACE.0) / i32::from(tuning::EASY_PACE.1) } else { ticks };
         (self.dx + self.goes.0 * ticks / 2, self.dy + self.goes.1 * ticks / 2)
     }
 
@@ -53,17 +55,6 @@ impl World {
     /// Whether this one can do what it is told.
     pub(crate) fn obeys(&self, i: usize) -> bool {
         self.players().get(i).is_some_and(|p| p.standing() && p.control == Control::Partner)
-    }
-
-    /// Which of the computer's characters an order from player `by` goes to: the nearest who has
-    /// special power, or the nearest at all.
-    pub fn ordered(&self, by: usize) -> Option<usize> {
-        let (x, y) = self.players().get(by)?.body.centre();
-        (0..self.players().len()).filter(|&i| self.obeys(i)).min_by_key(|&i| {
-            let p = &self.players()[i];
-            let (dx, dy) = (p.body.centre().0 - x, p.body.centre().1 - y);
-            (p.special == 0, dx * dx + dy * dy, i)
-        })
     }
 }
 
@@ -89,11 +80,12 @@ pub fn think(world: &World, player: usize) -> Input {
         dy: m.body.centre().1 - my,
         wall: if m.moves() { 0 } else { IN_WALL },
         goes: if m.moves() && !(world.frozen() && m.freezes()) { m.goes() } else { (0, 0) },
+        slow: m.slow,
     });
     let mut targets: Vec<Target> = monsters.filter(near).collect();
     if targets.is_empty() {
         let nodes = world.nodes().iter().filter(|n| !n.active()).map(|n| n.centre());
-        targets = nodes.map(|(x, y)| Target { dx: x - mx, dy: y - my, wall: 0, goes: (0, 0) }).filter(near).collect();
+        targets = nodes.map(|(x, y)| Target { dx: x - mx, dy: y - my, wall: 0, goes: (0, 0), slow: false }).filter(near).collect();
     }
     // The computer's other characters, as offsets, too.
     let others: Vec<(usize, (i32, i32))> = (0..players.len())
@@ -255,8 +247,7 @@ pub fn obey(world: &World, player: usize, input: &mut Input, order: &mut Input) 
     if order.special && !held {
         (input.special, order.special) = (true, false);
     }
-    input.switch |= order.switch;
-    input.back |= order.back;
+    input.switch |= std::mem::take(&mut order.switch);
 }
 
 /// Whether a shot could pass from here to that offset.

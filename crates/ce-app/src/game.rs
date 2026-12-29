@@ -20,7 +20,7 @@ use ce_data::story::{Menu, Painting};
 use ce_data::{GameData, CHARACTERS};
 use ce_sim::menu::{Choice, Line, List};
 use ce_sim::run::{self, End};
-use ce_sim::{Control, Few, Hire, Input, Kit, Noise, Press, Run, Stock};
+use ce_sim::{Control, Difficulty, Few, Hire, Input, Kit, Noise, Press, Run, Stock};
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -57,16 +57,19 @@ const LEVELS: [&str; 16] = [
     "HALL OF MACHINES",
     "TIME FOR CHAOS",
 ];
-const CONTROLS: [(&str, &str); 12] = [
-    ("WALK", "LEFT STICK / ARROWS"),
-    ("TURN", "RIGHT STICK"),
+const HOW_HARD: [&str; 3] = ["EASY", "NORMAL", "HARD"];
+
+const CONTROLS: [(&str, &str); 13] = [
+    ("RUN", "LEFT STICK / ARROWS"),
+    ("AIM", "RIGHT STICK"),
     ("FIRE", "R2 OR A / Z"),
-    ("STRAFE", "L1 OR L2 / X"),
-    ("ABILITY", "B / A"),
-    ("NEXT ABILITY", "X / S"),
-    ("PARTNER'S", "TAP R1 / TAP D"),
-    ("HIS NEXT", "HOLD R1, X / HOLD D, S"),
-    ("ABOUT HIM", "HOLD X / S IN HIRING"),
+    ("STRAFE", "HOLD L2 / X"),
+    ("USE SPECIAL", "R1 OR X / A"),
+    ("NEXT SPECIAL", "L1 OR Y / S"),
+    ("PARTNER 1, PAD", "UP, LEFT NEXT / I, J"),
+    ("PARTNER 2, PAD", "DOWN, RIGHT NEXT / K, L"),
+    ("MENUS: BACK", "B / ESC"),
+    ("ABOUT HIM", "HOLD Y / S IN HIRING"),
     ("PAUSE", "START / P"),
     ("JOIN, LEAVE", "OWN START / ENTER"),
     ("WINDOW, MUTE", "F11, M"),
@@ -98,6 +101,8 @@ enum Page {
     Main,
     /// How many characters.
     Count,
+    /// How hard.
+    Level,
     /// Which save to go on from, or to write over.
     Load,
     Replace,
@@ -183,6 +188,7 @@ pub struct Game {
     pub seats: Seats,
     /// Characters in the next new game.
     count: usize,
+    difficulty: Difficulty,
     /// Screens that only a game of three has.
     pub three: Three,
     pub quit: bool,
@@ -238,6 +244,7 @@ impl Game {
             options,
             seats: Seats::default(),
             count: 2,
+            difficulty: Difficulty::Normal,
             three: Three::default(),
             quit: false,
             stage: Stage::Title,
@@ -301,6 +308,10 @@ impl Game {
                         Shape::Wide => "LEVELS 16 BY 9",
                         Shape::Tall => "LEVELS 16 BY 10",
                     }),
+                    match self.options.stand {
+                        false => Line::new("FIRE WHILE RUNNING").with("OR ONLY STANDING, AS IN THE ORIGINAL"),
+                        true => Line::new("STAND TO FIRE").with("AS IN THE ORIGINAL"),
+                    },
                     Line::new("CONTROLS"),
                     Line::new("BACK"),
                 ]
@@ -311,6 +322,10 @@ impl Game {
                 Line::new("THREE CHARACTERS").with("MORE TREASURE, AND MORE MONSTERS"),
                 Line::new("BACK"),
             ],
+            Page::Level => {
+                let what = ["LIVES ARE NEVER LOST, SLOWER MONSTERS", "AS IT IS MEANT TO BE", "MORE MONSTERS"];
+                HOW_HARD.iter().zip(what).map(|(name, what)| Line::new(*name).with(what)).chain([Line::new("BACK")]).collect()
+            }
             Page::Online => {
                 self.seats.at_most(2);
                 let two = self.seats.two();
@@ -552,13 +567,17 @@ impl Game {
     fn back(&mut self, page: Page) {
         self.page(match page {
             Page::Controls => Page::Options,
-            Page::Count | Page::Load | Page::Replace if self.hosting => Page::Online,
+            Page::Level if !(self.hosting && self.seats.two()) => Page::Count,
+            Page::Count | Page::Level | Page::Load | Page::Replace if self.hosting => Page::Online,
             _ => Page::Main,
         });
     }
 
-    /// One tick, with what each player does; `asks` are their buttons for the computer's abilities.
-    pub fn tick(&mut self, inputs: &[Input], asks: &[bool]) -> Result<(), Error> {
+    /// One tick, with what each player does.
+    pub fn tick(&mut self, inputs: &[Input]) -> Result<(), Error> {
+        let stands = self.options.stand && matches!(self.stage, Stage::Run(_));
+        let inputs: Vec<Input> = inputs.iter().map(|&i| if stands { standing(i) } else { i }).collect();
+        let inputs = &inputs[..];
         // Nothing blinks while the game stands still.
         if !self.paused() {
             self.ticks = self.ticks.wrapping_add(1);
@@ -570,16 +589,16 @@ impl Game {
             self.note.take_if(|(_, left)| *left == 0);
         }
         self.about = inputs.iter().any(|i| i.switch);
-        let any = inputs.iter().any(|i| i.fire || i.special || i.switch);
+        let any = inputs.iter().any(|i| i.fire || i.special || i.switch || i.back);
         let pressed = !std::mem::replace(&mut self.held, any) && any && self.ticks > 10 || confirm;
         // Anybody may answer a menu.
         let both = run::any_of(inputs);
         if let Stage::Lobby(lobby) = &mut self.stage {
             let over = lobby.news().1;
-            let begin = pressed && !both.special;
+            let begin = pressed && !both.back;
             match lobby.poll(Instant::now(), begin, self.seats.two()) {
                 Step::Ready(deal) => self.together(deal)?,
-                Step::Going if pressed && (over || both.special) => self.page(Page::Online),
+                Step::Going if pressed && (over || both.back) => self.page(Page::Online),
                 Step::Going => {}
             }
         }
@@ -631,8 +650,8 @@ impl Game {
             Stage::Run(live) => {
                 // At one machine it does not matter who presses what is not on the sticks.
                 let press = |i: usize| {
-                    let (input, ask) = (inputs.get(i).copied().unwrap_or_default(), asks.get(i).copied().unwrap_or(false));
-                    Press { input, ask, confirm, ..Press::default() }
+                    let input = inputs.get(i).copied().unwrap_or_default();
+                    Press { input, confirm, ..Press::default() }
                 };
                 let me = live.me;
                 let Some(run) = live.own() else {
@@ -661,7 +680,7 @@ impl Game {
         };
         for (press, pending) in presses.iter_mut().zip(&mut live.pending) {
             pending.confirm |= press.confirm;
-            *press = Press { input: press.input, ask: press.ask, ..*pending };
+            *press = Press { input: press.input, ..*pending };
         }
         if live.here > 1 {
             // Until the game knows it, too.
@@ -725,7 +744,7 @@ impl Game {
     /// Waits for the others, as the host or with his code.
     fn lobby(&mut self, code: Option<ce_net::Code>, save: Option<Save>) {
         let same = self.data.sum().map(|data| Same { rules: crate::online::rules(), data });
-        match same.map_err(Error::from).and_then(|same| Ok(Lobby::new(&self.server, code, save, save.map_or(self.count, |s| s.characters.len()), self.seats.two(), same)?)) {
+        match same.map_err(Error::from).and_then(|same| Ok(Lobby::new(&self.server, code, save, save.map_or(self.count, |s| s.characters.len()), self.difficulty, self.seats.two(), same)?)) {
             Ok(lobby) => self.go(Stage::Lobby(Box::new(lobby))),
             Err(e) => {
                 eprintln!("online: {e}");
@@ -749,7 +768,7 @@ impl Game {
         let controls = Few::from_fn(deal.homes.len(), |i| if deal.homes[i].is_some() { Control::Human } else { Control::Partner });
         let run = match deal.save {
             Some(save) => Run::resume(save, controls, true, stock, &self.library),
-            None => Run::hire(controls, true, stock),
+            None => Run::hire(controls, true, stock).as_hard_as(deal.difficulty),
         };
         match Together::new(run, machine, &deal.homes, deal.delay, line) {
             Some(together) => {
@@ -896,7 +915,11 @@ impl Game {
                 // Two here and one elsewhere: that settles it.
                 if self.hosting && self.seats.two() { self.of(3) } else { self.page(Page::Count) }
             }
-            (Page::Count, 2) => self.back(page),
+            (Page::Count, 2) | (Page::Level, 3) => self.back(page),
+            (Page::Level, _) => {
+                self.difficulty = Difficulty::ALL[n];
+                self.find_place();
+            }
             (Page::Count, _) => self.of(2 + n),
             (Page::Main | Page::Online, 1) => {
                 self.hosting = page == Page::Online;
@@ -949,15 +972,28 @@ impl Game {
                 self.set_options();
                 self.options_at(4);
             }
-            (Page::Options, 5) => self.page(Page::Controls),
+            (Page::Options, 5) => {
+                self.options.stand = !self.options.stand;
+                self.set_options();
+                self.options_at(5);
+            }
+            (Page::Options, 6) => self.page(Page::Controls),
             (Page::Options | Page::Controls | Page::Online, _) => self.back(page),
         }
         Ok(())
     }
 
-    /// A new game of so many characters, in a free slot if there is one.
+    /// A new game of so many characters; how hard is still to be said.
     fn of(&mut self, count: usize) {
         self.count = count;
+        self.page(Page::Level);
+        if let Stage::Menu(_, list) = &mut self.stage {
+            list.cursor = Difficulty::Normal as usize;
+        }
+    }
+
+    /// In a free slot if there is one.
+    fn find_place(&mut self) {
         match self.saves.iter().position(|s| *s == Place::Empty) {
             Some(free) => {
                 self.slot = free;
@@ -973,7 +1009,7 @@ impl Game {
             return self.lobby(None, None);
         }
         self.seats.at_most(self.count);
-        let run = Run::hire(self.seats.controls(self.count), false, self.stock.clone());
+        let run = Run::hire(self.seats.controls(self.count), false, self.stock.clone()).as_hard_as(self.difficulty);
         self.go(Stage::Run(Box::new(Live::new(Core::Here(run), 0, false))));
         if self.count > 2 && !self.three.whole() {
             self.say("SCREENS FOR THREE NOT FOUND");
@@ -1005,8 +1041,8 @@ impl Game {
                     screens::dim(out);
                     self.small.draw("CONTROLLER / KEYBOARD", (120, 6), 0x90_D0_F0, out);
                     for (n, (what, how)) in CONTROLS.iter().enumerate() {
-                        self.small.draw(what, (8, 20 + 12 * n as i32), 0xFF_FFFF, out);
-                        self.small.draw(how, (120, 20 + 12 * n as i32), PALE, out);
+                        self.small.draw(what, (8, 18 + 11 * n as i32), 0xFF_FFFF, out);
+                        self.small.draw(how, (116, 18 + 11 * n as i32), PALE, out);
                     }
                     174
                 } else {
@@ -1016,6 +1052,7 @@ impl Game {
                     Page::Replace => "NO FREE PLACE. WHICH GAME MAY GO?",
                     Page::Load => "GO ON FROM",
                     Page::Count => "THE COMPUTER PLAYS THE OTHERS",
+                    Page::Level => "DIFFICULTY",
                     Page::Online => "TWO OR THREE PLAYERS",
                     _ => "",
                 };
@@ -1047,7 +1084,7 @@ impl Game {
             }
         };
         let between = play.between.as_ref().map(|(it, _)| it);
-        scene.draw(&play.world, &self.art, &self.three, between, play.ordered(), self.ticks, size, out);
+        scene.draw(&play.world, &self.art, &self.three, between, self.ticks, size, out);
         out.page();
         if let Some(list) = &play.pause {
             screens::dim(out);
@@ -1169,6 +1206,9 @@ impl Game {
             text::big(&self.menu, wide.trim_end(), 84, true, false, out);
         }
         let (there, begin) = lobby.there();
+        if !over && lobby.difficulty() != Difficulty::Normal {
+            self.small.centred(&format!("DIFFICULTY: {}", HOW_HARD[lobby.difficulty() as usize]), 40, PALE, out);
+        }
         if !over && !there.is_empty() {
             let word = if there.len() > 1 { "ARE" } else { "IS" };
             self.small.centred(&format!("{} {word} HERE", players(&there)), 118, 0x90_D0_F0, out);
@@ -1209,7 +1249,7 @@ impl Game {
             None => "FIRE TO BEGIN, B OR ESC TO GO BACK".into(),
         };
         let hint = !full && mine && self.ticks / 125 % 3 == 2;
-        self.small.centred(if hint { "HOLD X, OR S ON A KEYBOARD: ABOUT HIM" } else { ask }, 191, 0xFF_FFFF, out);
+        self.small.centred(if hint { "HOLD Y, OR S ON A KEYBOARD: ABOUT HIM" } else { ask }, 191, 0xFF_FFFF, out);
         if let Some(report) = self.reports.get(hire.cursor()).filter(|_| self.about && !full) {
             screens::dim(out);
             screens::dim(out);
@@ -1220,6 +1260,11 @@ impl Game {
     }
 }
 
+/// Whoever fires does not walk; the stick turns him instead.
+fn standing(input: Input) -> Input {
+    if input.fire { Input { walk: None, aim: input.aim.or(input.walk), ..input } } else { input }
+}
+
 /// One or two of them, in words.
 fn players(which: &[usize]) -> String {
     let all: Vec<String> = which.iter().map(|n| (n + 1).to_string()).collect();
@@ -1228,7 +1273,11 @@ fn players(which: &[usize]) -> String {
 
 /// Lines from one choice to the next: closer together where there are many.
 fn pace(list: &List) -> i32 {
-    if list.lines.len() > 5 { 22 } else { 26 }
+    match list.lines.len() {
+        0..=5 => 26,
+        6 | 7 => 22,
+        _ => 20,
+    }
 }
 
 fn slot_line(n: usize, place: &Place) -> Line {
@@ -1236,7 +1285,11 @@ fn slot_line(n: usize, place: &Place) -> Line {
         Place::Saved(s) => {
             let all: Vec<String> = s.characters.iter().zip(s.party.members.iter()).map(|(&c, m)| format!("{} {}", NAMES[c], m.lives)).collect();
             let detail = if all.len() > 2 { all.join(", ") } else { format!("{} LIVES", all.join(" / ")) };
-            Line::new(format!("{} LEVEL {}", n + 1, s.level)).with(detail)
+            let difficulty = match s.party.difficulty {
+                Difficulty::Normal => String::new(),
+                other => format!(" {}", HOW_HARD[other as usize]),
+            };
+            Line::new(format!("{} LEVEL {}{difficulty}", n + 1, s.level)).with(detail)
         }
         Place::Empty => Line::new(format!("{} EMPTY", n + 1)).open(false),
         Place::Strange => Line::new(format!("{} UNREADABLE", n + 1)).with("THIS SAVE CANNOT BE READ").open(false),
@@ -1245,6 +1298,10 @@ fn slot_line(n: usize, place: &Place) -> Line {
 
 #[cfg(test)]
 impl Game {
+    pub fn save_of(&self, slot: usize) -> Place {
+        self.saves[slot]
+    }
+
     /// Where things stand, in words.
     pub fn place(&self) -> String {
         match &self.stage {

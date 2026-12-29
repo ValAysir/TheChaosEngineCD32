@@ -106,6 +106,8 @@ impl Interlude {
             _ => Err(Refusal::Most),
         };
         match item {
+            // Nobody loses one.
+            Item::Life if self.party.difficulty.easy() => Err(Refusal::Most),
             Item::Life if m.lives >= tuning::MOST_LIVES => Err(Refusal::Most),
             Item::Skill if usize::from(m.skill) + 1 >= SKILLS => Err(Refusal::Most),
             Item::Skill if !self.ready_for_skill(i) => Err(Refusal::NotReady),

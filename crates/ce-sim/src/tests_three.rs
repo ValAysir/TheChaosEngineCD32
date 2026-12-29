@@ -9,7 +9,7 @@ use Control::{Human, Partner};
 
 const NOTHING: Input = Input { walk: None, aim: None, fire: false, lock: false, special: false, switch: false, back: false, pad: None };
 const FIRE: Input = Input { fire: true, ..NOTHING };
-const BACK: Input = Input { special: true, ..NOTHING };
+const BACK: Input = Input { back: true, ..NOTHING };
 
 fn field(controls: [Control; 3]) -> World {
     let row = ".".repeat(80);
@@ -96,20 +96,6 @@ fn partners_do_not_stand_in_each_other() {
         together += u32::from(near(1, 2) < 8);
     }
     assert!(together < 200, "{together} ticks in one place");
-}
-
-#[test]
-fn an_order_goes_to_the_nearer_one_with_power() {
-    let mut w = field([Human, Partner, Partner]);
-    assert_eq!(w.ordered(0), Some(1), "the nearer, if neither has any");
-    w.players[2].special = 1;
-    assert_eq!(w.ordered(0), Some(2));
-    w.players[1].special = 1;
-    assert_eq!(w.ordered(0), Some(1));
-    w.players[1].out = true;
-    assert_eq!(w.ordered(0), Some(2));
-    w.players[2].out = true;
-    assert_eq!(w.ordered(0), None);
 }
 
 #[test]

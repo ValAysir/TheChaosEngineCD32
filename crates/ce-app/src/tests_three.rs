@@ -8,7 +8,6 @@ use std::sync::Arc;
 
 const NONE: Press = Press {
     input: Input { walk: None, aim: None, fire: false, lock: false, special: false, switch: false, back: false, pad: None },
-    ask: false,
     confirm: false,
     pause: false,
     undo: false,
@@ -58,7 +57,8 @@ fn played(run: &mut Run, count: usize, levels: &Library, legs: usize, ticks: u32
                     input.fire |= t == 20 && play.waits;
                     input.special |= (t + 90 * i as u32) % 400 == 0;
                     input.switch = t % 500 == 0;
-                    Press { input, ask: t % 300 < 3, ..NONE }
+                    input.pad = Some(Dir8::N).filter(|_| t % 300 < 3);
+                    Press { input, ..NONE }
                 })
                 .collect();
             run.step(&presses, levels);
@@ -96,28 +96,28 @@ fn a_game_of_two_is_unchanged() {
 }
 
 const TWO_PEOPLE: [u64; 10] = [
-    0x8f7e_61a4_8489_141e,
-    0x9f9e_2141_5e80_f236,
-    0x7309_7099_838a_ed53,
-    0xedf0_de8f_5e7e_beff,
-    0x1f27_6455_6ffb_26b9,
-    0x11ab_8fc4_fc7d_eb56,
-    0x5bd5_bfd7_03c0_e49e,
-    0xef0a_a05b_ca8a_4164,
-    0x4865_a4af_14f2_df2f,
-    0x6c5b_4c15_1511_872a,
+    0x360e_fe3a_65cf_bd96,
+    0xa3d8_9548_9bb6_aed2,
+    0x4933_ca3f_027a_da00,
+    0x3e08_040c_50da_9aed,
+    0x3ac2_e3de_656e_1c60,
+    0x5998_a8d0_54e3_20c6,
+    0x6280_c0b3_1851_b587,
+    0x3449_3b64_91f0_40df,
+    0x76da_84f1_d0aa_3bba,
+    0x98b2_97a0_9741_780c,
 ];
 const ONE_PERSON: [u64; 10] = [
-    0xf463_3ac9_f263_9c46,
-    0xcd48_2141_9b1f_488f,
-    0x4980_087e_7707_28a0,
-    0x7074_3ba6_f00a_2c33,
-    0xdfda_4d33_987b_1475,
-    0x996f_b930_8298_3419,
-    0x7275_fca5_8a7e_7d4c,
-    0x4bd6_a2d1_c341_604e,
-    0x38d5_25d6_17df_5d7a,
-    0x2230_3f89_70a5_4d6a,
+    0xf16b_aadc_c735_5c18,
+    0x0873_d02d_3e30_b1be,
+    0x2f1c_6a50_7bd6_4df9,
+    0x9ab7_f7f1_0ec6_328c,
+    0x0fab_b381_d268_511a,
+    0x32b1_efd6_0398_ae57,
+    0xcf9e_ea7b_2ebe_8e83,
+    0x789c_def2_87be_bcf9,
+    0xcf07_0fc4_cbe9_df69,
+    0x1b8c_9870_f67f_f1b0,
 ];
 
 /// All sixteen levels with everything between them, for each mix of people and computer.

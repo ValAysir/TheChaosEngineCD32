@@ -221,7 +221,6 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let held = |code| keys.is_scancode_pressed(code);
         let axis = |code| i16::from(held(code));
         let mut inputs = [Input::default(); MOST];
-        let mut asks = [false; MOST];
         for (id, pad) in pads.iter() {
             let button = |b| i16::from(pad.button(b));
             let dpad = dir8(
@@ -234,10 +233,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             input.walk = input.walk.or_else(|| dir8(pad.axis(Axis::LeftX), pad.axis(Axis::LeftY)));
             input.aim = input.aim.or_else(|| dir8(pad.axis(Axis::RightX), pad.axis(Axis::RightY)));
             input.fire |= pad.button(Button::South) || pad.axis(Axis::TriggerRight) > TRIGGER;
-            input.lock |= pad.button(Button::LeftShoulder) || pad.axis(Axis::TriggerLeft) > TRIGGER;
-            input.special |= pad.button(Button::East);
-            input.switch |= pad.button(Button::West);
-            asks[owner] |= pad.button(Button::RightShoulder);
+            input.lock |= pad.axis(Axis::TriggerLeft) > TRIGGER;
+            input.special |= pad.button(Button::West) || pad.button(Button::RightShoulder);
+            input.switch |= pad.button(Button::North) || pad.button(Button::LeftShoulder);
+            input.back |= pad.button(Button::East);
         }
         let owner = game.seats.owner(Device::Keyboard);
         let input = &mut inputs[owner];
@@ -251,8 +250,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             input.fire |= held(Scancode::Z);
             input.lock |= held(Scancode::X);
             input.special |= held(Scancode::A);
+            input.back |= held(Scancode::A);
             input.switch |= held(Scancode::S);
-            asks[owner] |= held(Scancode::D);
             input.pad = input.pad.or_else(|| {
                 dir8(
                     (axis(Scancode::L) - axis(Scancode::J)) * i16::MAX,
@@ -267,7 +266,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         last = now;
         while owed >= TICK {
             owed -= TICK;
-            game.tick(&inputs, &asks)?;
+            game.tick(&inputs)?;
         }
         let window = canvas.output_size()?;
         let fit = game.draw(window, &mut frame);

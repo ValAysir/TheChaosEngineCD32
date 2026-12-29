@@ -214,8 +214,7 @@ impl Scene {
     }
 
     /// The whole picture except for signs over it; a level is shown in this size.
-    /// `ordered`: who does what the computer is told.
-    pub fn draw(&self, world: &World, art: &Art, three: &Three, between: Option<&Interlude>, ordered: Option<usize>, ticks: u32, size: (usize, usize), frame: &mut Frame) {
+    pub fn draw(&self, world: &World, art: &Art, three: &Three, between: Option<&Interlude>, ticks: u32, size: (usize, usize), frame: &mut Frame) {
         if let Some(it) = between {
             screens::draw(art, three, it, &self.characters, frame);
             return;
@@ -230,9 +229,8 @@ impl Scene {
             compose::frame(cells, &self.tiles, &self.tile_pal, view, &mut drawn, frame);
             screens::flash(world.flash(), frame);
         }
-        // Which of two an order would go to; with one there is no question.
-        let computers = world.players().iter().filter(|p| p.control == Control::Partner && p.standing()).count();
-        let ordered = ordered.filter(|_| computers > 1);
+        // What is borrowed shows with whoever has borrowed it, and with it the power that it takes.
+        let ready: Vec<_> = (0..world.players().len()).map(|i| world.ready(i)).collect();
         let who: Vec<Status> = world
             .players()
             .iter()
@@ -240,11 +238,12 @@ impl Scene {
             .enumerate()
             .map(|(i, (p, &character))| Status {
                 character,
-                ordered: ordered == Some(i),
+                lends: ready.iter().enumerate().any(|(by, r)| by != i && r.is_some_and(|(from, _)| from == i)),
                 lives: p.lives,
+                endless: world.difficulty().easy(),
                 score: p.score,
-                special: p.special,
-                ability: world.ability(i).map(|a| a.index()),
+                special: ready[i].map_or(p.special, |(from, _)| world.players()[from].special),
+                ability: ready[i].map(|(_, a)| a.index()),
                 stamina: if p.standing() { p.health } else { 0 },
                 most: p.most,
             })

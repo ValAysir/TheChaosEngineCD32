@@ -26,14 +26,16 @@ pub const NEXT_TO: [(i32, i32); 4] = [(-1, 0), (1, 0), (0, -1), (0, 1)];
 pub struct Status {
     pub character: usize,
     pub lives: u8,
+    /// They are never lost.
+    pub endless: bool,
     pub score: u32,
     pub special: u8,
     /// `Ability::index` of the one that is ready.
     pub ability: Option<usize>,
     pub stamina: u8,
     pub most: u8,
-    /// Orders to the computer go to this one of its two.
-    pub ordered: bool,
+    /// A person has borrowed one of his abilities.
+    pub lends: bool,
 }
 
 /// With a black edge, so that it shows on anything.
@@ -103,8 +105,12 @@ pub fn draw(p: &Panel, art: &Art, palettes: &[Palette; 2], who: &[Status], rest:
             set(out, left + BAR.0 + x, top + BAR.1 + y, colour);
         }
         let mut digits = |image: &Image, x: i32, y: i32| put(image, palette, (left + x, top + y), out);
-        number(status.lives.into(), 2, &p.large_digits, 7, LIVES, &mut digits);
         number(status.score, 6, &p.digits, 6, SCORE, &mut digits);
+        if status.endless {
+            endless((left + LIVES.0, top + LIVES.1 + 1), out);
+        } else {
+            number(status.lives.into(), 2, &p.large_digits, 7, LIVES, &mut |image, x, y| put(image, palette, (left + x, top + y), out));
+        }
         for n in 0..PIPS {
             // They fill up from the bottom.
             let full = PIPS - n <= status.special;
@@ -124,7 +130,7 @@ pub fn draw(p: &Panel, art: &Art, palettes: &[Palette; 2], who: &[Status], rest:
                 }
             }
         }
-        if status.ordered {
+        if status.lends {
             if let Some(lamp) = art.small_lamps.first() {
                 stamp(lamp, art, (left + 13, top - 7), |c| c, out);
             }
@@ -147,6 +153,15 @@ pub fn team(p: &Panel, palette: &Palette, rest: &Rest, out: &mut Frame) {
 /// Eleven dots to a line.
 const NODE: [u16; 9] = [0x070, 0x0F8, 0x0F8, 0x070, 0x020, 0x070, 0x070, 0x0F8, 0x1FC];
 const CHEST: [u16; 9] = [0x000, 0x0FC, 0x1FE, 0x1FE, 0x000, 0x1CE, 0x1FE, 0x1FE, 0x1FE];
+
+/// Thirteen dots to a line: no end of lives.
+const ENDLESS: [u16; 6] = [0x0E38, 0x1144, 0x2082, 0x2082, 0x1144, 0x0E38];
+
+pub fn endless((left, top): (i32, i32), out: &mut Frame) {
+    let dots = (0..84).map(|n| (n % 14, n / 14)).filter(|&(x, y)| ENDLESS[y as usize] >> (13 - x) & 1 == 1);
+    dots.clone().flat_map(|(x, y)| NEXT_TO.map(|(dx, dy)| (x + dx, y + dy))).for_each(|(x, y)| set(out, left + x, top + y, 0));
+    dots.for_each(|(x, y)| set(out, left + x, top + y, 0xFF_D860));
+}
 
 /// A small sign of one colour.
 fn icon(rows: &[u16; 9], (left, top): (i32, i32), colour: u32, out: &mut Frame) {
@@ -248,7 +263,7 @@ pub mod tests {
         }
     }
 
-    pub const ONE: Status = Status { character: 0, lives: 3, score: 1250, special: 2, ability: Some(1), stamina: 11, most: 30, ordered: false };
+    pub const ONE: Status = Status { character: 0, lives: 3, endless: false, score: 1250, special: 2, ability: Some(1), stamina: 11, most: 30, lends: false };
     /// The smallest and the largest picture of a level.
     const SIZES: [(usize, usize); 2] = [(424, 240), (480, 270)];
 

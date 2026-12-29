@@ -81,6 +81,8 @@ fn switching_goes_round_what_is_owned() {
     let mut w = ready(Ability::Bomb);
     w.set_kit(0, kit(&[Ability::Bomb, Ability::Map, Ability::Shield, Ability::Molotov]));
     w.players[0].owned = 0b1101;
+    // Nobody to borrow from.
+    w.players[1].control = Control::Human;
     let mut seen = Vec::new();
     for _ in 0..4 {
         seen.push(w.ability(0).unwrap());

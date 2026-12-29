@@ -26,8 +26,9 @@ impl Dice {
             p.input.fire = self.roll(3) > 0;
             p.input.lock = self.roll(5) == 0;
             p.input.special = self.roll(9) == 0;
+            p.input.back = p.input.special;
+            self.roll(9);
             p.input.switch = self.roll(9) == 0;
-            p.ask = self.roll(9) == 0;
             // Not from the dice. Some numbers make somebody leave by the menu, which ends these tests.
             p.input.pad = Dir8::ALL.get((t / 9 * 13 % 23) as usize).copied();
         }
@@ -430,7 +431,6 @@ fn tap(group: &mut Group, who: usize, press: &Press, levels: &Library) {
 
 const FIRE: Press = Press {
     input: Input { walk: None, aim: None, fire: true, lock: false, special: false, switch: false, back: false, pad: None },
-    ask: false,
     confirm: false,
     pause: false,
     undo: false,

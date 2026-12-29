@@ -103,11 +103,11 @@ impl World {
 
     /// Player `i` asks for their ability.
     pub(crate) fn use_ability(&mut self, i: usize) {
-        let Some(ability) = self.ability(i).filter(|&a| self.players[i].special > 0 && self.has_use(a)) else {
+        let Some((from, ability)) = self.ready(i).filter(|&(from, a)| self.players[from].special > 0 && self.has_use(a)) else {
             return;
         };
-        self.players[i].special -= 1;
-        self.players[i].rested = tuning::COMPOSED;
+        self.players[from].special -= 1;
+        self.players[from].rested = tuning::COMPOSED;
         self.noise(Noise::Ability(ability));
         self.invoke(ability, i, true);
     }
@@ -125,16 +125,25 @@ impl World {
         }
     }
 
-    /// Makes another ability ready: the next one going by steps of 1, the one before by steps of 7,
-    /// round eight places.
-    pub(crate) fn switch_ability(&mut self, i: usize, by: usize) {
-        let Some(now) = self.ability(i) else {
+    /// Makes the next ability ready, one after another and round again; for a person those of the
+    /// computer's characters come after their own.
+    pub(crate) fn switch_ability(&mut self, i: usize) {
+        let others = (0..self.players.len()).filter(|&j| self.players[i].control == Control::Human && self.obeys(j));
+        let has = |&(j, n): &(usize, usize)| self.players[j].member().owns(n) && self.kits.get(j).is_some_and(|k| n < k.abilities.len());
+        let all: Vec<(usize, usize)> = std::iter::once(i).chain(others).flat_map(|j| (0..8).map(move |n| (j, n))).filter(has).collect();
+        let ready = self.ready(i);
+        let now = match self.players[i].borrowed.filter(|_| self.lent(i).is_some()) {
+            Some((from, n)) => (from.into(), n.into()),
+            None => all.iter().copied().find(|&(j, n)| ready == Some((j, self.kits[j].abilities[n]))).unwrap_or_default(),
+        };
+        let at = all.iter().position(|&a| a == now).map_or(0, |at| at + 1);
+        let Some(&(from, n)) = all.get(at % all.len().max(1)) else {
             return;
         };
-        let own = |n: usize| self.kits[i].abilities.get(n).filter(|_| self.players[i].member().owns(n));
-        let at = (0..8).find(|&n| own(n) == Some(&now)).unwrap_or(0);
-        if let Some(next) = (1..=8).map(|step| (at + step * by) % 8).find(|&n| own(n).is_some()) {
-            self.players[i].chosen = next as u8;
+        if from == i {
+            (self.players[i].chosen, self.players[i].borrowed) = (n as u8, None);
+        } else {
+            self.players[i].borrowed = Some((from as u8, n as u8));
         }
     }
 

@@ -53,7 +53,7 @@ impl List {
     pub fn new(lines: Vec<Line>) -> List {
         let cursor = lines.iter().position(|l| l.open).unwrap_or(0);
         // What is held as it comes up does not count.
-        let last = Input { fire: true, special: true, ..Input::default() };
+        let last = Input { fire: true, back: true, ..Input::default() };
         List { lines, cursor, ticks: 0, last, holding: 0, aside: 0, free: false, settle: SETTLE }
     }
 
@@ -100,7 +100,7 @@ impl List {
             return None;
         }
         let pick = self.confirm().filter(|_| input.fire && !last.fire);
-        pick.or((input.special && !last.special).then_some(Choice::Back))
+        pick.or((input.back && !last.back).then_some(Choice::Back))
     }
 }
 
@@ -138,7 +138,7 @@ mod tests {
     fn a_held_button_is_not_an_answer() {
         let mut l = list(&[true]);
         for _ in 0..50 {
-            assert_eq!(l.step(&Input { special: true, ..FIRE }), None);
+            assert_eq!(l.step(&Input { back: true, ..FIRE }), None);
         }
         assert_eq!(press(&mut l, FIRE), Some(Choice::Pick(0)));
     }
@@ -168,6 +168,6 @@ mod tests {
         let mut l = list(&[false, false]);
         press(&mut l, Input { walk: Some(Dir8::S), ..Input::default() });
         assert_eq!(press(&mut l, FIRE), None);
-        assert_eq!(press(&mut l, Input { special: true, ..Input::default() }), Some(Choice::Back));
+        assert_eq!(press(&mut l, Input { back: true, ..Input::default() }), Some(Choice::Back));
     }
 }

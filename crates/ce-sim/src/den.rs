@@ -2,7 +2,7 @@
 
 use crate::monster::Monster;
 use crate::trail::Trail;
-use crate::tuning::{DEN_GAP, DEN_NEAR, GRACE, MOST_SENT, MOST_SENT_AT_THREE, SEEN};
+use crate::tuning::{DEN_GAP, DEN_NEAR, GRACE, MORE, MOST_SENT, MOST_SENT_AT_THREE, SEEN};
 use crate::{Actor, Control, Map, Node, Noise, SightKind, World};
 use ce_data::contents::{Broken, Contents, Den, NODE};
 
@@ -50,6 +50,19 @@ impl DenState {
             DenState { thing: i, left: den.count, phase: Phase::Shut, wait: den.first, covers, done: false }
         })
         .collect()
+    }
+
+    /// For a hard game; but only of those that are nothing but in the way.
+    pub fn send_more(&mut self, contents: &Contents) {
+        let common = contents.things[self.thing].den.is_some_and(|d| d.sends.event == 0 && d.sends.kind != NODE);
+        if let Some(left) = self.left.as_mut().filter(|_| common) {
+            *left = (usize::from(*left) * MORE.0).div_ceil(MORE.1).min(u8::MAX.into()) as u8;
+        }
+    }
+
+    #[cfg(test)]
+    pub fn left(&self) -> Option<u8> {
+        self.left
     }
 
     pub fn words(&self) -> impl Iterator<Item = i64> + '_ {
@@ -182,7 +195,7 @@ impl World {
     }
 
     /// Those that matter for getting on always come. The rest wait while there is a crowd,
-    /// and one without end until the last one it sent is dead.
+    /// and one without end until the last one it sent is dead, or of two in a hard game one.
     fn too_many(&self, i: usize, den: &Den) -> bool {
         if den.sends.event != 0 || den.sends.kind == NODE {
             return false;
@@ -193,7 +206,10 @@ impl World {
         // Those on their way out count as well.
         let sent = sent + self.dens.iter().filter(|d| d.phase == Phase::Opening).count();
         let most = if self.players.len() > 2 { MOST_SENT_AT_THREE } else { MOST_SENT };
-        sent >= most || den.count.is_none() && self.monsters.iter().any(|m| m.den == Some(i))
+        let hard = self.difficulty().hard();
+        let most = if hard { most * MORE.0 / MORE.1 } else { most };
+        let own = self.monsters.iter().filter(|m| m.den == Some(i)).count();
+        sent >= most || den.count.is_none() && own > usize::from(hard)
     }
 
     fn send(&mut self, i: usize, den: &Den) {

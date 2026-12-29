@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 const NOTHING: Input = Input { walk: None, aim: None, fire: false, lock: false, special: false, switch: false, back: false, pad: None };
 const FIRE: Input = Input { fire: true, ..NOTHING };
-const BACK: Input = Input { special: true, ..NOTHING };
+const BACK: Input = Input { back: true, ..NOTHING };
 const DOWN: Input = Input { walk: Some(Dir8::S), ..NOTHING };
 const UP: Input = Input { walk: Some(Dir8::N), ..NOTHING };
 
@@ -79,7 +79,7 @@ impl Two {
     /// One tick for all; quicker than in play. Whoever is not named does nothing.
     fn tick<const N: usize>(&mut self, inputs: [Input; N]) {
         for (g, input) in self.games.iter_mut().zip(inputs.into_iter().chain(std::iter::repeat(NOTHING))) {
-            g.tick(&[input, NOTHING], &[]).unwrap();
+            g.tick(&[input, NOTHING]).unwrap();
         }
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -165,6 +165,9 @@ impl Two {
             if self.games.len() > 2 || self.games[1].seats.two() {
                 self.press(0, DOWN);
             }
+            self.press(0, FIRE);
+        }
+        if self.games[0].place() == "menu Level" {
             self.press(0, FIRE);
         }
         let start = Instant::now();
@@ -285,7 +288,7 @@ fn the_guest_plays_on_when_the_host_goes() {
     t.games[1].press(Key::Start(Device::Pad(2), Some(1)));
     let before = place(&t.games[1]);
     for _ in 0..40 {
-        t.games[1].tick(&[NOTHING, Input { walk: Some(Dir8::W), ..NOTHING }], &[]).unwrap();
+        t.games[1].tick(&[NOTHING, Input { walk: Some(Dir8::W), ..NOTHING }]).unwrap();
     }
     let after = place(&t.games[1]);
     assert!(after[0] != before[0] && after[1] == before[1], "{before:?} {after:?}");
@@ -343,7 +346,7 @@ fn one_who_is_cut_off_is_missed_and_replaced() {
     let gone = Instant::now();
     let mut shown = false;
     while !t.games[0].alone() {
-        t.games[0].tick(&[NOTHING; 2], &[]).unwrap();
+        t.games[0].tick(&[NOTHING; 2]).unwrap();
         std::thread::sleep(Duration::from_millis(5));
         if !shown && gone.elapsed() > Duration::from_secs(3) {
             t.shot(0, "o_waiting");
@@ -402,10 +405,12 @@ fn wrong_codes_and_ways_out() {
     t.page(0);
     t.press(0, FIRE);
     t.press(0, FIRE);
+    t.press(0, FIRE);
     t.until(["lobby THE SERVER DOES NOT ANSWER", "title"]);
     // Leaving the waiting room.
     let mut t = Two::new("room");
     t.page(0);
+    t.press(0, FIRE);
     t.press(0, FIRE);
     t.press(0, FIRE);
     t.until(["lobby WAITING FOR YOUR FRIEND", "title"]);
@@ -452,7 +457,7 @@ fn closing_the_window_leaves_the_other_playing() {
         let guest = t.games.pop();
         drop(guest);
         for _ in 0..60 {
-            t.games[0].tick(&[NOTHING; 2], &[]).unwrap();
+            t.games[0].tick(&[NOTHING; 2]).unwrap();
             std::thread::sleep(Duration::from_millis(2));
         }
         assert!(t.games[0].alone() && t.games[0].place() == "level A", "{}", t.games[0].place());
@@ -573,7 +578,7 @@ fn a_guest_who_goes_in_the_last_moment_strands_nobody() {
         let start = Instant::now();
         'all: loop {
             for i in 0..3 {
-                t.games[i].tick(&[NOTHING], &[]).unwrap();
+                t.games[i].tick(&[NOTHING]).unwrap();
                 if t.games[0].place() == "hire" {
                     break 'all;
                 }
@@ -583,7 +588,7 @@ fn a_guest_who_goes_in_the_last_moment_strands_nobody() {
         }
         // The second one's program ends while the third has or has not heard that it begins.
         for _ in 0..delay {
-            t.games[0].tick(&[NOTHING], &[]).unwrap();
+            t.games[0].tick(&[NOTHING]).unwrap();
             std::thread::sleep(Duration::from_millis(1));
         }
         drop(t.games.remove(1));
@@ -635,7 +640,7 @@ impl Two {
     fn second(&mut self, who: usize, input: Input, ticks: u32) {
         for _ in 0..ticks {
             for (n, g) in self.games.iter_mut().enumerate() {
-                g.tick(&[NOTHING, if n == who { input } else { NOTHING }], &[]).unwrap();
+                g.tick(&[NOTHING, if n == who { input } else { NOTHING }]).unwrap();
             }
             std::thread::sleep(Duration::from_millis(1));
         }
@@ -745,11 +750,13 @@ fn a_controller_that_drops_out_while_waiting_comes_back() {
             t.wait(20);
             t.point(0, "HOST NEW GAME");
             t.press(0, FIRE);
+            t.press(0, FIRE);
         } else {
             t.games[1].press(Key::Lost(2));
             t.page(0);
             t.press(0, FIRE);
             t.press(0, DOWN);
+            t.press(0, FIRE);
             t.press(0, FIRE);
         }
         let start = Instant::now();
@@ -784,6 +791,7 @@ fn a_pair_and_a_single_friend_who_come_together_all_play() {
     t.page(0);
     t.press(0, FIRE);
     t.press(0, DOWN);
+    t.press(0, FIRE);
     t.press(0, FIRE);
     let start = Instant::now();
     while t.games[0].code().is_none() {
@@ -845,6 +853,7 @@ fn a_second_player_joins_on_the_page_for_online_games() {
     t.games[0].press(SECOND);
     t.point(0, "HOST NEW GAME");
     t.press(0, FIRE);
+    t.press(0, FIRE);
     t.until(["lobby WAITING FOR YOUR FRIEND", "title"]);
     t.shot(0, "p_lobby");
 }
@@ -858,6 +867,7 @@ fn a_pair_that_finds_one_place_only_plays_with_one() {
     t.page(1);
     t.games[1].press(SECOND);
     t.page(0);
+    t.press(0, FIRE);
     t.press(0, FIRE);
     t.press(0, FIRE);
     t.until(["lobby WAITING FOR YOUR FRIEND", "menu Online"]);

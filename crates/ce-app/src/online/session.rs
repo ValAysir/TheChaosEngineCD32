@@ -67,7 +67,7 @@ impl NonBlockingSocket<Seat> for Mouth {
     }
 }
 
-/// A press in twenty-three bits.
+/// A press in twenty-three bits, of which one means nothing.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Wire(u32);
 
@@ -77,7 +77,7 @@ impl Wire {
     pub fn new(p: &Press) -> Wire {
         let way = |d: Option<Dir8>| d.map_or(NO_WAY, |d| d.index() as u32);
         let i = p.input;
-        let buttons = [i.fire, i.lock, i.special, i.switch, p.ask, p.confirm, p.pause, p.undo, i.back];
+        let buttons = [i.fire, i.lock, i.special, i.switch, false, p.confirm, p.pause, p.undo, i.back];
         let bits = buttons.iter().enumerate().fold(0, |all, (n, &on)| all | u32::from(on) << n);
         // Turned over, so that no bits at all mean nothing pressed.
         Wire(bits << 8 | (way(i.walk) ^ NO_WAY) | (way(i.aim) ^ NO_WAY) << 4 | (way(i.pad) ^ NO_WAY) << 17 | u32::from(p.gone) << 21 | u32::from(p.back) << 22)
@@ -88,7 +88,7 @@ impl Wire {
         let way = |bits: u32| Dir8::ALL.get((bits & 15 ^ NO_WAY) as usize).copied();
         let on = |n: u32| self.0 >> (8 + n) & 1 == 1;
         let input = Input { walk: way(self.0), aim: way(self.0 >> 4), fire: on(0), lock: on(1), special: on(2), switch: on(3), back: on(8), pad: way(self.0 >> 17) };
-        Press { input, ask: on(4), confirm: on(5), pause: on(6), undo: on(7), gone: on(13), back: on(14) }
+        Press { input, confirm: on(5), pause: on(6), undo: on(7), gone: on(13), back: on(14) }
     }
 }
 

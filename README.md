@@ -24,30 +24,38 @@ Saves and options are small text files in your own application data folder
 
 | Action | Controller | Keyboard |
 |--------|------------|----------|
-| Walk | left stick | arrow keys |
-| Turn without moving | right stick | |
+| Run | left stick | arrow keys |
+| Aim without moving | right stick | |
 | Fire the way you face (moving or standing) | R2 / right trigger, or A | Z |
-| Hold facing, to strafe | left shoulder or left trigger | X |
-| Use your special ability | B | A |
-| Make the next ability ready | X | S |
-| Go through your abilities: the one before, the next | d-pad left, right | J, L |
-| Go through your computer partner's | d-pad up, down | I, K |
-| Computer partner's ability | tap the right shoulder; hold it and press X for his next one | tap D; hold it and press S |
+| Hold facing, to strafe | L2 / left trigger | X |
+| Use your special | R1 / right shoulder, or X | A |
+| Next special: yours, then those of the computer's characters | L1 / left shoulder, or Y | S |
+| First computer partner: next special, use it | d-pad left, up | J, I |
+| Second computer partner: next special, use it | d-pad right, down | L, K |
 | Join or leave as player 2 or 3 | Start on another controller | Enter (when player 1 has a controller) |
 | Pause menu | Start on player 1's controller, or Back | P, Esc or R |
 | Skip to another level | | `[` `]` |
 | End this level, as if you had left it | | F2 |
-| Read about the character you point at, in hiring | hold X | hold S |
+| Read about the character you point at, in hiring | hold Y | hold S |
 | Full screen | | F11 |
 | Sound off and on | | M |
 | Menus: move | left stick or d-pad | arrow keys |
-| Menus: choose, go back | A or Start, B | Z or Enter, Esc |
+| Menus: choose, go back | A or Start, B | Z or Enter, Esc or A |
 
 A new game is for two characters or three; the computer plays those that nobody has joined
 for, and people can come and go at any time. With three, each still gets as much treasure as in
-a game of two, and dens may send half as many more monsters. If the computer has two of them,
-your orders go to the one nearer to you who has special power; a green lamp over his face shows
-which; the d-pad's up and down are for him, too. The screens for three (`character-selection-right-160x200 3rd Character.png` and
+a game of two, and dens may send half as many more monsters. 
+
+A special borrowed from a computer partner stands in for yours until you go on to the next one: it
+is used where you are, but takes his special power, which your display then shows. A green lamp
+marks him.
+
+A new game is easy (no life is ever lost, and monsters and their shots go at two thirds of their
+pace), normal, or hard (about two thirds more monsters). A saved game stays what it was. On the
+options page "Stand to fire" brings back the original's way: whoever fires stands still, and the
+stick turns him. That is each machine's own choice, online as well.
+
+The screens for three (`character-selection-right-160x200 3rd Character.png` and
 `level-summary 3rd Character.png`) are found anywhere near the folder with
 the game files; without them the originals are used, and the game says so.
 

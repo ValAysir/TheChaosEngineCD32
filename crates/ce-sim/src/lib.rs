@@ -40,7 +40,7 @@ pub use map::Map;
 pub use monster::Monster;
 pub use node::Node;
 pub use noise::Noise;
-pub use party::{Kit, Member, Party};
+pub use party::{Difficulty, Kit, Member, Party};
 pub use player::{Control, Deed, Player};
 pub use run::{Levels, Press, Run, Start, Stock};
 
@@ -67,9 +67,9 @@ pub struct Input {
     /// Use the ability that is ready; and make the next one ready.
     pub special: bool,
     pub switch: bool,
-    /// Make the one before it ready.
+    /// One step back, in menus.
     pub back: bool,
-    /// The four-way pad: on a level it goes through abilities, see `Run`; in menus it moves about.
+    /// The four-way pad: on a level it is for the computer's abilities, see `Run`; in menus it moves about.
     pub pad: Option<Dir8>,
 }
 
@@ -203,8 +203,41 @@ impl World {
         self.fill_dens();
     }
 
+    /// More of those that walk about: each second one gets company.
+    fn add_twins(&mut self) {
+        let mut twins: Vec<Monster> = Vec::new();
+        let common = |m: &&Monster| m.moves() && m.can_be_hit() && m.den.is_none() && m.event == 0 && m.kind != monster::COPY;
+        for (n, first) in self.spawned.iter().filter(common).enumerate().filter(|(n, _)| n % tuning::TWIN == 0) {
+            let id = (self.spawned.len() + twins.len()) as u32;
+            let turned = (0..8).map(|k| Dir8::ALL[(n + k) % 8]);
+            let place = turned.map(|dir| {
+                let mut body = first.body.clone();
+                body.walk_while(&self.map, dir, tuning::TWIN_NEAR, |from, to| node::clear_of(&self.nodes, from, to));
+                body
+            });
+            let apart = |a: &Actor, b: &Actor| (a.x - b.x).abs().max((a.y - b.y).abs()) >= tuning::ELBOW_ROOM;
+            let free = |a: &Actor| self.spawned.iter().chain(&twins).all(|m| apart(a, &m.body));
+            let Some(body) = place.into_iter().find(free) else {
+                continue;
+            };
+            let mut twin = first.twin(id);
+            twin.body = Actor { facing: first.body.facing, walking_ticks: 0, ..body };
+            twins.push(twin);
+        }
+        self.spawned.extend(twins.iter().cloned());
+        self.monsters.extend(twins);
+        self.fill_dens();
+    }
+
+    pub fn difficulty(&self) -> Difficulty {
+        self.brought.difficulty
+    }
+
     fn fill_dens(&mut self) {
         self.dens = DenState::all(&self.scenery.contents, self.scenery.laid());
+        if self.brought.difficulty.hard() {
+            self.dens.iter_mut().for_each(|den| den.send_more(&self.scenery.contents));
+        }
         self.next_id = self.spawned.len() as u32;
     }
 
@@ -241,8 +274,12 @@ impl World {
 
     /// Gives everyone what they bring to this level.
     pub fn set_party(&mut self, party: Party) {
+        let harder = party.difficulty.hard() && !self.brought.difficulty.hard();
         self.brought = party;
         self.treasure = party.treasure;
+        if harder {
+            self.add_twins();
+        }
         for (player, member) in self.players.iter_mut().zip(party.members.iter()) {
             *player = Player::new(player.body.clone(), player.control, *member);
         }
@@ -292,6 +329,20 @@ impl World {
         let own = |n: usize| self.kits.get(i)?.abilities.get(n).copied().filter(|_| player.owns(n));
         // Somebody else's choice may be one that this character does not have.
         own(player.chosen.into()).or_else(|| (0..8).find_map(own))
+    }
+
+    /// Of the computer's characters, whose ability player `i` has borrowed, and which.
+    fn lent(&self, i: usize) -> Option<(usize, Ability)> {
+        let me = self.players.get(i).filter(|p| p.control == Control::Human)?;
+        let (from, n) = me.borrowed?;
+        let (from, n) = (usize::from(from), usize::from(n));
+        let ability = self.kits.get(from)?.abilities.get(n).copied()?;
+        (self.obeys(from) && self.players[from].member().owns(n)).then_some((from, ability))
+    }
+
+    /// What player `i` would use now: one of their own, or a borrowed one; and whose power it takes.
+    pub fn ready(&self, i: usize) -> Option<(usize, Ability)> {
+        self.lent(i).or_else(|| Some((i, self.ability(i)?)))
     }
 
     fn wisdom(&self, i: usize) -> u8 {
@@ -782,7 +833,7 @@ impl World {
         if self.map_open {
             // Whatever closes it does nothing else.
             for (player, input) in self.players.iter_mut().zip(inputs) {
-                player.held = [input.special, input.switch, input.back];
+                player.held = [input.special, input.switch];
             }
             self.map_open = !pressed;
             return;
@@ -803,15 +854,15 @@ impl World {
         for i in 0..self.players.len() {
             let input = inputs.get(i).copied().unwrap_or_default();
             self.players[i].rested = self.players[i].rested.saturating_sub(1);
-            let [special, switch, back] = std::mem::replace(&mut self.players[i].held, [input.special, input.switch, input.back]);
+            let [special, switch] = std::mem::replace(&mut self.players[i].held, [input.special, input.switch]);
+            if self.lent(i).is_none() {
+                self.players[i].borrowed = None;
+            }
             if !self.players[i].standing() {
                 continue;
             }
             if input.switch && !switch {
-                self.switch_ability(i, 1);
-            }
-            if input.back && !back {
-                self.switch_ability(i, 7);
+                self.switch_ability(i);
             }
             if input.special && !special {
                 self.use_ability(i);
@@ -871,6 +922,7 @@ impl World {
             patrols: &self.scenery.contents.patrols,
             others: self.monsters.iter().filter(|m| m.moves()).map(|m| (m.id, (m.body.x, m.body.y), m.gunner())).collect(),
             repel: self.spells.repel > 0,
+            slow: self.brought.difficulty.easy(),
             standing: people,
             people: seen,
         };
@@ -1069,7 +1121,9 @@ impl World {
         if player.health == 0 {
             player.out = true;
             self.last_fallen = i;
-            player.lives = player.lives.saturating_sub(1);
+            if !self.brought.difficulty.easy() {
+                player.lives = player.lives.saturating_sub(1);
+            }
             player.firing = false;
             player.body.walking_ticks = 0;
             self.show(SightKind::Blast, at);
@@ -1250,6 +1304,8 @@ mod tests_ability;
 mod tests_dens;
 #[cfg(test)]
 mod tests_growth;
+#[cfg(test)]
+mod tests_hard;
 #[cfg(test)]
 mod tests_level;
 #[cfg(test)]

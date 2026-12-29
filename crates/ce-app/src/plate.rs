@@ -34,7 +34,7 @@ const GREEN: [u32; 8] = [0x0A_5551, 0x3B_9D06, 0x4B_B200, 0x47_AB00, 0x47_AB00, 
 const ORANGE: [u32; 8] = [0x6B_4430, 0xD8_7808, 0xF0_9000, 0xE8_8400, 0xE8_8400, 0xF0_9000, 0xD8_7400, 0x4C_2000];
 /// Between two parts.
 const DARK: [u32; 8] = [0x00_1828, 0x00_1728, 0x0F_2639, 0x0A_3A57, 0x00_456A, 0x00_476C, 0x00_4164, 0x00_131D];
-/// The lamp for whoever gets the orders, on the golden knob.
+/// The lamp for whoever lends an ability, on the golden knob.
 const LAMP: (i32, i32) = (81, 40);
 
 /// Left, top, width and height of block `i` in the window: at the bottom left and right, the third
@@ -142,9 +142,13 @@ fn block(plate: &Picture, p: &Panel, art: &Art, palette: &Palette, status: &Stat
     fill(HEALTH, 0, length(status.most), &ORANGE);
     fill(HEALTH, 0, length(status.stamina), &GREEN);
 
-    number(status.lives.into(), 2, &p.large_digits, 7, LIVES, &mut |image, x, y| hud::plain(image, palette, (x, y), &mut out));
+    if status.endless {
+        hud::endless((LIVES.0 - 1, LIVES.1 + 1), &mut out);
+    } else {
+        number(status.lives.into(), 2, &p.large_digits, 7, LIVES, &mut |image, x, y| hud::plain(image, palette, (x, y), &mut out));
+    }
     number(status.score, 6, &art.digits, 8, MONEY, &mut |image, x, y| hud::stamp(image, art, (x, y), |c| c, &mut out));
-    if let Some(lamp) = art.small_lamps.first().filter(|_| status.ordered) {
+    if let Some(lamp) = art.small_lamps.first().filter(|_| status.lends) {
         hud::stamp(lamp, art, LAMP, |c| c, &mut out);
     }
     out
@@ -231,11 +235,13 @@ mod tests {
     fn everything_is_at_its_place() {
         let at = one(ONE);
         assert_eq!([LIVES.0, LIVES.0 + 7].map(|x| at((x, LIVES.1))), [1, 4], "three lives");
+        let gold = |at: &dyn Fn((i32, i32)) -> u32| (0..14).filter(|&x| at((LIVES.0 - 1 + x, LIVES.1 + 3)) == 0xFF_D860).count();
+        assert_eq!((gold(&at), gold(&one(Status { endless: true, ..ONE }))), (0, 3), "or no end of them");
         let money: Vec<u32> = (0..6).map(|n| at((MONEY.0 + 8 * n, MONEY.1)) >> 16).collect();
         assert_eq!(money, [20, 20, 21, 22, 25, 20]);
         assert_eq!((at((39, 55)), at((39, 23))), (0x28_2828, 0x12_3456), "the portrait stays in its hole");
         assert_eq!(at(LAMP), 0x12_3456);
-        assert_eq!(one(Status { ordered: true, ..ONE })(LAMP), 0x21_2121);
+        assert_eq!(one(Status { lends: true, ..ONE })(LAMP), 0x21_2121);
         assert_eq!(one(Status { stamina: 0, ..ONE })((39, 55)), 0x14_1414, "fallen");
     }
 

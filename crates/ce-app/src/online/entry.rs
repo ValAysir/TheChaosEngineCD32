@@ -32,7 +32,7 @@ pub struct Entry {
 
 impl Entry {
     pub fn new(what: What, text: &str) -> Entry {
-        let last = Input { fire: true, special: true, ..Input::default() };
+        let last = Input { fire: true, back: true, ..Input::default() };
         Entry { what, text: text.to_ascii_uppercase(), cursor: 0, last, holding: 0, ticks: 0 }
     }
 
@@ -108,7 +108,7 @@ impl Entry {
                 self.cursor = (self.cursor as i32 + dx).clamp(0, most as i32) as usize;
             }
         }
-        if input.special && !last.special {
+        if input.back && !last.back {
             if self.text.is_empty() || self.what == What::Server {
                 return Some(Done::Back);
             }
@@ -195,7 +195,7 @@ mod tests {
         assert_eq!(e.text(), "BBBAB");
         press(&mut e, way(Dir8::N));
         assert_eq!(e.text(), "BBBZB");
-        let back = Input { special: true, ..NOTHING };
+        let back = Input { back: true, ..NOTHING };
         for _ in 0..5 {
             assert_eq!(press(&mut e, back), None);
         }
@@ -208,7 +208,7 @@ mod tests {
     fn what_was_held_does_not_count() {
         let mut e = Entry::new(What::Server, "HERE");
         for _ in 0..50 {
-            assert_eq!(e.step(&Input { fire: true, special: true, ..NOTHING }), None);
+            assert_eq!(e.step(&Input { fire: true, back: true, ..NOTHING }), None);
         }
     }
 }

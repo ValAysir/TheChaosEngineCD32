@@ -90,6 +90,8 @@ pub(crate) struct Around<'a> {
     pub standing: Vec<Actor>,
     /// Whether people are to be run from.
     pub repel: bool,
+    /// Whether monsters are slower than they were meant to be.
+    pub slow: bool,
     pub trail: Trail,
     /// The last boss's shots.
     pub baron: &'a [Object],
@@ -145,6 +147,8 @@ pub struct Monster {
     /// Ticks for which it comes nearer although it could shoot, having found no good place.
     seeks: u8,
     drift: Dir8,
+    /// Goes slower than it was meant to, as all of them do in an easy game.
+    pub(crate) slow: bool,
 }
 
 impl Monster {
@@ -180,6 +184,7 @@ impl Monster {
             round: 0,
             seeks: 0,
             drift: Dir8::SE,
+            slow: false,
         }
     }
 
@@ -215,6 +220,12 @@ impl Monster {
             _ => map.settle(&mut monster.body),
         }
         monster
+    }
+
+    /// Another one like it.
+    pub(crate) fn twin(&self, id: u32) -> Monster {
+        let (clock, drift) = ((id * 13 % 60) as u16, [Dir8::SE, Dir8::SW, Dir8::NW, Dir8::NE][id as usize % 4]);
+        Monster { id, clock, drift, ..self.clone() }
     }
 
     /// Whether it walks and shoots.
@@ -270,6 +281,7 @@ impl Monster {
     }
 
     pub(crate) fn act(&mut self, around: &Around, seed: &mut u32) -> Vec<Bullet> {
+        self.slow = around.slow;
         self.hurt = self.hurt.saturating_sub(1);
         self.reels = self.reels.saturating_sub(1);
         self.young = self.young.saturating_sub(1);
@@ -521,6 +533,13 @@ impl Monster {
             // Its feet drag, too.
             self.body.walking_ticks = self.body.walking_ticks.saturating_sub(1);
         }
+        if self.slow {
+            // Counted in parts of a half.
+            let (part, whole) = tuning::EASY_PACE;
+            let owed = self.half + speed * part;
+            self.half = owed % (2 * whole);
+            return i32::from(owed / (2 * whole));
+        }
         let owed = self.half + speed;
         self.half = owed % 2;
         i32::from(owed / 2)
@@ -667,6 +686,7 @@ impl Monster {
         let (x, y) = self.body.centre();
         // Its speed is in pixels for each of the original's steps, of two ticks.
         let speed = (i32::from(shot.shot_speed).clamp(4, 8) * FINE * tuning::SHOT_PACE.0) / (2 * tuning::SHOT_PACE.1);
+        let speed = if self.slow { speed * i32::from(tuning::EASY_PACE.0) / i32::from(tuning::EASY_PACE.1) } else { speed };
         let range = i32::from(shot.shot_range).max(2) * 16 * FINE;
         ways.into_iter()
             .map(|dir| {

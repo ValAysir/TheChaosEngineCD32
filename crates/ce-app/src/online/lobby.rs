@@ -4,7 +4,7 @@ use super::link::{look_up, Line, State, Udp, Why};
 use crate::save::{Save, Text};
 use super::session::Seat;
 use ce_net::{Code, PLACES};
-use ce_sim::MOST;
+use ce_sim::{Difficulty, MOST};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -38,6 +38,8 @@ pub struct Deal {
     pub homes: Vec<Option<Seat>>,
     /// Whether it begins now, or once the host says so.
     pub begin: bool,
+    /// Of a new game; a saved one has its own.
+    pub difficulty: Difficulty,
     /// The level to go on from; without one the characters are chosen first.
     pub save: Option<Save>,
 }
@@ -46,7 +48,7 @@ impl Deal {
     fn write(&self, same: &Same) -> String {
         let save = self.save.as_ref().map(Text::write).unwrap_or_default();
         let homes: String = self.homes.iter().map(|h| h.map_or('-', |s| char::from(b'0' + s))).collect();
-        format!("{:x} {:x} {} {homes} {}\n{save}", same.rules, same.data, self.delay, u8::from(self.begin))
+        format!("{:x} {:x} {} {homes} {} {}\n{save}", same.rules, same.data, self.delay, u8::from(self.begin), self.difficulty as u8)
     }
 
     fn read(bytes: &[u8], same: &Same) -> Result<Deal, u8> {
@@ -63,11 +65,12 @@ impl Deal {
         if hex(data)? != same.data {
             return Err(OTHER_DATA);
         }
-        let &[delay, homes, begin] = rest else {
+        let &[delay, homes, begin, difficulty] = rest else {
             return Err(NOT_UNDERSTOOD);
         };
         let number = |w: &str| w.parse::<u8>().map_err(|_| NOT_UNDERSTOOD);
         let (delay, begin) = (number(delay)?, number(begin)?);
+        let difficulty = *Difficulty::ALL.get(usize::from(number(difficulty)?)).ok_or(NOT_UNDERSTOOD)?;
         let home = |c: char| match c.to_digit(PLACES as u32) {
             Some(n) => Ok(Some(n as Seat)),
             None if c == '-' => Ok(None),
@@ -82,7 +85,7 @@ impl Deal {
             && (2..homes.len()).all(|i| homes[i].is_none() || homes[i] == homes[i - 1] || !homes[..i].contains(&homes[i]))
             && begin < 2
             && save.as_ref().is_none_or(|s| s.characters.len() == homes.len());
-        sound.then_some(Deal { delay: delay.into(), homes, begin: begin == 1, save }).ok_or(NOT_UNDERSTOOD)
+        sound.then_some(Deal { delay: delay.into(), homes, begin: begin == 1, difficulty, save }).ok_or(NOT_UNDERSTOOD)
     }
 
     fn has(&self, machine: usize) -> bool {
@@ -125,6 +128,7 @@ pub struct Lobby {
     host: bool,
     same: Same,
     save: Option<Save>,
+    difficulty: Difficulty,
     /// Characters and machines, which the host decides.
     count: usize,
     places: usize,
@@ -162,11 +166,11 @@ pub enum Step {
 impl Lobby {
     /// With a code to join, or without one as the host of a game with so many characters, who may
     /// go on from a save. `two`: two people sit here, which leaves one place less for others.
-    pub fn new(server: &str, join: Option<Code>, save: Option<Save>, count: usize, two: bool, same: Same) -> std::io::Result<Lobby> {
+    pub fn new(server: &str, join: Option<Code>, save: Option<Save>, count: usize, difficulty: Difficulty, two: bool, same: Same) -> std::io::Result<Lobby> {
         let places = if two { (count - 1).max(2) } else { count };
         let line = Line::new(Udp::new()?, look_up(server), join, places, Instant::now());
         let line = Rc::new(RefCell::new(line));
-        Ok(Lobby { line, host: join.is_none(), same, save, count, places, pairs: [false; PLACES], homes: Vec::new(), deal: None, failed: None, odd: None, without: None, told: false, handed: false })
+        Ok(Lobby { line, host: join.is_none(), same, save, difficulty: save.map_or(difficulty, |s| s.party.difficulty), count, places, pairs: [false; PLACES], homes: Vec::new(), deal: None, failed: None, odd: None, without: None, told: false, handed: false })
     }
 
     /// For the game, which has to take leave of the others from now on.
@@ -188,6 +192,11 @@ impl Lobby {
     fn players(&self, machine: usize) -> Vec<usize> {
         let his: Vec<usize> = (0..self.homes.len()).filter(|&i| self.homes[i] == Some(machine as Seat)).collect();
         if his.is_empty() { vec![machine] } else { his }
+    }
+
+    /// As far as it has been said.
+    pub fn difficulty(&self) -> Difficulty {
+        self.difficulty
     }
 
     /// Which players sit here.
@@ -273,7 +282,7 @@ impl Lobby {
         self.homes.clone_from(&homes);
         // Whoever comes or goes in the last moment: it is asked anew.
         self.deal = self.deal.take().filter(|(d, _)| d.homes == homes);
-        let deal = Deal { delay: 1, homes, begin: false, save: self.save };
+        let deal = Deal { delay: 1, homes, begin: false, difficulty: self.difficulty, save: self.save };
         let fine = |answer| answer == YES || answer == BOTH;
         // Those for whom there is no character are not waited for.
         let answers: Vec<_> = answers.into_iter().filter(|a| deal.has(a.0)).collect();
@@ -312,6 +321,7 @@ impl Lobby {
             Ok(deal) => {
                 self.count = deal.homes.len();
                 self.homes.clone_from(&deal.homes);
+                self.difficulty = deal.save.map_or(deal.difficulty, |s| s.party.difficulty);
                 let me = line.me().unwrap_or(0);
                 let there = line.connected();
                 let reached = deal.homes.iter().flatten().all(|&s| usize::from(s) == me || there.contains(&s.into()));
@@ -365,7 +375,7 @@ mod tests {
         let kit = Kit { stamina: 60, ..Kit::default() };
         let save = Save { level: 'C', entrance: 1, characters: [2, 3].into(), party: Party::of([&kit, &kit], 3) };
         for save in [None, Some(save)] {
-            let deal = Deal { delay: 2, homes: vec![Some(0), Some(1)], begin: true, save };
+            let deal = Deal { delay: 2, homes: vec![Some(0), Some(1)], begin: true, difficulty: Difficulty::Hard, save };
             let text = deal.write(&SAME);
             assert_eq!(Deal::read(text.as_bytes(), &SAME), Ok(deal));
             assert_eq!(Deal::read(text.as_bytes(), &Same { rules: 1, ..SAME }), Err(OTHER_RULES));
@@ -378,15 +388,15 @@ mod tests {
             }
         }
         // For three: two people and the computer, and a save that fits.
-        let three = Deal { delay: 3, homes: vec![Some(0), None, Some(2)], begin: false, save: None };
+        let three = Deal { delay: 3, homes: vec![Some(0), None, Some(2)], begin: false, difficulty: Difficulty::Hard, save: None };
         assert_eq!(Deal::read(three.write(&SAME).as_bytes(), &SAME), Ok(three.clone()));
         assert_eq!(Deal::read(Deal { save: Some(save), ..three }.write(&SAME).as_bytes(), &SAME), Err(NOT_UNDERSTOOD));
         // Two at one machine.
         for homes in [[Some(0), Some(0), Some(1)], [Some(0), Some(2), Some(2)]] {
-            let deal = Deal { delay: 1, homes: homes.into(), begin: true, save: None };
+            let deal = Deal { delay: 1, homes: homes.into(), begin: true, difficulty: Difficulty::Hard, save: None };
             assert_eq!(Deal::read(deal.write(&SAME).as_bytes(), &SAME), Ok(deal));
         }
-        for bad in ["", "\n", "abcdef 7\n", "abcdef 7 2\n", "abcdef 7 0 01 1\n", "abcdef 7 99 01 1\n", "abcdef 7 2 0111 1\n", "abcdef 7 2 0 1\n", "abcdef 7 2 -1 1\n", "abcdef 7 2 03 1\n", "abcdef 7 2 01 2\n", "abcdef 7 2 01 1 1\n", "abcdef 7 2 010 1\n", "abcdef 7 2 0x 1\n", "x y z\n"] {
+        for bad in ["", "\n", "abcdef 7\n", "abcdef 7 2\n", "abcdef 7 0 01 1 1\n", "abcdef 7 99 01 1 1\n", "abcdef 7 2 0111 1 1\n", "abcdef 7 2 0 1 1\n", "abcdef 7 2 -1 1 1\n", "abcdef 7 2 03 1 1\n", "abcdef 7 2 01 2 1\n", "abcdef 7 2 01 1 3\n", "abcdef 7 2 01 1\n", "abcdef 7 2 01 1 1 1\n", "abcdef 7 2 010 1 1\n", "abcdef 7 2 0x 1 1\n", "x y z\n"] {
             assert_eq!(Deal::read(bad.as_bytes(), &SAME), Err(NOT_UNDERSTOOD), "{bad:?}");
         }
         assert_eq!(Deal::read(&[0xFF, 0xFE], &SAME), Err(NOT_UNDERSTOOD));

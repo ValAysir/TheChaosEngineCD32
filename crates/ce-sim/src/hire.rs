@@ -103,7 +103,7 @@ impl Hire {
                 self.cursor = next.unwrap_or(0);
                 self.settle();
             }
-        } else if ready && now.special && !last.special {
+        } else if ready && now.back && !last.back {
             self.undo();
         }
     }
@@ -143,7 +143,7 @@ impl Hire {
 
 /// As if every button had been held all along.
 fn held() -> Input {
-    Input { fire: true, special: true, ..Input::default() }
+    Input { fire: true, back: true, ..Input::default() }
 }
 
 #[cfg(test)]
@@ -153,7 +153,7 @@ mod tests {
 
     const FIRE: Input = Input { walk: None, aim: None, fire: true, lock: false, special: false, switch: false, back: false, pad: None };
     const NOTHING: Input = Input { fire: false, ..FIRE };
-    const BACK: Input = Input { special: true, ..NOTHING };
+    const BACK: Input = Input { back: true, ..NOTHING };
     const HUMAN: [Control; 2] = [Control::Human; 2];
     const ALONE: [Control; 2] = [Control::Human, Control::Partner];
 
@@ -254,7 +254,7 @@ mod tests {
     fn a_button_held_from_before_does_nothing() {
         let mut h = Hire::new(ALONE);
         for _ in 0..100 {
-            h.step(&[Input { special: true, ..FIRE }]);
+            h.step(&[Input { back: true, ..FIRE }]);
         }
         assert!(h.picks().is_empty() && !h.back());
     }

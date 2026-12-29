@@ -25,9 +25,34 @@ pub struct Member {
     pub money: u32,
 }
 
+/// How hard the game is made.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum Difficulty {
+    /// Nobody loses a life, and monsters and their shots are slower.
+    Easy,
+    #[default]
+    Normal,
+    /// There are more monsters.
+    Hard,
+}
+
+impl Difficulty {
+    pub const ALL: [Difficulty; 3] = [Difficulty::Easy, Difficulty::Normal, Difficulty::Hard];
+
+    pub fn easy(self) -> bool {
+        self == Difficulty::Easy
+    }
+
+    pub fn hard(self) -> bool {
+        self == Difficulty::Hard
+    }
+}
+
 /// The characters, and the treasure they share until the level is over.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Party {
+    /// Of the game that they play, from its first level to the last.
+    pub difficulty: Difficulty,
     pub members: Few<Member>,
     pub treasure: u32,
 }
@@ -112,16 +137,16 @@ impl Member {
 
 impl Party {
     pub fn new(stamina: impl Into<Few<u8>>, lives: u8) -> Party {
-        Party { members: stamina.into().map(|stamina| Member::plain(stamina, lives)), treasure: 0 }
+        Party { members: stamina.into().map(|stamina| Member::plain(stamina, lives)), treasure: 0, difficulty: Difficulty::Normal }
     }
 
     pub fn of<'a>(kits: impl Into<Few<&'a Kit>>, lives: u8) -> Party {
-        Party { members: kits.into().map(|kit| kit.member(lives)), treasure: 0 }
+        Party { members: kits.into().map(|kit| kit.member(lives)), treasure: 0, difficulty: Difficulty::Normal }
     }
 
     pub(crate) fn words(&self) -> impl Iterator<Item = i64> {
         let members = self.members;
-        (0..members.len()).flat_map(move |i| members[i].words()).chain([self.treasure.into()])
+        (0..members.len()).flat_map(move |i| members[i].words()).chain([self.treasure.into(), self.difficulty as i64])
     }
 }
 

@@ -12,7 +12,6 @@ const PEOPLE: [Control; 2] = [Control::Human; 2];
 const FIRE: Press = Press { input: Input { walk: None, aim: None, fire: true, lock: false, special: false, switch: false, back: false, pad: None }, ..NONE };
 const NONE: Press = Press {
     input: Input { walk: None, aim: None, fire: false, lock: false, special: false, switch: false, back: false, pad: None },
-    ask: false,
     confirm: false,
     pause: false,
     undo: false,
@@ -254,33 +253,6 @@ impl Levels for Wide {
     }
 }
 
-#[test]
-fn an_order_stays_with_the_one_it_was_meant_for() {
-    let controls = [Control::Human, Control::Partner, Control::Partner];
-    let start = Start { level: 'A', entrance: 0, characters: [0, 1, 2].into(), party: Party::new([60; 3], 3) };
-    let mut run = Run::resume(start, controls, false, stock(), &Wide);
-    let go = |run: &mut Run, press: Press, ticks: u32| (0..ticks).for_each(|_| run.step(&[press, NONE, NONE], &Wide));
-    begin(&mut run, &Wide);
-    let first = run.play().unwrap().ordered().unwrap();
-    let hold = Press { ask: true, ..NONE };
-    go(&mut run, hold, 5);
-    go(&mut run, Press { input: Input { switch: true, ..NONE.input }, ..hold }, 5);
-    // Now the other one comes nearer.
-    let mut there = |i: usize, by: i32| {
-        let Stage::Play(play) = run.stage_mut() else { panic!() };
-        let lead = play.world.players[0].body.clone();
-        play.world.players[i].body.x = lead.x + by;
-        play.world.players[i].body.y = lead.y;
-    };
-    there(first, 60);
-    there(3 - first, 20);
-    go(&mut run, NONE, 10);
-    assert_eq!(run.play().unwrap().ordered(), Some(first), "the tap that follows is for him, too");
-    go(&mut run, NONE, 150);
-    let after = run.play().unwrap();
-    assert_eq!(after.ordered(), after.world.ordered(0));
-}
-
 /// One person and as many of the computer's, all with these three abilities, some way into a level.
 fn able(computers: usize) -> Run {
     let kit = Kit { stamina: 60, abilities: vec![Ability::Bomb, Ability::Map, Ability::Shield], ..Kit::default() };
@@ -309,48 +281,128 @@ fn ready_of(run: &Run) -> Vec<Ability> {
     (0..world.players().len()).map(|i| world.ability(i).unwrap()).collect()
 }
 
-#[test]
-fn the_pad_goes_through_ones_own_abilities_and_the_computers() {
-    use Ability::{Bomb, Map, Shield};
-    let mut run = able(1);
-    let at = run.play().unwrap().world.players()[0].body.clone();
-    let mut press = |way, ticks| {
-        alone(&mut run, pad(way), ticks);
-        alone(&mut run, NONE, 3);
-        ready_of(&run)
-    };
-    assert_eq!(press(Dir8::E, 1), [Map, Bomb]);
-    assert_eq!(press(Dir8::E, 40), [Shield, Bomb], "holding it is one press");
-    assert_eq!(press(Dir8::E, 5), [Bomb, Bomb], "round to the first");
-    assert_eq!(press(Dir8::W, 5), [Shield, Bomb]);
-    assert_eq!(press(Dir8::S, 5), [Shield, Map]);
-    assert_eq!(press(Dir8::N, 5), [Shield, Bomb]);
-    assert_eq!(press(Dir8::N, 5), [Shield, Shield]);
-    assert_eq!(press(Dir8::NE, 5), [Shield, Shield], "between two it is neither");
-    // A thumb that slips.
-    for (way, ticks) in [(Dir8::W, 4), (Dir8::NW, 4), (Dir8::W, 4), (Dir8::NW, 1), (Dir8::N, 4)] {
-        alone(&mut run, pad(way), ticks);
+const CYCLE: Press = Press { input: Input { switch: true, ..NONE.input }, ..NONE };
+const USE: Press = Press { input: Input { special: true, ..NONE.input }, ..NONE };
+
+fn once(run: &mut Run, press: Press) {
+    alone(run, press, 5);
+    alone(run, NONE, 3);
+}
+
+/// Special power of everybody.
+fn power(run: &mut Run, powers: &[u8]) {
+    let Stage::Play(play) = run.stage_mut() else { panic!() };
+    for (player, &n) in play.world.players.iter_mut().zip(powers) {
+        player.special = n;
     }
-    alone(&mut run, NONE, 3);
-    assert_eq!(ready_of(&run), [Map, Map]);
-    assert_eq!(run.play().unwrap().world.players()[0].body, at, "it does not walk");
+}
+
+fn powers(run: &Run) -> Vec<u8> {
+    run.play().unwrap().world.players().iter().map(|p| p.special).collect()
 }
 
 #[test]
-fn of_two_computers_the_pad_is_for_the_one_with_the_lamp() {
+fn the_pad_is_for_the_computers_abilities() {
+    use Ability::{Bomb, Map, Shield};
+    // Left and up are for the first of them, right and down for the second.
     let mut run = able(2);
-    let one = run.play().unwrap().ordered().unwrap();
-    alone(&mut run, pad(Dir8::S), 5);
+    let at = run.play().unwrap().world.players()[0].body.clone();
+    let mut press = |way| {
+        once(&mut run, pad(way));
+        ready_of(&run)
+    };
+    assert_eq!(press(Dir8::W), [Bomb, Map, Bomb], "held for some ticks it is one press");
+    assert_eq!(press(Dir8::E), [Bomb, Map, Map]);
+    assert_eq!(press(Dir8::W), [Bomb, Shield, Map]);
+    assert_eq!(press(Dir8::NW), [Bomb, Shield, Map], "between two it is neither");
+    assert_eq!(press(Dir8::W), [Bomb, Bomb, Map]);
+    // A thumb that slips.
+    for (way, ticks) in [(Dir8::W, 4), (Dir8::SW, 4), (Dir8::W, 4)] {
+        alone(&mut run, pad(way), ticks);
+    }
     alone(&mut run, NONE, 3);
-    let now = ready_of(&run);
-    assert_eq!((now[0], now[one], now[3 - one]), (Ability::Bomb, Ability::Map, Ability::Bomb));
+    assert_eq!(ready_of(&run), [Bomb, Map, Map]);
+    assert_eq!(run.play().unwrap().world.players()[0].body, at, "it does not walk");
+    once(&mut run, pad(Dir8::W));
+    once(&mut run, pad(Dir8::E));
+    power(&mut run, &[2, 2, 2]);
+    once(&mut run, pad(Dir8::N));
+    assert_eq!(powers(&run), [2, 1, 2]);
+    once(&mut run, pad(Dir8::S));
+    assert_eq!(powers(&run), [2, 1, 1]);
+}
+
+#[test]
+fn with_one_computer_the_other_side_of_the_pad_does_nothing() {
+    let mut run = able(1);
+    power(&mut run, &[2, 2]);
+    for way in [Dir8::E, Dir8::S] {
+        once(&mut run, pad(way));
+    }
+    assert_eq!((ready_of(&run), powers(&run)), (vec![Ability::Bomb; 2], vec![2, 2]));
+    once(&mut run, pad(Dir8::W));
+    assert_eq!(ready_of(&run), [Ability::Bomb, Ability::Map]);
+}
+
+#[test]
+fn going_through_abilities_goes_on_to_those_of_the_computer() {
+    use Ability::{Bomb, Map, Shield};
+    let mut run = able(2);
+    let mut seen = Vec::new();
+    for _ in 0..10 {
+        seen.push(run.play().unwrap().world.ready(0).unwrap());
+        once(&mut run, CYCLE);
+    }
+    assert_eq!(seen, [(0, Bomb), (0, Map), (0, Shield), (1, Bomb), (1, Map), (1, Shield), (2, Bomb), (2, Map), (2, Shield), (0, Bomb)]);
+    // His own choice stays as it is.
+    assert_eq!(ready_of(&run)[1..], [Bomb, Bomb]);
+}
+
+#[test]
+fn a_borrowed_ability_takes_its_owners_power_and_is_used_where_the_borrower_is() {
+    use Ability::{Bomb, Map, Shield};
+    let mut run = able(1);
+    power(&mut run, &[1, 1]);
+    for _ in 0..2 {
+        once(&mut run, CYCLE);
+    }
+    assert_eq!(run.play().unwrap().world.ready(0), Some((0, Shield)));
+    once(&mut run, CYCLE);
+    once(&mut run, USE);
+    let world = &run.play().unwrap().world;
+    assert_eq!((powers(&run), world.ready(0)), (vec![1, 0], Some((1, Bomb))), "it stays until the next change");
+    assert_eq!(world.gadgets.last().map(|g| g.by), Some(0));
+    once(&mut run, USE);
+    assert_eq!(powers(&run), [1, 0], "his own is not used by mistake");
+    once(&mut run, CYCLE);
+    assert_eq!(run.play().unwrap().world.ready(0), Some((1, Map)));
+    // Once a person plays that character, it is his.
+    run.set_control(1, Control::Human);
+    alone(&mut run, NONE, 2);
+    assert_eq!(run.play().unwrap().world.ready(0), Some((0, Shield)));
+    run.set_control(1, Control::Partner);
+    alone(&mut run, NONE, 2);
+    assert_eq!(run.play().unwrap().world.ready(0), Some((0, Shield)));
+}
+
+#[test]
+fn nothing_is_borrowed_from_the_fallen() {
+    let mut run = able(1);
+    for _ in 0..3 {
+        once(&mut run, CYCLE);
+    }
+    assert_eq!(run.play().unwrap().world.ready(0).unwrap().0, 1);
+    let Stage::Play(play) = run.stage_mut() else { panic!() };
+    play.world.players[1].out = true;
+    alone(&mut run, NONE, 1);
+    assert_eq!(run.play().unwrap().world.ready(0).unwrap().0, 0);
 }
 
 #[test]
 fn two_people_have_their_own_pads_and_nobody_to_order() {
     let mut run = able(1);
     run.set_control(1, Control::Human);
-    run.step(&[pad(Dir8::S), pad(Dir8::E)], &Wide);
+    run.step(&[pad(Dir8::W), CYCLE], &Wide);
     alone(&mut run, NONE, 3);
     assert_eq!(ready_of(&run), [Ability::Bomb, Ability::Map]);
 }
@@ -366,13 +418,13 @@ fn in_menus_the_pad_moves_about() {
     assert_eq!(line(&run), 1);
     // Closed with the pad still held, it does nothing until it is let go.
     alone(&mut run, NONE, 5);
-    alone(&mut run, Press { pause: true, ..pad(Dir8::E) }, 1);
-    alone(&mut run, pad(Dir8::E), 10);
+    alone(&mut run, Press { pause: true, ..pad(Dir8::W) }, 1);
+    alone(&mut run, pad(Dir8::W), 10);
     assert!(run.play().unwrap().pause.is_none());
     assert_eq!(ready_of(&run), [Ability::Bomb; 2]);
     alone(&mut run, NONE, 2);
-    alone(&mut run, pad(Dir8::E), 2);
-    assert_eq!(ready_of(&run), [Ability::Map, Ability::Bomb]);
+    alone(&mut run, pad(Dir8::W), 2);
+    assert_eq!(ready_of(&run), [Ability::Bomb, Ability::Map]);
     // Choosing characters, too.
     let mut run = Run::hire([Control::Human, Control::Partner], false, stock());
     steps(&mut run, [NONE; 2], 30);
