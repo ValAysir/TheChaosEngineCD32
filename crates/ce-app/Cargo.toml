@@ -10,3 +10,8 @@ sdl3 = { version = "0.24", features = ["build-from-source-static"] }
 ggrs = "0.13"
 postcard = { version = "1", features = ["use-std"] }
 serde = { version = "1", features = ["derive"] }
+ce-net = { path = "../ce-net" }
+getrandom = "0.3"
+
+[dev-dependencies]
+ce-server = { path = "../ce-server" }

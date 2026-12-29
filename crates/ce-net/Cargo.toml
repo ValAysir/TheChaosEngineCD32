@@ -1,0 +1,4 @@
+[package]
+name = "ce-net"
+version.workspace = true
+edition.workspace = true
