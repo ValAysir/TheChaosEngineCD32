@@ -5,7 +5,7 @@ mod shop;
 #[cfg(test)]
 mod tests;
 
-use crate::{Control, Dir8, Input, Kit, Member, Party, World};
+use crate::{tuning, Control, Dir8, Few, Input, Kit, Member, Party, World};
 use ce_data::shop::Prices;
 pub use shop::{Item, Refusal};
 
@@ -30,15 +30,15 @@ pub enum Phase {
 #[derive(Debug, Clone, Hash)]
 pub struct Interlude {
     party: Party,
-    kits: [Kit; 2],
-    controls: [Control; 2],
+    kits: Vec<Kit>,
+    controls: Few<Control>,
     prices: Prices,
     /// The treasure of the level, and what each got of it.
     treasure: u32,
-    shares: [u32; 2],
-    made: [u32; 2],
+    shares: Few<u32>,
+    made: Few<u32>,
     /// By `Deed`: what each did, and what there was.
-    tally: [[u16; 6]; 2],
+    tally: Few<[u16; 6]>,
     to_do: [u16; 6],
     has_shop: bool,
     phase: Phase,
@@ -51,7 +51,7 @@ pub struct Interlude {
     said: Option<(Item, Result<(), Refusal>)>,
     said_ticks: u16,
     /// Each player's controls on the last tick, and for how long they have held one direction.
-    last: [Keys; 2],
+    last: Few<Keys>,
     holding: u16,
 }
 
@@ -74,34 +74,40 @@ pub fn shop_after(letter: char) -> bool {
     (letter as u32).wrapping_sub('A' as u32) % 2 == 1
 }
 
-/// Shares out so that nothing is lost: by what each did if two people play, else equally.
-fn split(treasure: u32, made: [u32; 2], people: bool) -> [u32; 2] {
-    let all = u64::from(made[0]) + u64::from(made[1]);
-    let first = if people && all > 0 {
-        (u64::from(treasure) * u64::from(made[0]) / all) as u32
-    } else {
-        treasure.div_ceil(2)
-    };
-    [first, treasure - first]
+/// Shares out so that nothing is lost: by what each did if only people play, else equally.
+fn split(treasure: u32, made: Few<u32>, people: bool) -> Few<u32> {
+    let all: u64 = made.iter().map(|&m| u64::from(m)).sum();
+    let count = made.len() as u32;
+    if !people || all == 0 {
+        return Few::from_fn(made.len(), |i| treasure / count + u32::from((i as u32) < treasure % count));
+    }
+    let mut shares = made.map(|m| (u64::from(treasure) * u64::from(m) / all) as u32);
+    let last = shares.len() - 1;
+    shares[last] = treasure - shares[..last].iter().sum::<u32>();
+    shares
 }
 
 impl Interlude {
     /// After a level that has been finished.
     pub fn after(world: &World, letter: char, prices: Prices) -> Interlude {
-        let kit = |i: usize| world.kits.get(i).cloned().unwrap_or_default();
         let control = |i: usize| world.players.get(i).map_or(Control::Partner, |p| p.control);
         let party = world.leave_with();
-        let made = std::array::from_fn(|i| party.members[i].score.saturating_sub(world.brought.members[i].score));
-        let mut it = Interlude::new(party, made, [kit(0), kit(1)], [control(0), control(1)], shop_after(letter), prices);
-        it.tally = std::array::from_fn(|i| world.players.get(i).map_or([0; 6], |p| p.tally));
+        let count = party.members.len();
+        let made = Few::from_fn(count, |i| party.members[i].score.saturating_sub(world.brought.members[i].score));
+        let kits = (0..count).map(|i| world.kits.get(i).cloned().unwrap_or_default()).collect();
+        let mut it = Interlude::new(party, made, kits, Few::from_fn(count, control), shop_after(letter), prices);
+        it.tally = Few::from_fn(count, |i| world.players.get(i).map_or([0; 6], |p| p.tally));
         it.to_do = world.to_do();
         it
     }
 
-    fn new(mut party: Party, made: [u32; 2], kits: [Kit; 2], controls: [Control; 2], has_shop: bool, prices: Prices) -> Interlude {
-        let treasure = std::mem::take(&mut party.treasure);
-        let shares = split(treasure, made, controls == [Control::Human; 2]);
-        for (member, share) in party.members.iter_mut().zip(shares) {
+    fn new(mut party: Party, made: Few<u32>, kits: Vec<Kit>, controls: Few<Control>, has_shop: bool, prices: Prices) -> Interlude {
+        let found = std::mem::take(&mut party.treasure);
+        // Each of three is to get what they would in a game of two.
+        let (more, than) = tuning::MONEY_FOR_THREE;
+        let treasure = if made.len() > 2 { found.saturating_mul(more) / than } else { found };
+        let shares = split(treasure, made, controls.iter().all(|&c| c == Control::Human));
+        for (member, &share) in party.members.iter_mut().zip(shares.iter()) {
             member.money = member.money.saturating_add(share);
         }
         // Nothing that is held as the level ends counts here.
@@ -114,7 +120,7 @@ impl Interlude {
             treasure,
             shares,
             made,
-            tally: [[0; 6]; 2],
+            tally: made.map(|_| [0; 6]),
             to_do: [0; 6],
             has_shop,
             phase: Phase::Bonus,
@@ -123,7 +129,7 @@ impl Interlude {
             yes: true,
             said: None,
             said_ticks: 0,
-            last: [held; 2],
+            last: made.map(|_| held),
             holding: 0,
         }
     }
@@ -146,16 +152,16 @@ impl Interlude {
     }
 
     /// What each got of the treasure, and the points that each made.
-    pub fn shares(&self) -> [u32; 2] {
+    pub fn shares(&self) -> Few<u32> {
         self.shares
     }
 
-    pub fn made(&self) -> [u32; 2] {
+    pub fn made(&self) -> Few<u32> {
         self.made
     }
 
     /// What each did, by `Deed`, and how much of that there was on the level.
-    pub fn tally(&self) -> ([[u16; 6]; 2], [u16; 6]) {
+    pub fn tally(&self) -> (Few<[u16; 6]>, [u16; 6]) {
         (self.tally, self.to_do)
     }
 
@@ -181,8 +187,13 @@ impl Interlude {
         &self.kits[i]
     }
 
-    fn two_people(&self) -> bool {
-        self.controls == [Control::Human; 2]
+    /// How many characters there are.
+    pub fn count(&self) -> usize {
+        self.controls.len()
+    }
+
+    fn many_people(&self) -> bool {
+        self.controls.iter().filter(|&&c| c == Control::Human).count() > 1
     }
 
     /// Someone joins or leaves. Whoever remains can always go on.
@@ -191,12 +202,13 @@ impl Interlude {
             *c = control;
         }
         // Whatever they were holding does not count.
-        self.last = [Keys { walk: None, fire: true, special: true }; 2];
+        self.last = self.controls.map(|_| Keys { walk: None, fire: true, special: true });
     }
 
     /// The player whose controls count for character `i`.
     pub fn driver(&self, i: usize) -> usize {
-        if self.controls[i] == Control::Human { i } else { 1 - i }
+        let person = |&i: &usize| self.controls[i] == Control::Human;
+        Some(i).filter(person).or_else(|| (0..self.count()).find(person)).unwrap_or(i)
     }
 
     pub fn step(&mut self, inputs: &[Input]) {
@@ -205,18 +217,19 @@ impl Interlude {
         if self.said_ticks == 0 {
             self.said = None;
         }
-        let keys: [Keys; 2] = std::array::from_fn(|i| Keys::of(&inputs.get(i).copied().unwrap_or_default()));
+        let keys: Few<Keys> = Few::from_fn(self.count(), |i| Keys::of(&inputs.get(i).copied().unwrap_or_default()));
         let last = std::mem::replace(&mut self.last, keys);
         let ready = self.ticks > SETTLE;
         let fire = |i: usize| ready && keys[i].fire && !last[i].fire;
         let special = |i: usize| ready && keys[i].special && !last[i].special;
-        let person = |i: &usize| self.controls[*i] == Control::Human;
-        let anyone = |pressed: &dyn Fn(usize) -> bool| [0, 1].iter().filter(|i| person(i)).any(|&i| pressed(i));
+        let controls = self.controls;
+        let people = || (0..controls.len()).filter(move |&i| controls[i] == Control::Human);
+        let anyone = |pressed: &dyn Fn(usize) -> bool| people().any(pressed);
         match self.phase {
-            Phase::Bonus if self.ticks >= BONUS_TICKS && anyone(&fire) => self.to_revival(),
+            Phase::Bonus if self.ticks >= BONUS_TICKS && anyone(&fire) => self.to_revival(0),
             Phase::Revive(i) => {
                 let turned = |dir: Dir8| dir.step().0;
-                let moved = [0, 1].iter().filter(|i| person(i)).filter_map(|&i| keys[i].walk.map(turned)).find(|&dx| dx != 0);
+                let moved = people().filter_map(|i| keys[i].walk.map(turned)).find(|&dx| dx != 0);
                 let (yes, no) = (anyone(&fire), anyone(&special));
                 let refuse = self.may_refuse(i);
                 self.yes = self.can_revive(i) && (!refuse || moved.map_or(self.yes, |dx| dx < 0));
@@ -224,7 +237,7 @@ impl Interlude {
                     if yes && self.yes {
                         self.revive(i);
                     }
-                    self.to_shop(0);
+                    self.to_revival(i + 1);
                 }
             }
             Phase::Shop(i) => {
@@ -251,9 +264,11 @@ impl Interlude {
         (self.ticks, self.holding, self.said, self.cursor) = (0, 0, None, Item::Skill);
     }
 
-    fn to_revival(&mut self) {
-        let lost = self.party.members.iter().position(|m| m.lives == 0);
-        match lost.filter(|&i| self.party.members[1 - i].lives > 0) {
+    /// Asks about the next one without a life, from `from` on, as long as somebody has one.
+    fn to_revival(&mut self, from: usize) {
+        let members = self.party.members;
+        let lost = (from..members.len()).find(|&i| members[i].lives == 0);
+        match lost.filter(|_| members.iter().any(|m| m.lives > 0)) {
             Some(i) => {
                 self.go(Phase::Revive(i));
                 self.yes = self.can_revive(i);
@@ -264,25 +279,25 @@ impl Interlude {
 
     /// The shop for character `i` or whoever is next; those without a life have no use for it.
     fn to_shop(&mut self, i: usize) {
-        let next = (i..2).find(|&i| self.has_shop && self.party.members[i].lives > 0);
+        let next = (i..self.count()).find(|&i| self.has_shop && self.party.members[i].lives > 0);
         self.go(next.map_or(Phase::Done, Phase::Shop));
     }
 
     /// With one person playing, there is no choice.
     pub fn may_refuse(&self, i: usize) -> bool {
-        self.two_people() || !self.can_revive(i)
+        self.many_people() || !self.can_revive(i)
     }
 
     pub fn can_revive(&self, _i: usize) -> bool {
-        let [a, b] = self.party.members;
-        a.money.saturating_add(b.money) >= self.prices.life.into()
+        let all = self.party.members.iter().fold(0u32, |sum, m| sum.saturating_add(m.money));
+        all >= self.prices.life.into()
     }
 
     pub fn life_price(&self) -> u16 {
         self.prices.life
     }
 
-    /// Buys a life with their own money first, then with the other's.
+    /// Buys a life with their own money first, then with that of whoever has most.
     fn revive(&mut self, i: usize) {
         if !self.can_revive(i) {
             return;
@@ -290,7 +305,15 @@ impl Interlude {
         let price = u32::from(self.prices.life);
         let own = self.party.members[i].money.min(price);
         self.party.members[i].money -= own;
-        self.party.members[1 - i].money -= price - own;
+        let mut open = price - own;
+        while open > 0 {
+            let Some(richest) = self.party.members.iter_mut().max_by_key(|m| m.money) else {
+                break;
+            };
+            let part = richest.money.min(open);
+            richest.money -= part;
+            open -= part;
+        }
         self.party.members[i].lives = 1;
     }
 

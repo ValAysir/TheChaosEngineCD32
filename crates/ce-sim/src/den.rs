@@ -2,7 +2,7 @@
 
 use crate::monster::Monster;
 use crate::trail::Trail;
-use crate::tuning::{DEN_GAP, DEN_NEAR, GRACE, MOST_SENT, SEEN};
+use crate::tuning::{DEN_GAP, DEN_NEAR, GRACE, MOST_SENT, MOST_SENT_AT_THREE, SEEN};
 use crate::{Actor, Control, Map, Node, SightKind, World};
 use ce_data::contents::{Broken, Contents, Den, NODE};
 
@@ -189,7 +189,8 @@ impl World {
         let sent = self.monsters.iter().filter(|m| m.den.is_some()).filter(near).count();
         // Those on their way out count as well.
         let sent = sent + self.dens.iter().filter(|d| d.phase == Phase::Opening).count();
-        sent >= MOST_SENT || den.count.is_none() && self.monsters.iter().any(|m| m.den == Some(i))
+        let most = if self.players.len() > 2 { MOST_SENT_AT_THREE } else { MOST_SENT };
+        sent >= most || den.count.is_none() && self.monsters.iter().any(|m| m.den == Some(i))
     }
 
     fn send(&mut self, i: usize, den: &Den) {

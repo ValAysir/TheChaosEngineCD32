@@ -2,7 +2,7 @@
 
 use crate::scale::Shape;
 use ce_data::CHARACTERS;
-use ce_sim::{tuning, Member, Party};
+use ce_sim::{tuning, Few, Member, Party};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -11,7 +11,8 @@ pub const SLOTS: usize = 3;
 /// Volumes at first, and at most.
 const LOUD: u8 = 8;
 pub const LOUDEST: u8 = 10;
-const VERSION: &str = "chaos-engine-save 1";
+/// By the number of characters.
+const VERSIONS: [(usize, &str); 2] = [(2, "chaos-engine-save 1"), (3, "chaos-engine-save 3")];
 
 pub use ce_sim::Start as Save;
 
@@ -48,19 +49,19 @@ impl Text for Save {
             let small: Vec<String> = small.iter().map(u8::to_string).collect();
             format!("member {} {} {}", small.join(" "), m.score, m.money)
         };
-        let [a, b] = self.party.members.map(member);
-        let [one, two] = self.characters;
+        let version = VERSIONS.iter().find(|(n, _)| *n == self.characters.len()).map_or("", |v| v.1);
+        let characters: Vec<String> = self.characters.iter().map(usize::to_string).collect();
+        let members: Vec<String> = self.party.members.iter().map(|&m| member(m)).collect();
         format!(
-            "{VERSION}\nlevel {} {}\ncharacters {one} {two}\ntreasure {}\n{a}\n{b}\nend\n",
-            self.level, self.entrance, self.party.treasure
+            "{version}\nlevel {} {}\ncharacters {}\ntreasure {}\n{}\nend\n",
+            self.level, self.entrance, characters.join(" "), self.party.treasure, members.join("\n")
         )
     }
 
     fn read(text: &str) -> Option<Save> {
         let mut lines = text.lines();
-        if lines.next()? != VERSION {
-            return None;
-        }
+        let version = lines.next()?;
+        let count = VERSIONS.iter().find(|(_, v)| *v == version)?.0;
         let mut words = |name: &str| -> Option<Vec<&str>> {
             let mut words = lines.next()?.split(' ');
             (words.next()? == name).then(|| words.collect())
@@ -68,12 +69,14 @@ impl Text for Save {
         let place = words("level")?;
         let level = place.first()?.parse().ok().filter(|l| ('A'..='P').contains(l))?;
         let entrance = place.get(1)?.parse().ok().filter(|&e: &u8| e < 8)?;
-        let characters: [usize; 2] = numbers(&words("characters")?)?.try_into().ok()?;
-        if characters[0] == characters[1] || characters.iter().any(|&c| c >= CHARACTERS.len()) {
+        let characters: Few<usize> = Few::of(&numbers(&words("characters")?)?).filter(|c| c.len() == count)?;
+        let twice = (1..count).any(|i| characters[..i].contains(&characters[i]));
+        if twice || characters.iter().any(|&c| c >= CHARACTERS.len()) {
             return None;
         }
         let treasure = *numbers(&words("treasure")?)?.first()?;
-        let members = [member(&words("member")?)?, member(&words("member")?)?];
+        let all: Option<Vec<Member>> = (0..count).map(|_| member(&words("member")?)).collect();
+        let members = Few::of(&all?)?;
         words("end")?;
         let party = Party { members, treasure };
         members.iter().any(|m| m.lives > 0).then_some(Save { level, entrance, characters, party })
@@ -214,7 +217,20 @@ mod tests {
         party.members[0] =
             Member { stamina: 45, lives: 2, special: 4, power: 7, skill: 3, speed: 8, wisdom: 5, owned: 0b101, chosen: 2, score: 4_000_000_000, money: 1234 };
         party.members[1].lives = 0;
-        Save { level: 'G', entrance: 1, characters: [3, 5], party }
+        Save { level: 'G', entrance: 1, characters: [3, 5].into(), party }
+    }
+
+    #[test]
+    fn three_come_back_as_well() {
+        let mut party = Party::new([30, 25, 40], 2);
+        party.members[2].money = 77;
+        let three = Save { characters: [3, 5, 0].into(), party, ..save() };
+        let text = three.write();
+        assert_eq!(Save::read(&text), Some(three));
+        assert_eq!(Save::read(&text.replace("save 3", "save 1")), None);
+        assert_eq!(Save::read(&text.replace("characters 3 5 0", "characters 3 5 3")), None);
+        assert_eq!(Save::read(&text.replace("characters 3 5 0", "characters 3 5")), None);
+        assert_eq!(Save::read(&save().write().replace("save 1", "save 3")), None);
     }
 
     #[test]

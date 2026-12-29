@@ -290,7 +290,7 @@ impl Session {
     }
 
     fn advance(&mut self, inputs: &[(Wire, InputStatus)], levels: &dyn Levels) -> Vec<Noise> {
-        let presses = std::array::from_fn(|i| match inputs.get(i) {
+        let presses: [Press; 2] = std::array::from_fn(|i| match inputs.get(i) {
             Some((_, InputStatus::Disconnected)) | None => Press { gone: true, ..Press::default() },
             Some((wire, _)) => wire.press(),
         });

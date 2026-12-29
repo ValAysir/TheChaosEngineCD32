@@ -32,6 +32,8 @@ pub struct Status {
     pub ability: Option<usize>,
     pub stamina: u8,
     pub most: u8,
+    /// Orders to the computer go to this one of its two.
+    pub ordered: bool,
 }
 
 /// With a black edge, so that it shows on anything.
@@ -55,13 +57,13 @@ fn grey(colour: u32) -> u32 {
     light << 16 | light << 8 | light
 }
 
-/// Top-left of block `i` of so many.
+/// Top-left of block `i` of so many, which stand in order.
 fn corner(i: usize, count: usize, out: &Frame) -> (i32, i32) {
     let (w, top) = (out.width as i32, out.height as i32 - EDGE - BLOCK.1);
     let left = match (i, count) {
         (0, _) => EDGE,
-        (1, _) => w - EDGE - BLOCK.0,
-        _ => (w - BLOCK.0) / 2,
+        (1, 3) => (w - BLOCK.0) / 2,
+        _ => w - EDGE - BLOCK.0,
     };
     (left, top)
 }
@@ -115,6 +117,11 @@ pub fn draw(p: &Panel, art: &Art, palettes: &[Palette; 2], who: &[Status], rest:
                         stamp(image, art, at, |c| if ready { c } else { c >> 1 & 0x7F_7F7F }, out);
                     }
                 }
+            }
+        }
+        if status.ordered {
+            if let Some(lamp) = art.small_lamps.first() {
+                stamp(lamp, art, (left + 13, top - 7), |c| c, out);
             }
         }
         out.faint = false;
@@ -231,7 +238,7 @@ mod tests {
         }
     }
 
-    const ONE: Status = Status { character: 0, lives: 3, score: 1250, special: 2, ability: Some(1), stamina: 11, most: 30 };
+    const ONE: Status = Status { character: 0, lives: 3, score: 1250, special: 2, ability: Some(1), stamina: 11, most: 30, ordered: false };
     /// The smallest and the largest picture of a level.
     const SIZES: [(usize, usize); 2] = [(424, 240), (480, 270)];
 

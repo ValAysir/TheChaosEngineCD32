@@ -1,6 +1,6 @@
-//! Choosing the characters: the first player picks, then the second. Alone, one person picks both.
+//! Choosing the characters: the players pick in turn. Whoever is alone picks for the computer too.
 
-use crate::{Control, Input};
+use crate::{Control, Few, Input};
 
 pub const CHARACTERS: usize = 6;
 /// Characters in a row on the screen.
@@ -11,7 +11,7 @@ const REPEAT: (u16, u16) = (18, 8);
 
 #[derive(Debug, Clone, Hash)]
 pub struct Hire {
-    controls: [Control; 2],
+    controls: Few<Control>,
     picks: Vec<usize>,
     cursor: usize,
     ticks: u16,
@@ -22,14 +22,31 @@ pub struct Hire {
 }
 
 impl Hire {
-    pub fn new(controls: [Control; 2]) -> Hire {
-        Hire { controls, picks: Vec::new(), cursor: 0, ticks: 0, last: held(), holding: 0, chosen: false, back: false }
+    pub fn new(controls: impl Into<Few<Control>>) -> Hire {
+        Hire { controls: controls.into(), picks: Vec::new(), cursor: 0, ticks: 0, last: held(), holding: 0, chosen: false, back: false }
     }
 
     /// Whose controls count now.
     pub fn driver(&self) -> usize {
-        let own = usize::from(self.picks.len() == 1);
-        if self.controls[own] == Control::Human { own } else { 1 - own }
+        // The first one has the last word.
+        let own = if self.full() { 0 } else { self.picks.len() };
+        let person = |&i: &usize| self.controls[i] == Control::Human;
+        Some(own).filter(person).or_else(|| (0..self.controls.len()).find(person)).unwrap_or(own)
+    }
+
+    /// How many characters there will be.
+    pub fn count(&self) -> usize {
+        self.controls.len()
+    }
+
+    /// Whether everyone has been picked.
+    pub fn full(&self) -> bool {
+        self.picks.len() == self.count()
+    }
+
+    /// Whose character is picked now, and whether a person will play it.
+    pub fn turn(&self) -> Option<(usize, Control)> {
+        Some(self.picks.len()).and_then(|i| Some((i, *self.controls.get(i)?)))
     }
 
     /// The character pointed at.
@@ -41,9 +58,9 @@ impl Hire {
         &self.picks
     }
 
-    /// Both, once that has been confirmed.
-    pub fn chosen(&self) -> Option<[usize; 2]> {
-        self.picks.as_slice().try_into().ok().filter(|_| self.chosen)
+    /// All, once that has been confirmed.
+    pub fn chosen(&self) -> Option<Few<usize>> {
+        Few::of(&self.picks).filter(|_| self.chosen)
     }
 
     /// Somebody wants to go back to where they came from.
@@ -74,11 +91,11 @@ impl Hire {
         let way = |i: Input| i.walk.or(i.aim);
         self.holding = if way(now) == way(last) { self.holding.saturating_add(1) } else { 0 };
         let again = self.holding >= REPEAT.0 && (self.holding - REPEAT.0) % REPEAT.1 == 0;
-        if let Some(dir) = way(now).filter(|_| self.picks.len() < 2 && (self.holding == 0 || again)) {
+        if let Some(dir) = way(now).filter(|_| !self.full() && (self.holding == 0 || again)) {
             self.go(dir.step());
         }
         if ready && now.fire && !last.fire {
-            if self.picks.len() == 2 {
+            if self.full() {
                 self.chosen = true;
             } else if !self.picks.contains(&self.cursor) {
                 self.picks.push(self.cursor);
@@ -162,7 +179,7 @@ mod tests {
         press(&mut h, 0, FIRE);
         assert_eq!(h.chosen(), None, "that still has to be confirmed");
         press(&mut h, 0, FIRE);
-        assert_eq!(h.chosen(), Some([1, 0]));
+        assert_eq!(h.chosen(), Some([1, 0].into()));
     }
 
     #[test]
@@ -175,7 +192,7 @@ mod tests {
         assert_eq!(h.picks(), [0], "now it is the other's turn");
         press(&mut h, 1, FIRE);
         press(&mut h, 0, FIRE);
-        assert_eq!(h.chosen(), Some([0, 1]));
+        assert_eq!(h.chosen(), Some([0, 1].into()));
     }
 
     #[test]

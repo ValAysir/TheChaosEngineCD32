@@ -74,7 +74,7 @@ impl Two {
     /// One tick for both; quicker than in play.
     fn tick(&mut self, inputs: [Input; 2]) {
         for (g, input) in self.games.iter_mut().zip(inputs) {
-            g.tick(&[input, NOTHING], false).unwrap();
+            g.tick(&[input, NOTHING], &[]).unwrap();
         }
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -212,7 +212,7 @@ fn host_join_play_pause_and_leave() {
     t.shot(1, "o_play1");
     assert!(t.save(0).unwrap().contains("level A") && t.save(1).is_none(), "the host keeps the save");
     // Each moves his own character, and both see it.
-    let place = |g: &Game| g.players().map(|p| (p.body.x, p.body.y));
+    let place = |g: &Game| [0, 1].map(|i| (g.players()[i].body.x, g.players()[i].body.y));
     let before = place(&t.games[0]);
     for _ in 0..25 {
         t.tick([NOTHING, Input { walk: Some(Dir8::E), ..NOTHING }]);
@@ -257,18 +257,18 @@ fn the_guest_plays_on_when_the_host_goes() {
     t.leave(0);
     t.until(["menu Main", "level A"]);
     t.wait(20);
-    let place = |g: &Game| g.players().map(|p| (p.body.x, p.body.y));
+    let place = |g: &Game| [0, 1].map(|i| (g.players()[i].body.x, g.players()[i].body.y));
     let before = place(&t.games[1]);
     for _ in 0..60 {
         t.tick([NOTHING, Input { walk: Some(Dir8::E), ..NOTHING }]);
     }
     assert_ne!(place(&t.games[1])[1], before[1], "he still has the second character");
-    assert!(!t.games[1].seats.two_people());
+    assert!(!t.games[1].seats.any());
     // Someone beside him can take the first.
     t.games[1].press(Key::Start(Device::Pad(2), Some(1)));
     let before = place(&t.games[1]);
     for _ in 0..40 {
-        t.games[1].tick(&[NOTHING, Input { walk: Some(Dir8::W), ..NOTHING }], false).unwrap();
+        t.games[1].tick(&[NOTHING, Input { walk: Some(Dir8::W), ..NOTHING }], &[]).unwrap();
     }
     let after = place(&t.games[1]);
     assert!(after[0] != before[0] && after[1] == before[1], "{before:?} {after:?}");
@@ -326,7 +326,7 @@ fn one_who_is_cut_off_is_missed_and_replaced() {
     let gone = Instant::now();
     let mut shown = false;
     while !t.games[0].alone() {
-        t.games[0].tick(&[NOTHING; 2], false).unwrap();
+        t.games[0].tick(&[NOTHING; 2], &[]).unwrap();
         std::thread::sleep(Duration::from_millis(5));
         if !shown && gone.elapsed() > Duration::from_secs(3) {
             t.shot(0, "o_waiting");
@@ -433,7 +433,7 @@ fn closing_the_window_leaves_the_other_playing() {
         let guest = t.games.pop();
         drop(guest);
         for _ in 0..60 {
-            t.games[0].tick(&[NOTHING; 2], false).unwrap();
+            t.games[0].tick(&[NOTHING; 2], &[]).unwrap();
             std::thread::sleep(Duration::from_millis(2));
         }
         assert!(t.games[0].alone() && t.games[0].place() == "level A", "{}", t.games[0].place());

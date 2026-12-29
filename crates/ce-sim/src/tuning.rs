@@ -33,8 +33,7 @@ pub const LIVES: u8 = 3;
 pub const MOST_LIVES: u8 = 31;
 pub const MOST_SPECIAL: u8 = 6;
 pub const IMMUNITY: u8 = 25;
-/// Players: most at once, how far apart a newcomer appears, and grace after returning.
-pub const MAX_PLAYERS: usize = 3;
+/// Players: how far apart a newcomer appears, and grace after returning.
 pub const BESIDE: i32 = 20;
 pub const RETURN_GRACE: u8 = 100;
 /// What counts as the screen: the same on every machine, whatever a window shows of it. Windows
@@ -46,6 +45,9 @@ pub const MAX_APART: (i32, i32) = (392, 200);
 /// The partner starts after the player beyond the far distance and stops inside the near one.
 pub const FOLLOW_FAR: i32 = 64;
 pub const FOLLOW_NEAR: i32 = 40;
+/// How much further back the second one of two keeps, and how near one may stand to the other.
+pub const FOLLOW_BEHIND: i32 = 26;
+pub const APART: i32 = 18;
 /// Ticks a partner may be off screen before it is brought back.
 pub const LOST_TICKS: u8 = 150;
 /// The partner sees this far and this much further with each step of wisdom, counts this much sideways error as on target,
@@ -83,6 +85,9 @@ pub const COIN: (u8, u8) = (5, 10);
 pub const DEN_NEAR: i32 = 48;
 pub const DEN_GAP: u16 = 10;
 pub const MOST_SENT: usize = 24;
+/// The same with three characters; and by how much more the treasure is worth then.
+pub const MOST_SENT_AT_THREE: usize = 36;
+pub const MONEY_FOR_THREE: (u32, u32) = (3, 2);
 pub const GRACE: u8 = 25;
 /// The last boss: ticks his arm points one way, and how many times the health in the files he has.
 pub const ARM_TICKS: u16 = 6;

@@ -13,14 +13,17 @@ mod seats;
 mod show;
 mod sound;
 mod text;
+mod three;
 #[cfg(test)]
 mod tests_game;
 #[cfg(test)]
 mod tests_online;
+#[cfg(test)]
+mod tests_three;
 
 use ce_data::disc::Disc;
 use ce_data::GameData;
-use ce_sim::Input;
+use ce_sim::{Input, MOST};
 use compose::{Frame, LOW, WIDTH};
 use game::{Game, Key};
 use input::{dir8, Pads};
@@ -107,6 +110,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     let (sound, orders) = Sound::new(disc);
     let mut game = Game::new(data, Slots(saves_dir()), sound)?;
+    game.three = three::Three::find(&folder);
     if let Some(server) = server {
         game.server = server.to_ascii_uppercase();
     }
@@ -149,6 +153,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     while !game.quit {
         for event in events.poll_iter() {
+            // Player 1 has the first controller that nobody else plays with.
+            let first = pads.first(|id| game.seats.owner(Device::Pad(id)) == 0);
             match event {
                 Event::Quit { .. } => return Ok(()),
                 // SDL also reports controllers that were already connected at start.
@@ -162,13 +168,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 Event::GamepadButtonDown { which, button, .. } => match button {
                     Button::Back => game.press(Key::Menu),
-                    Button::Start => game.press(Key::Start(Device::Pad(which.raw()), pads.first())),
+                    Button::Start => game.press(Key::Start(Device::Pad(which.raw()), first)),
                     _ => {}
                 },
                 Event::KeyDown { keycode: Some(key), keymod, repeat, .. } if game.typing() => match key {
                     Keycode::Escape | Keycode::Return | Keycode::KpEnter if repeat => {}
                     Keycode::Escape => game.press(Key::Escape),
-                    Keycode::Return | Keycode::KpEnter => game.press(Key::Start(Device::Keyboard, pads.first())),
+                    Keycode::Return | Keycode::KpEnter => game.press(Key::Start(Device::Keyboard, first)),
                     Keycode::Backspace => game.press(Key::Erase),
                     Keycode::V if keymod.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD | Mod::LGUIMOD | Mod::RGUIMOD) => {
                         if let Ok(text) = video.clipboard().clipboard_text() {
@@ -182,7 +188,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     Keycode::Escape => game.press(Key::Escape),
                     Keycode::R => game.press(Key::Menu),
                     Keycode::P => game.press(Key::Pause),
-                    Keycode::Return => game.press(Key::Start(Device::Keyboard, pads.first())),
+                    Keycode::Return => game.press(Key::Start(Device::Keyboard, first)),
                     Keycode::LeftBracket => game.press(Key::Skip(-1)),
                     Keycode::RightBracket => game.press(Key::Skip(1)),
                     Keycode::F2 => game.press(Key::Finish),
@@ -208,24 +214,26 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let keys = events.keyboard_state();
         let held = |code| keys.is_scancode_pressed(code);
         let axis = |code| i16::from(held(code));
-        let mut inputs = [Input::default(); 2];
-        let mut ask = held(Scancode::D);
+        let mut inputs = [Input::default(); MOST];
+        let mut asks = [false; MOST];
         for (id, pad) in pads.iter() {
             let button = |b| i16::from(pad.button(b));
             let dpad = dir8(
                 (button(Button::DPadRight) - button(Button::DPadLeft)) * i16::MAX,
                 (button(Button::DPadDown) - button(Button::DPadUp)) * i16::MAX,
             );
-            let input = &mut inputs[game.seats.owner(Device::Pad(id))];
+            let owner = game.seats.owner(Device::Pad(id));
+            let input = &mut inputs[owner];
             input.walk = input.walk.or(dpad).or_else(|| dir8(pad.axis(Axis::LeftX), pad.axis(Axis::LeftY)));
             input.aim = input.aim.or_else(|| dir8(pad.axis(Axis::RightX), pad.axis(Axis::RightY)));
             input.fire |= pad.button(Button::South) || pad.axis(Axis::TriggerRight) > TRIGGER;
             input.lock |= pad.button(Button::LeftShoulder) || pad.axis(Axis::TriggerLeft) > TRIGGER;
             input.special |= pad.button(Button::East);
             input.switch |= pad.button(Button::West);
-            ask |= pad.button(Button::RightShoulder);
+            asks[owner] |= pad.button(Button::RightShoulder);
         }
-        let input = &mut inputs[game.seats.owner(Device::Keyboard)];
+        let owner = game.seats.owner(Device::Keyboard);
+        let input = &mut inputs[owner];
         input.walk = input.walk.or_else(|| {
             dir8(
                 (axis(Scancode::Right) - axis(Scancode::Left)) * i16::MAX,
@@ -237,6 +245,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             input.lock |= held(Scancode::X);
             input.special |= held(Scancode::A);
             input.switch |= held(Scancode::S);
+            asks[owner] |= held(Scancode::D);
         }
 
         // Fixed-rate movement; drop time lost to a stall instead of catching up.
@@ -245,7 +254,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         last = now;
         while owed >= TICK {
             owed -= TICK;
-            game.tick(&inputs, ask)?;
+            game.tick(&inputs, &asks)?;
         }
         let window = canvas.output_size()?;
         let fit = game.draw(window, &mut frame);

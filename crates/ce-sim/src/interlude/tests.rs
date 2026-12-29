@@ -13,7 +13,7 @@ const ALONE: [Control; 2] = [Control::Human, Control::Partner];
 fn start(treasure: u32, made: [u32; 2], controls: [Control; 2], shop: bool) -> Interlude {
     let kits = [kit(&[Ability::Bomb, Ability::Map, Ability::Shield]), kit(&[Ability::Molotov, Ability::AirBurst])];
     let party = Party { treasure, ..Party::of([&kits[0], &kits[1]], 3) };
-    Interlude::new(party, made, kits, controls, shop, PRICES)
+    Interlude::new(party, made.into(), kits.to_vec(), controls.into(), shop, PRICES)
 }
 
 /// Presses and lets go.
@@ -242,7 +242,7 @@ fn deeds_are_counted_for_whoever_did_them() {
     let it = Interlude::after(&w, 'B', PRICES);
     let (tally, to_do) = it.tally();
     assert_eq!((tally[0], tally[1], to_do), ([1, 0, 0, 0, 0, 0], [0, 0, 1, 0, 0, 0], [2, 0, 1, 0, 0, 0]));
-    assert_eq!((it.made(), it.treasure()), ([w.players()[0].score, 75], 5));
+    assert_eq!((it.made(), it.treasure()), ([w.players()[0].score, 75].into(), 5));
 }
 
 #[test]

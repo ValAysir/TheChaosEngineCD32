@@ -4,13 +4,14 @@ use crate::compose::{self, Drawn, Frame};
 use crate::effects::Pool;
 use crate::hud::{self, Rest, Status};
 use crate::screens;
+use crate::three::Three;
 use ce_data::contents::Contents;
 use ce_data::gfx::{Image, Sprite, Tile};
 use ce_data::level::Level;
 use ce_data::panel::Panel;
 use ce_data::{GameData, Palette, CHARACTERS};
 use ce_data::shop::Art;
-use ce_sim::{Levels, Start, Control, Interlude, Kit, Party, World};
+use ce_sim::{Few, Levels, Start, Control, Interlude, Kit, Party, World};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -70,10 +71,10 @@ impl Levels for Library {
 /// Everything shown for the current level and characters.
 pub struct Scene {
     pub letter: u8,
-    pub characters: [usize; 2],
+    pub characters: Few<usize>,
     pub level: Level,
     pub tiles: Vec<Tile>,
-    pub looks: [Look; 2],
+    pub looks: Vec<Look>,
     pub contents: Contents,
     pub nodes: Vec<Image>,
     pub pool: Pool,
@@ -86,7 +87,7 @@ pub struct Scene {
 }
 
 impl Scene {
-    pub fn load(data: &GameData, letter: u8, characters: [usize; 2]) -> Result<Scene, Box<dyn std::error::Error>> {
+    pub fn load(data: &GameData, letter: u8, characters: Few<usize>) -> Result<Scene, Box<dyn std::error::Error>> {
         let look = |character: usize| -> Result<Look, Box<dyn std::error::Error>> {
             let name = CHARACTERS[character];
             let sprites = data.sprites(name)?;
@@ -107,7 +108,7 @@ impl Scene {
                 },
             })
         };
-        let looks = [look(characters[0])?, look(characters[1])?];
+        let looks = characters.iter().map(|&c| look(c)).collect::<Result<Vec<Look>, _>>()?;
         let level = data.level(letter as char)?;
         let contents = data.contents(letter as char)?;
         let nodes = data.nodes()?;
@@ -147,11 +148,13 @@ impl Scene {
         })
     }
 
-    /// A new world, with both characters coming in by this entrance.
+    /// A new world, with all the characters coming in by this entrance.
     pub fn world(&self, entrance: usize, party: Party) -> World {
         let mut world = World::open(&self.level, self.letter as char, self.contents.clone(), entrance);
-        // The second character is always there; the computer has it until someone joins.
-        world.add_player(Control::Partner);
+        // The others are always there; the computer has them until someone joins.
+        for _ in 1..self.characters.len() {
+            world.add_player(Control::Partner);
+        }
         world.set_party(party);
         for (i, look) in self.looks.iter().enumerate() {
             world.set_kit(i, look.kit.clone());
@@ -211,9 +214,9 @@ impl Scene {
     }
 
     /// The whole picture except for signs over it; a level is shown in this size.
-    pub fn draw(&self, world: &World, art: &Art, between: Option<&Interlude>, ticks: u32, size: (usize, usize), frame: &mut Frame) {
+    pub fn draw(&self, world: &World, art: &Art, three: &Three, between: Option<&Interlude>, ticks: u32, size: (usize, usize), frame: &mut Frame) {
         if let Some(it) = between {
-            screens::draw(art, it, self.characters, frame);
+            screens::draw(art, three, it, &self.characters, frame);
             return;
         }
         frame.clear(size);
@@ -226,13 +229,18 @@ impl Scene {
             compose::frame(cells, &self.tiles, &self.tile_pal, view, &mut drawn, frame);
             screens::flash(world.flash(), frame);
         }
+        // Which of two an order would go to; with one there is no question.
+        let computers = world.players().iter().filter(|p| p.control == Control::Partner && p.standing()).count();
+        let person = world.players().iter().position(|p| p.control == Control::Human).unwrap_or(0);
+        let ordered = world.ordered(person).filter(|_| computers > 1);
         let who: Vec<Status> = world
             .players()
             .iter()
-            .zip(self.characters)
+            .zip(self.characters.iter())
             .enumerate()
-            .map(|(i, (p, character))| Status {
+            .map(|(i, (p, &character))| Status {
                 character,
+                ordered: ordered == Some(i),
                 lives: p.lives,
                 score: p.score,
                 special: p.special,

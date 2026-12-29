@@ -7,6 +7,7 @@ mod bullet;
 mod chance;
 mod den;
 mod dir;
+mod few;
 pub mod interlude;
 pub mod hire;
 mod map;
@@ -31,6 +32,7 @@ pub use ability::{Gadget, GadgetKind};
 pub use actor::Actor;
 pub use bullet::{Bullet, Look, Pictures};
 pub use dir::Dir8;
+pub use few::{Few, MOST};
 pub use hire::Hire;
 pub use interlude::Interlude;
 pub use sight::{Sight, SightKind};
@@ -230,8 +232,8 @@ impl World {
     pub fn set_party(&mut self, party: Party) {
         self.brought = party;
         self.treasure = party.treasure;
-        for (player, member) in self.players.iter_mut().zip(party.members) {
-            *player = Player::new(player.body.clone(), player.control, member);
+        for (player, member) in self.players.iter_mut().zip(party.members.iter()) {
+            *player = Player::new(player.body.clone(), player.control, *member);
         }
     }
 
@@ -353,10 +355,10 @@ impl World {
         };
         let lead = self.players[lead].body.clone();
         let area = self.map.walkable(BTreeSet::from([lead.cell()]));
-        for p in self.players.iter_mut().filter(|p| p.standing()) {
-            if !area.contains(&p.body.cell()) {
-                p.body = player::beside(&self.map, &lead);
-                p.away = 0;
+        for i in 0..self.players.len() {
+            if self.players[i].standing() && !area.contains(&self.players[i].body.cell()) {
+                self.players[i].body = self.beside(&lead, i);
+                self.players[i].away = 0;
             }
         }
     }
@@ -592,10 +594,10 @@ impl World {
             }
             Effect::Bring => {
                 let here = player.body.clone();
-                for (j, p) in self.players.iter_mut().enumerate() {
-                    if j != i && p.standing() {
-                        p.body = player::beside(&self.map, &here);
-                        p.away = 0;
+                for j in (0..self.players.len()).filter(|&j| j != i) {
+                    if self.players[j].standing() {
+                        self.players[j].body = self.beside(&here, j);
+                        self.players[j].away = 0;
                     }
                 }
             }
@@ -611,10 +613,12 @@ impl World {
         self.map.settle(&mut near);
         let mut taken = self.players.iter().any(Player::standing);
         let mut returned = Vec::new();
-        for p in &mut self.players {
+        for i in 0..self.players.len() {
+            let p = &self.players[i];
             if p.out && p.lives > 0 {
-                *p = p.back_at(if taken { player::beside(&self.map, &near) } else { near.clone() });
-                near = p.body.clone();
+                let back = p.back_at(if taken { self.beside(&near, i) } else { near.clone() });
+                near = back.body.clone();
+                self.players[i] = back;
                 taken = true;
                 returned.push(near.centre());
             }
@@ -682,11 +686,12 @@ impl World {
         let mut first = Actor::new(&self.map, self.scenery.start(entrance));
         self.map.settle(&mut first);
         self.back = first.clone();
-        for (n, p) in self.players.iter_mut().filter(|p| p.standing()).enumerate() {
-            let facing = p.body.facing;
-            p.body = Actor { facing, ..if n == 0 { first.clone() } else { player::beside(&self.map, &first) } };
-            p.away = 0;
-            first = p.body.clone();
+        let coming: Vec<usize> = (0..self.players.len()).filter(|&i| self.players[i].standing()).collect();
+        for (n, i) in coming.into_iter().enumerate() {
+            let facing = self.players[i].body.facing;
+            let body = Actor { facing, ..if n == 0 { first.clone() } else { self.beside(&first, i) } };
+            first = body.clone();
+            (self.players[i].body, self.players[i].away) = (body, 0);
         }
         self.bullets.clear();
         self.gadgets.retain(|g| matches!(g.kind, GadgetKind::Mine | GadgetKind::Seeker));
@@ -702,11 +707,13 @@ impl World {
 
     /// Adds a player beside the first one still standing; `None` when the game is full.
     pub fn add_player(&mut self, control: Control) -> Option<usize> {
-        if self.players.len() >= tuning::MAX_PLAYERS {
+        if self.players.len() >= MOST {
             return None;
         }
-        let other = self.anchor(None).unwrap_or(&self.players[0]);
-        let body = player::beside(&self.map, &other.body);
+        // A third one goes beside the second, who is beside the first.
+        let last = self.players.last().filter(|p| self.players.len() > 1 && p.standing());
+        let other = last.or(self.anchor(None)).unwrap_or(&self.players[0]);
+        let body = self.beside(&other.body, self.players.len());
         let member = self.brought.members.get(self.players.len()).copied().unwrap_or_else(|| Party::default().members[0]);
         self.players.push(Player::new(body, control, member));
         Some(self.players.len() - 1)
@@ -906,6 +913,24 @@ impl World {
         true
     }
 
+    /// A place for player `i` next to somebody. With three, one where nobody else stands, if
+    /// there is any.
+    fn beside(&self, other: &Actor, i: usize) -> Actor {
+        let plain = player::beside(&self.map, other);
+        if self.players.len().max(i + 1) < 3 {
+            return plain;
+        }
+        let taken: Vec<&Actor> = self.players.iter().enumerate().filter(|&(j, p)| j != i && p.standing()).map(|(_, p)| &p.body).collect();
+        let free = |a: &Actor| taken.iter().all(|t| (t.x - a.x).abs().max((t.y - a.y).abs()) >= tuning::BESIDE / 2);
+        let near = [1, 2].into_iter().flat_map(|far| Dir8::ALL.map(|dir| (dir, far * tuning::BESIDE)));
+        let walked = near.map(|(dir, far)| {
+            let mut body = Actor { walking_ticks: 0, ..other.clone() };
+            body.walk(&self.map, dir, far);
+            body
+        });
+        std::iter::once(plain.clone()).chain(walked).find(free).unwrap_or(plain)
+    }
+
     /// Brings a newcomer within a screen of the others.
     fn gather(&mut self, i: usize) {
         let here = (self.players[i].body.x, self.players[i].body.y);
@@ -914,7 +939,7 @@ impl World {
         };
         let there = (other.body.x, other.body.y);
         if !view::keeps_together(there, here, there) {
-            self.players[i].body = player::beside(&self.map, &other.body);
+            self.players[i].body = self.beside(&other.body, i);
         }
     }
 
@@ -1025,7 +1050,7 @@ impl World {
             self.players[i].away += 1;
             if self.players[i].away >= tuning::LOST_TICKS {
                 if let Some(other) = self.anchor(Some(i)) {
-                    let body = player::beside(&self.map, &other.body);
+                    let body = self.beside(&other.body, i);
                     self.players[i].body = body;
                     self.players[i].away = 0;
                 }
@@ -1109,11 +1134,12 @@ impl World {
         let mut first = Actor::new(&self.map, self.start);
         self.map.settle(&mut first);
         self.back = first.clone();
-        for (i, player) in self.players.iter_mut().enumerate() {
-            let body = if i == 0 { first.clone() } else { player::beside(&self.map, &first) };
+        for i in 0..self.players.len() {
+            let body = if i == 0 { first.clone() } else { self.beside(&first, i) };
+            first = body.clone();
+            let player = &self.players[i];
             let member = self.brought.members.get(i).copied().unwrap_or(player.member());
-            *player = Player { immune: tuning::RETURN_GRACE, ..Player::new(body, player.control, member) };
-            first = player.body.clone();
+            self.players[i] = Player { immune: tuning::RETURN_GRACE, ..Player::new(body, player.control, member) };
         }
         self.monsters.clone_from(&self.spawned);
         self.fill_dens();
@@ -1189,5 +1215,7 @@ mod tests_noise;
 mod tests_party;
 #[cfg(test)]
 mod tests_real;
+#[cfg(test)]
+mod tests_three;
 #[cfg(test)]
 mod tests_run;

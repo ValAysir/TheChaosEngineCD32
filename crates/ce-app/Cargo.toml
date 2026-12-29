@@ -12,6 +12,7 @@ postcard = { version = "1", features = ["use-std"] }
 serde = { version = "1", features = ["derive"] }
 ce-net = { path = "../ce-net" }
 getrandom = "0.3"
+png = "0.18.1"
 
 [dev-dependencies]
 ce-server = { path = "../ce-server" }

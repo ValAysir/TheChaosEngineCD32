@@ -52,7 +52,7 @@ impl Deal {
             return Err(OTHER_DATA);
         }
         let delay = delay.parse().ok().filter(|d| (1..=6).contains(d)).ok_or(NOT_UNDERSTOOD)?;
-        let save = if save.is_empty() { None } else { Some(<Save as Text>::read(save).ok_or(NOT_UNDERSTOOD)?) };
+        let save = if save.is_empty() { None } else { Some(<Save as Text>::read(save).filter(|s| s.characters.len() == 2).ok_or(NOT_UNDERSTOOD)?) };
         Ok(Deal { delay, save })
     }
 }
@@ -206,7 +206,7 @@ mod tests {
     #[test]
     fn a_deal_is_understood_or_refused() {
         let kit = Kit { stamina: 60, ..Kit::default() };
-        let save = Save { level: 'C', entrance: 1, characters: [2, 3], party: Party::of([&kit, &kit], 3) };
+        let save = Save { level: 'C', entrance: 1, characters: [2, 3].into(), party: Party::of([&kit, &kit], 3) };
         for save in [None, Some(save)] {
             let deal = Deal { delay: 2, save };
             let text = deal.write(&SAME);

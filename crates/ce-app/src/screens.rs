@@ -1,6 +1,7 @@
 //! The screens between levels, and the map of a whole level.
 
 use crate::compose::{set, Frame, LOW, WIDTH};
+use crate::three::Three;
 use ce_data::contents::{Contents, When};
 use ce_data::gfx::{Image, Tile};
 use ce_data::shop::{Ability, Art};
@@ -14,8 +15,8 @@ const GLYPH: i32 = 8;
 /// Ticks for which the bonus screen counts up.
 const COUNTING: u32 = 40;
 
-/// Draws one of these screens; `characters` are the numbers of the two that are played.
-pub fn draw(art: &Art, it: &Interlude, characters: [usize; 2], out: &mut Frame) {
+/// Draws one of these screens; `characters` are the numbers of those that are played.
+pub fn draw(art: &Art, three: &Three, it: &Interlude, characters: &[usize], out: &mut Frame) {
     out.clear((WIDTH, LOW));
     let colours = match it.phase() {
         Phase::Bonus | Phase::Done => &art.bonus_colours,
@@ -24,10 +25,50 @@ pub fn draw(art: &Art, it: &Interlude, characters: [usize; 2], out: &mut Frame) 
     };
     let mut page = Page { art, colours, out };
     match it.phase() {
-        Phase::Bonus | Phase::Done => page.bonus(it, characters),
+        Phase::Bonus | Phase::Done => page.bonus(it, characters, three),
         Phase::Revive(i) => page.revive(it, i, characters),
         Phase::Shop(i) => page.shop(it, i, characters),
     }
+}
+
+/// Where the summary has what one character did: left of the column and of the face, and where
+/// the part in a hundred and the money are.
+struct Column {
+    face: i32,
+    column: i32,
+    part: (i32, i32),
+    money: (i32, i32),
+}
+
+const FOR_TWO: [Column; 2] = [
+    Column { face: 200, column: 196, part: (196, 152), money: (196, 178) },
+    Column { face: 272, column: 276, part: (282, 152), money: (276, 178) },
+];
+/// On the picture for three.
+const FOR_THREE: [Column; 3] = [
+    Column { face: 191, column: 190, part: (196, 152), money: (196, 178) },
+    Column { face: 234, column: 235, part: (240, 150), money: (236, 189) },
+    Column { face: 277, column: 280, part: (284, 152), money: (276, 178) },
+];
+/// The third one between the others, on the picture for two.
+const SQUEEZED: [Column; 3] = [
+    Column { face: 200, column: 196, part: (196, 152), money: (196, 178) },
+    Column { face: 236, column: 236, part: (241, 148), money: (236, 189) },
+    Column { face: 272, column: 276, part: (282, 152), money: (276, 178) },
+];
+
+/// How large each share is, so that all of them make a hundred.
+fn percent(shares: &[u32]) -> Vec<u32> {
+    let all: u64 = shares.iter().map(|&s| u64::from(s)).sum();
+    let mut left = 100;
+    let count = shares.len();
+    let part = |(i, &share): (usize, &u32)| {
+        let own = (u64::from(share) * 100).checked_div(all).unwrap_or(100 / count.max(1) as u64) as u32;
+        let own = if i + 1 == count { left } else { own };
+        left -= own;
+        own
+    };
+    shares.iter().enumerate().map(part).collect()
 }
 
 struct Page<'a> {
@@ -82,34 +123,42 @@ impl Page<'_> {
         }
     }
 
-    fn bonus(&mut self, it: &Interlude, characters: [usize; 2]) {
+    fn bonus(&mut self, it: &Interlude, characters: &[usize], three: &Three) {
         let art = self.art;
-        self.put(&art.bonus, 0, 0);
+        let own = three.summary.as_ref().filter(|_| characters.len() > 2);
+        match own {
+            Some(picture) => picture.draw(0, self.out),
+            None => self.put(&art.bonus, 0, 0),
+        }
+        let places = match (characters.len(), own) {
+            (0..=2, _) => &FOR_TWO[..],
+            (_, Some(_)) => &FOR_THREE[..],
+            (_, None) => &SQUEEZED[..],
+        };
         let shown = |n: u32| (u64::from(n) * u64::from(u32::from(it.ticks()).min(COUNTING)) / u64::from(COUNTING)) as u32;
         let (tally, to_do) = it.tally();
         for n in 0..6 {
             let (x, y) = (2 * n as i32, 36 + 24 * n as i32 + (n as i32 + 1) / 3);
-            let all = u32::from(tally[0][n]) + u32::from(tally[1][n]);
+            let all: u32 = tally.iter().map(|t| u32::from(t[n])).sum();
             self.number(to_do[n].into(), 4, 14 + x, y);
             self.number(shown(all), 4, 112 + x, y);
             self.bar(&art.bonus_bars, (shown(all), 0, to_do[n].into()), 55 + x, y);
-            for (i, x) in [196, 276].into_iter().enumerate() {
-                self.number(shown(tally[i][n].into()), 4, x, 56 + 16 * n as i32);
+            for (done, place) in tally.iter().zip(places) {
+                self.number(shown(done[n].into()), 4, place.column, 56 + 16 * n as i32);
             }
         }
         let sum = |all: &[u16; 6]| all.iter().map(|&n| u32::from(n)).sum::<u32>();
-        let (did, whole) = (sum(&tally[0]) + sum(&tally[1]), sum(&to_do));
+        let (did, whole) = (tally.iter().map(sum).sum::<u32>(), sum(&to_do));
         self.bar(&art.bonus_bars, (shown(did), 0, whole), 68, 181);
         self.number(shown((did * 100).checked_div(whole).unwrap_or(0)), 3, 138, 180);
         // Whose share is how large.
         let shares = it.shares();
-        let part = (u64::from(shares[0]) * 100).checked_div(u64::from(it.treasure())).unwrap_or(50) as u32;
-        self.number(shown(part), 3, 196, 152);
-        self.number(shown(100 - part), 3, 282, 152);
-        self.bar(&art.bonus_bars, (part, 100, 100), 229, 163);
-        for (i, x) in [196, 276].into_iter().enumerate() {
-            self.number(shown(shares[i]), 4, x, 178);
-            self.put(&art.faces[characters[i]], 200 + 72 * i as i32, 9);
+        let parts = percent(&shares);
+        self.bar(&art.bonus_bars, (parts[0], parts[0] + parts[1], 100), 229, 163);
+        for (i, place) in places.iter().enumerate().take(characters.len()) {
+            self.number(shown(parts[i]), 3, place.part.0, place.part.1);
+            self.number(shown(shares[i]), 4, place.money.0, place.money.1);
+            self.put(&art.faces[characters[i]], place.face, 9);
         }
     }
 
@@ -132,16 +181,19 @@ impl Page<'_> {
         }
     }
 
-    fn shop(&mut self, it: &Interlude, i: usize, characters: [usize; 2]) {
+    fn shop(&mut self, it: &Interlude, i: usize, characters: &[usize]) {
         let art = self.art;
         self.put(&art.shop, 0, 0);
         self.character(it.member(i), it.kit(i), characters[i]);
         self.number(it.member(i).skill.into(), 2, 8, 12);
         self.number(it.member(i).money, 6, 18, 125);
+        // There is room for two: the third comes with the one before.
+        let first = i.saturating_sub(1);
         for (n, x) in [224, 272].into_iter().enumerate() {
-            self.put(&art.faces[characters[n]], x, 15);
+            self.put(&art.faces[characters[first + n]], x, 15);
         }
-        self.put(&art.lamps[2 * i], [208, 257][i], 47);
+        let turn = i - first;
+        self.put(&art.lamps[2 * turn], [208, 257][turn], 47);
         self.number(it.member(i).lives.into(), 2, 247, 127);
         let abilities = &it.kit(i).abilities;
         for (n, ability) in abilities.iter().enumerate().filter(|&(n, _)| !it.member(i).owns(n)) {
@@ -197,12 +249,15 @@ impl Page<'_> {
         }, 106);
     }
 
-    fn revive(&mut self, it: &Interlude, i: usize, characters: [usize; 2]) {
+    fn revive(&mut self, it: &Interlude, i: usize, characters: &[usize]) {
         let art = self.art;
         self.put(&art.dead, 0, 0);
-        self.character(it.member(1 - i), it.kit(1 - i), characters[1 - i]);
-        self.number(it.member(1 - i).skill.into(), 2, 8, 12);
-        self.number(it.member(1 - i).money, 6, 18, 125);
+        // Whoever has most of the money, of those who go on.
+        let payer = (0..it.count()).filter(|&n| n != i && it.member(n).lives > 0).max_by_key(|&n| (it.member(n).money, usize::MAX - n));
+        let payer = payer.unwrap_or(i);
+        self.character(it.member(payer), it.kit(payer), characters[payer]);
+        self.number(it.member(payer).skill.into(), 2, 8, 12);
+        self.number(it.member(payer).money, 6, 18, 125);
         self.put(&art.portraits[characters[i]], 255, 31);
         self.number(it.life_price().into(), 4, 224, 149);
         // Lamps by "yes" and "no".
@@ -220,12 +275,16 @@ const BELOW: i32 = 42;
 pub const NAMES: [&str; 6] = ["NAVVIE", "THUG", "MERCENARY", "GENTLEMAN", "BRIGAND", "PREACHER"];
 
 /// The hiring screen.
-pub fn hire(art: &Art, back: &Painting, it: &Hire, kits: &[Kit; 6], lives: u8, out: &mut Frame) {
+pub fn hire(art: &Art, three: &Three, back: &Painting, it: &Hire, kits: &[Kit; 6], lives: u8, out: &mut Frame) {
     out.clear((WIDTH, LOW));
     let mut page = Page { art, colours: &back.colours, out };
     page.put(&back.image, 0, 0);
-    let full = it.picks().len() == 2;
-    let shown = if full { it.picks()[1] } else { it.cursor() };
+    let own = three.hire.as_ref().filter(|_| it.count() > 2);
+    if let Some(picture) = own {
+        picture.draw(WIDTH as i32 / 2, page.out);
+    }
+    let full = it.full();
+    let shown = it.picks().last().copied().filter(|_| full).unwrap_or(it.cursor());
     page.character(&kits[shown].member(lives), &kits[shown], shown);
     page.words(NAMES[shown], 83);
     for (n, face) in art.faces.iter().enumerate().filter(|(n, _)| !it.picks().contains(n)) {
@@ -235,7 +294,12 @@ pub fn hire(art: &Art, back: &Painting, it: &Hire, kits: &[Kit; 6], lives: u8, o
             page.put(&art.small_lamps[0], 165 + x, 101 + y);
         }
     }
-    for (&pick, x) in it.picks().iter().zip([192, 264]) {
+    let places = match (it.count(), own) {
+        (0..=2, _) => [192, 264, 0],
+        (_, Some(_)) => [181, 224, 267],
+        (_, None) => [192, 228, 264],
+    };
+    for (&pick, x) in it.picks().iter().zip(places) {
         page.put(&art.faces[pick], x, 9);
     }
     if full {
@@ -328,6 +392,15 @@ pub fn flash(left: u8, out: &mut Frame) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parts_make_a_hundred() {
+        assert_eq!(percent(&[1, 1, 1]), [33, 33, 34]);
+        assert_eq!(percent(&[0, 0, 0]), [33, 33, 34]);
+        assert_eq!(percent(&[0, 0]), [50, 50]);
+        assert_eq!(percent(&[3, 1]), [75, 25]);
+        assert_eq!(percent(&[u32::MAX, u32::MAX, 0]), [50, 50, 0]);
+    }
 
     #[test]
     fn tint_is_half_way() {

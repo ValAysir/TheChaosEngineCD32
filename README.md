@@ -31,7 +31,7 @@ Saves and options are small text files in your own application data folder
 | Use your special ability | B | A |
 | Make the next ability ready | X | S |
 | Computer partner's ability | tap the right shoulder; hold it and press X for his next one | tap D; hold it and press S |
-| Join or leave as player 2 | Start on a second controller | Enter (when player 1 has a controller) |
+| Join or leave as player 2 or 3 | Start on another controller | Enter (when player 1 has a controller) |
 | Pause menu | Start on player 1's controller, or Back | P, Esc or R |
 | Skip to another level | | `[` `]` |
 | End this level, as if you had left it | | F2 |
@@ -39,6 +39,14 @@ Saves and options are small text files in your own application data folder
 | Full screen | | F11 |
 | Sound off and on | | M |
 | Menus: choose, go back | A or Start, B | Z or Enter, Esc |
+
+A new game is for two characters or three; the computer plays those that nobody has joined
+for, and people can come and go at any time. With three, each still gets as much treasure as in
+a game of two, and dens may send half as many more monsters. If the computer has two of them,
+your orders go to the one nearer to you who has special power; a green lamp over his face shows
+which. The screens for three (`character-selection-right-160x200 3rd Character.png` and
+`level-summary 3rd Character.png`) are looked for in `Screens` or `Screens/2-blank` beside the
+folder with the game files; without them the originals are used.
 
 A new game takes the first free of three places; with none free it asks which one to
 replace. Every level is saved as it starts, and "Continue" goes on from there. Alone you

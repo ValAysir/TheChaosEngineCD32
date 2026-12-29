@@ -2,16 +2,36 @@
 
 use crate::node::clear_of;
 use crate::path;
-use crate::tuning::{FOLLOW_FAR, FOLLOW_NEAR, LINE_SLACK, SIGHT, TETHER, WALK_SPEED, WISER_SIGHT};
+use crate::tuning::{APART, FOLLOW_BEHIND, FOLLOW_FAR, FOLLOW_NEAR, LINE_SLACK, SIGHT, TETHER, WALK_SPEED, WISER_SIGHT};
 use std::ops::RangeInclusive;
 use crate::{Control, Dir8, Input, World};
 
+/// Directions to try, in eighths of a turn: the wanted one first, the opposite last.
+const TURNS: [usize; 8] = [0, 1, 7, 2, 6, 3, 5, 4];
 /// Things in a wall look out of it: their middle is this far behind its edge at most.
 const IN_WALL: i32 = 24;
 
 /// Sideways offsets at which a shot fired across, or up and down, still lands.
 const ACROSS: RangeInclusive<i32> = -6..=8;
 const DOWN: RangeInclusive<i32> = -7..=8;
+
+impl World {
+    /// Whether this one can do what it is told.
+    pub(crate) fn obeys(&self, i: usize) -> bool {
+        self.players().get(i).is_some_and(|p| p.standing() && p.control == Control::Partner)
+    }
+
+    /// Which of the computer's characters an order from player `by` goes to: the nearest who has
+    /// special power, or the nearest at all.
+    pub fn ordered(&self, by: usize) -> Option<usize> {
+        let (x, y) = self.players().get(by)?.body.centre();
+        (0..self.players().len()).filter(|&i| self.obeys(i)).min_by_key(|&i| {
+            let p = &self.players()[i];
+            let (dx, dy) = (p.body.centre().0 - x, p.body.centre().1 - y);
+            (p.special == 0, dx * dx + dy * dy, i)
+        })
+    }
+}
 
 /// What the partner in seat `player` does this tick.
 pub fn think(world: &World, player: usize) -> Input {
@@ -40,7 +60,15 @@ pub fn think(world: &World, player: usize) -> Input {
         let nodes = world.nodes().iter().filter(|n| !n.active()).map(|n| n.centre());
         targets = nodes.map(|(x, y)| (x - mx, y - my, 0)).filter(|&(dx, dy, wall)| near(dx, dy, wall)).collect();
     }
-    targets.sort_by_key(|&(dx, dy, _)| (dx * dx + dy * dy, dx, dy));
+    // The computer's other characters, as offsets, too.
+    let others: Vec<(usize, (i32, i32))> = (0..players.len())
+        .filter(|&i| i != player && world.obeys(i))
+        .map(|i| (i, players[i].body.centre()))
+        .map(|(i, (x, y))| (i, (x - mx, y - my)))
+        .collect();
+    // What is nearer to one of them is his, unless there is nothing else.
+    let his = |dx: i32, dy: i32| others.iter().any(|&(i, (x, y))| ((dx - x).pow(2) + (dy - y).pow(2), i) < (dx * dx + dy * dy, player));
+    targets.sort_by_key(|&(dx, dy, _)| (his(dx, dy), dx * dx + dy * dy, dx, dy));
     let shot = targets.iter().find_map(|&(dx, dy, wall)| {
         let dir = on_a_line(dx, dy)?;
         clear(world, me.body.height, (mx, my), dir, dx.abs().max(dy.abs()) - wall).then_some(dir)
@@ -55,11 +83,13 @@ pub fn think(world: &World, player: usize) -> Input {
         return input;
     };
     let (dx, dy) = (leader.body.x - me.body.x, leader.body.y - me.body.y);
+    // The second in line keeps further back, so that they do not walk in each other.
+    let behind = if others.iter().any(|&(i, _)| i < player) { FOLLOW_BEHIND } else { 0 };
     // With something to fight it may range further; otherwise it keeps close.
     let slack = match (targets.is_empty(), me.body.walking_ticks > 0) {
         (false, _) => TETHER,
-        (true, true) => FOLLOW_NEAR,
-        (true, false) => FOLLOW_FAR,
+        (true, true) => FOLLOW_NEAR + behind,
+        (true, false) => FOLLOW_FAR + behind,
     };
     if dx * dx + dy * dy > slack * slack {
         input.walk = path::next_step(world.map(), world.nodes(), &me.body, &leader.body);
@@ -73,6 +103,17 @@ pub fn think(world: &World, player: usize) -> Input {
             let moved = (trial.x, trial.y) != (me.body.x, me.body.y);
             (moved && nx * nx + ny * ny <= TETHER * TETHER).then_some(step)
         });
+        // Three get in each other's way: out of another one's shoes, whichever way there is room.
+        let lead = Some((dx, dy)).filter(|_| players.len() > 2);
+        let close = others.iter().filter(|o| o.0 < player).map(|o| o.1).chain(lead).find(|&(x, y)| x.abs().max(y.abs()) < APART);
+        if let Some((x, y)) = close.filter(|_| input.walk.is_none() && targets.is_empty()) {
+            let away = Dir8::toward(-x, -y).unwrap_or(Dir8::W);
+            input.walk = (0..8).map(|n| Dir8::ALL[(away.index() + TURNS[n]) % 8]).find(|&dir| {
+                let mut trial = me.body.clone();
+                trial.walk_while(world.map(), dir, APART, |from, to| clear_of(world.nodes(), from, to));
+                (trial.x - me.body.x).abs().max((trial.y - me.body.y).abs()) >= APART / 2
+            });
+        }
     }
     input
 }

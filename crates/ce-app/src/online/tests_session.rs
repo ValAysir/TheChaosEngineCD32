@@ -48,7 +48,7 @@ fn real() -> (Library, Arc<Stock>) {
 fn at(level: char, stock: &Arc<Stock>, levels: &Library) -> Run {
     let mut party = Party::of([&stock.kits[0], &stock.kits[4]], 9);
     party.treasure = 5000;
-    Run::resume(Start { level, entrance: 0, characters: [0, 4], party }, PEOPLE, true, stock.clone(), levels)
+    Run::resume(Start { level, entrance: 0, characters: [0, 4].into(), party }, PEOPLE, true, stock.clone(), levels)
 }
 
 fn after(level: char, stock: &Arc<Stock>, levels: &Library) -> Run {

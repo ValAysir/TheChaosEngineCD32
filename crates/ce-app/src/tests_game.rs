@@ -41,7 +41,7 @@ impl Player {
 
     fn wait(&mut self, ticks: u32) {
         for t in 0..ticks {
-            self.game.tick(&[NOTHING; 2], false).unwrap();
+            self.game.tick(&[NOTHING; 2], &[]).unwrap();
             if t % 20 == 0 {
                 self.game.draw(DECK, &mut self.frame);
             }
@@ -51,12 +51,13 @@ impl Player {
     /// Lets everything go, then presses this.
     fn press(&mut self, input: Input) {
         self.wait(30);
-        self.game.tick(&[input, NOTHING], false).unwrap();
+        self.game.tick(&[input, NOTHING], &[]).unwrap();
         self.game.draw(DECK, &mut self.frame);
     }
 
     fn hire(&mut self) {
-        for _ in 0..3 {
+        // With the number of characters asked about first.
+        for _ in 0..if self.at() == "menu Count" { 4 } else { 3 } {
             self.press(FIRE);
         }
     }
@@ -104,6 +105,7 @@ fn from_the_story_to_a_saved_game_and_back() {
     p.press(FIRE);
     assert_eq!(p.at(), "menu Main");
     p.shot("f_menu");
+    p.press(FIRE);
     p.press(FIRE);
     assert_eq!(p.at(), "hire");
     p.shot("f_hire0");
@@ -249,17 +251,18 @@ fn a_second_person_joins_while_hiring() {
     p.game.press(Key::Escape);
     p.press(FIRE);
     p.press(FIRE);
+    p.press(FIRE);
     p.game.press(Key::Start(Device::Pad(2), Some(1)));
-    assert!(p.game.seats.two_people());
+    assert!(p.game.seats.any());
     p.press(FIRE);
     p.press(FIRE);
     assert_eq!(p.at(), "hire", "the second pick is not the first player's");
     p.wait(30);
-    p.game.tick(&[NOTHING, FIRE], false).unwrap();
+    p.game.tick(&[NOTHING, FIRE], &[]).unwrap();
     p.press(FIRE);
     assert_eq!(p.at(), "level A");
     p.game.press(Key::Lost(2));
-    assert_eq!((p.at().as_str(), p.game.seats.two_people()), ("level A", false));
+    assert_eq!((p.at().as_str(), p.game.seats.any()), ("level A", false));
 }
 
 #[test]
@@ -293,6 +296,8 @@ fn a_fourth_game_asks_which_to_replace() {
         } else {
             p.press(FIRE);
         }
+        assert_eq!(p.at(), "menu Count");
+        p.press(FIRE);
         if n == 3 {
             assert_eq!(p.at(), "menu Replace");
             p.press(FIRE);
@@ -313,7 +318,7 @@ fn a_fourth_game_asks_which_to_replace() {
 impl Player {
     fn hold(&mut self, input: Input, ticks: u32) {
         for _ in 0..ticks {
-            self.game.tick(&[input, NOTHING], false).unwrap();
+            self.game.tick(&[input, NOTHING], &[]).unwrap();
         }
     }
 
@@ -405,18 +410,18 @@ fn start_and_enter_answer_the_front_screens() {
     for device in [Device::Pad(1), Device::Keyboard] {
         let mut p = Player::new(if device == Device::Keyboard { "enter" } else { "start" });
         let first = (device != Device::Keyboard).then_some(1);
-        for place in ["title", "menu Main", "hire", "hire", "hire", "level A"] {
+        for place in ["title", "menu Main", "menu Count", "hire", "hire", "hire", "level A"] {
             p.game.press(Key::Start(device, first));
             p.wait(20);
             assert_eq!(p.at(), place);
         }
-        assert!(!p.game.seats.two_people());
+        assert!(!p.game.seats.any());
         // In a menu over the game it chooses, and nobody joins by that.
         p.game.press(Key::Pause);
         p.wait(20);
         p.game.press(Key::Start(Device::Pad(2), Some(1)));
         p.wait(3);
-        assert_eq!((p.at().as_str(), p.game.seats.two_people()), ("level A", false));
+        assert_eq!((p.at().as_str(), p.game.seats.any()), ("level A", false));
     }
 }
 
@@ -452,6 +457,7 @@ fn music_goes_with_what_is_shown() {
     p.press(FIRE);
     p.press(BACK);
     assert_eq!((p.at().as_str(), p.said().len()), ("menu Main", 0));
+    p.press(FIRE);
     p.press(FIRE);
     assert_eq!(p.at(), "hire");
     p.wait(1);
@@ -506,7 +512,7 @@ fn effects_and_music_of_a_level() {
     let mut all = Vec::new();
     for t in 0..3000u32 {
         let way = Dir8::ALL[(t / 90 * 3 % 8) as usize];
-        p.game.tick(&[Input { walk: Some(way), fire: true, ..NOTHING }, NOTHING], false).unwrap();
+        p.game.tick(&[Input { walk: Some(way), fire: true, ..NOTHING }, NOTHING], &[]).unwrap();
         all.extend(p.said());
         if p.at() != "level A" {
             break;
@@ -565,14 +571,14 @@ fn a_held_direction_runs_through_the_volumes() {
     p.press(DOWN);
     p.wait(20);
     for _ in 0..70 {
-        p.game.tick(&[Input { walk: Some(Dir8::W), ..NOTHING }, NOTHING], false).unwrap();
+        p.game.tick(&[Input { walk: Some(Dir8::W), ..NOTHING }, NOTHING], &[]).unwrap();
     }
     assert_eq!(p.game.options.music, 0);
     // And quick taps all count.
     for _ in 0..4 {
         p.wait(3);
         for _ in 0..3 {
-            p.game.tick(&[Input { walk: Some(Dir8::E), ..NOTHING }, NOTHING], false).unwrap();
+            p.game.tick(&[Input { walk: Some(Dir8::E), ..NOTHING }, NOTHING], &[]).unwrap();
         }
     }
     assert_eq!(p.game.options.music, 4);
@@ -602,10 +608,12 @@ fn a_level_has_the_shape_that_is_chosen() {
     // Menus and what comes before a level fill the smaller screen.
     assert_eq!(at_deck(&mut p), (320, 200));
     p.press(FIRE);
+    p.shot("w_count");
+    p.press(FIRE);
     assert_eq!(p.at(), "hire");
     p.shot("w_hire");
     p.wait(30);
-    p.game.tick(&[Input { switch: true, ..NOTHING }, NOTHING], false).unwrap();
+    p.game.tick(&[Input { switch: true, ..NOTHING }, NOTHING], &[]).unwrap();
     p.shot("w_about");
     p.hire();
     p.wait(20);
@@ -630,7 +638,7 @@ fn a_level_has_the_shape_that_is_chosen() {
     p.game.press(Key::Mute);
     p.game.press(Key::Skip(1));
     for t in 0..700 {
-        p.game.tick(&[Input { walk: Some(if t / 40 % 2 == 0 { Dir8::N } else { Dir8::NE }), ..FIRE }, NOTHING], false).unwrap();
+        p.game.tick(&[Input { walk: Some(if t / 40 % 2 == 0 { Dir8::N } else { Dir8::NE }), ..FIRE }, NOTHING], &[]).unwrap();
     }
     p.shot("w_level_deck");
     p.game.draw(monitor, &mut p.frame);
@@ -644,4 +652,65 @@ fn a_level_has_the_shape_that_is_chosen() {
     p.press(FIRE);
     p.wait(20);
     p.shot("w_shop");
+}
+
+/// With the pictures for three beside the game files, if CHAOS_SCREENS says where they are.
+#[test]
+#[ignore]
+fn three_people_come_and_go() {
+    let mut p = Player::new("three");
+    if let Some(dir) = std::env::var_os("CHAOS_SCREENS") {
+        p.game.three = crate::three::Three::find(&PathBuf::from(dir).join("data"));
+        assert!(p.game.three.hire.is_some() && p.game.three.summary.is_some());
+    }
+    p.game.press(Key::Escape);
+    p.press(FIRE);
+    p.press(FIRE);
+    p.press(DOWN);
+    p.press(FIRE);
+    assert_eq!(p.at(), "hire");
+    p.shot("t_hire0");
+    p.game.press(Key::Start(Device::Pad(2), Some(1)));
+    p.press(FIRE);
+    p.wait(30);
+    p.game.tick(&[NOTHING, FIRE], &[]).unwrap();
+    p.shot("t_hire2");
+    // The first one picks for the computer, and begins.
+    p.press(FIRE);
+    p.shot("t_hire3");
+    assert_eq!(p.at(), "hire");
+    p.press(FIRE);
+    assert_eq!(p.at(), "level A");
+    let people = |p: &Player| p.game.controls().iter().filter(|c| **c == ce_sim::Control::Human).count();
+    assert_eq!((people(&p), p.game.players().len()), (2, 3));
+    p.wait(60);
+    p.shot("t_level");
+    p.game.press(Key::Start(Device::Keyboard, Some(1)));
+    assert_eq!(people(&p), 3);
+    p.game.press(Key::Lost(2));
+    assert_eq!((people(&p), p.game.seats.owner(Device::Keyboard)), (2, 2));
+    p.game.press(Key::Start(Device::Keyboard, Some(1)));
+    assert_eq!(people(&p), 1);
+    p.wait(100);
+    p.shot("t_level_alone");
+    p.game.press(Key::Skip(1));
+    p.wait(60);
+    p.game.press(Key::Finish);
+    p.wait(80);
+    p.shot("t_bonus");
+    for turn in 0..3 {
+        p.press(if turn == 0 { FIRE } else { BACK });
+        assert_eq!(p.game.shopping().map(|s| s.0), Some(turn));
+        p.shot(&format!("t_shop{turn}"));
+    }
+    p.press(BACK);
+    assert_eq!(p.at(), "level C");
+    // It was the shop that ended, so this level is kept, for three.
+    p.game = Player::open(&p.dir);
+    p.game.press(Key::Escape);
+    p.press(FIRE);
+    p.press(FIRE);
+    p.shot("t_load");
+    p.press(FIRE);
+    assert_eq!((p.at().as_str(), p.game.players().len()), ("level C", 3));
 }

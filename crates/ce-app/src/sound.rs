@@ -263,7 +263,7 @@ impl Sound {
     }
 
     /// What made a noise in this tick, and which characters are playing.
-    pub fn hear(&mut self, noises: &[Noise], characters: [usize; 2]) {
+    pub fn hear(&mut self, noises: &[Noise], characters: &[usize]) {
         for &noise in noises {
             let listed = |list: &[u8], n: usize| list.get(n).copied().unwrap_or(0);
             let n = match noise {
@@ -351,17 +351,17 @@ mod tests {
             let world = world_of(letter);
             let shots: Vec<u8> = (0..45).filter(|&kind| {
                 while orders.try_recv().is_ok() {}
-                sound.hear(&[Noise::Shot(kind)], [0, 1]);
+                sound.hear(&[Noise::Shot(kind)], &[0, 1]);
                 orders.try_recv().is_ok()
             }).collect();
             let all = if world < 2 { vec![12, 13, 14, 15, 19, 25, 30] } else { vec![12, 14, 15, 25, 30] };
             assert_eq!(shots, all, "{world}");
-            sound.hear(&[Noise::Fuse], [0, 1]);
+            sound.hear(&[Noise::Fuse], &[0, 1]);
             let Ok(Order::Effect(fuse)) = orders.try_recv() else { panic!("no fuse") };
             let ticks = fuse.clip.len() as u32 * 50 / RATE;
             assert!((30..=u32::from(tuning::FUSE) + 1).contains(&ticks), "{ticks}");
             for noise in [Noise::Struck, Noise::Clang, Noise::Small, Noise::Middle, Noise::Large, Noise::Node, Noise::Exits, Noise::Coin, Noise::Down(0), Noise::Over, Noise::Hurt(1)] {
-                sound.hear(&[noise], [0, 1]);
+                sound.hear(&[noise], &[0, 1]);
                 let Ok(Order::Effect(effect)) = orders.try_recv() else { panic!("{noise:?} is silent in world {world}") };
                 assert!(effect.clip.len() < 5 * RATE as usize, "{noise:?}");
             }

@@ -1,4 +1,4 @@
-use crate::tuning;
+use crate::{tuning, Few};
 use ce_data::shop::{Ability, Growth};
 use ce_data::weapons::Volley;
 
@@ -25,10 +25,10 @@ pub struct Member {
     pub money: u32,
 }
 
-/// Both characters, and the treasure they share until the level is over.
+/// The characters, and the treasure they share until the level is over.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Party {
-    pub members: [Member; 2],
+    pub members: Few<Member>,
     pub treasure: u32,
 }
 
@@ -111,16 +111,17 @@ impl Member {
 }
 
 impl Party {
-    pub fn new(stamina: [u8; 2], lives: u8) -> Party {
-        Party { members: stamina.map(|stamina| Member::plain(stamina, lives)), treasure: 0 }
+    pub fn new(stamina: impl Into<Few<u8>>, lives: u8) -> Party {
+        Party { members: stamina.into().map(|stamina| Member::plain(stamina, lives)), treasure: 0 }
     }
 
-    pub fn of(kits: [&Kit; 2], lives: u8) -> Party {
-        Party { members: kits.map(|kit| kit.member(lives)), treasure: 0 }
+    pub fn of<'a>(kits: impl Into<Few<&'a Kit>>, lives: u8) -> Party {
+        Party { members: kits.into().map(|kit| kit.member(lives)), treasure: 0 }
     }
 
     pub(crate) fn words(&self) -> impl Iterator<Item = i64> {
-        self.members.into_iter().flat_map(Member::words).chain([self.treasure.into()])
+        let members = self.members;
+        (0..members.len()).flat_map(move |i| members[i].words()).chain([self.treasure.into()])
     }
 }
 

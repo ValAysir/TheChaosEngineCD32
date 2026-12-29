@@ -39,8 +39,9 @@ impl<T> Pads<T> {
         self.0.iter().map(|(&id, pad)| (id, pad))
     }
 
-    pub fn first(&self) -> Option<u32> {
-        self.0.keys().next().copied()
+    /// The oldest of those that pass.
+    pub fn first(&self, which: impl Fn(u32) -> bool) -> Option<u32> {
+        self.0.keys().copied().find(|&id| which(id))
     }
 }
 
