@@ -20,15 +20,26 @@ pub struct Frame {
     origin: (i32, i32),
     /// Whether what is drawn lets half of what was there show through.
     pub faint: bool,
+    /// What lies over it in finer dots than its own.
+    pub cards: Vec<Card>,
+}
+
+/// 0xAARRGGBB; where it lies and how large it is, `plate` says.
+pub struct Card {
+    pub player: usize,
+    pub pixels: Vec<u32>,
+    pub faint: bool,
+    pub dark: bool,
 }
 
 impl Frame {
     pub fn new(width: usize, height: usize) -> Frame {
-        Frame { width, height, pixels: vec![0; width * height], origin: (0, 0), faint: false }
+        Frame { width, height, pixels: vec![0; width * height], origin: (0, 0), faint: false, cards: Vec::new() }
     }
 
     /// Black, and of this size.
     pub fn clear(&mut self, (width, height): (usize, usize)) {
+        self.cards.clear();
         self.pixels.clear();
         self.pixels.resize(width * height, 0);
         (self.width, self.height, self.origin, self.faint) = (width, height, (0, 0), false);

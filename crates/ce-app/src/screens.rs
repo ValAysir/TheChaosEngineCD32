@@ -357,6 +357,7 @@ pub fn painting(p: &Painting, out: &mut Frame) {
 /// Darkens everything, for something to be read over it.
 pub fn dim(out: &mut Frame) {
     out.pixels.iter_mut().for_each(|p| *p = *p >> 1 & 0x7F_7F7F);
+    out.cards.iter_mut().for_each(|c| c.dark = true);
 }
 
 fn stamp(image: &Image, colours: &[u32], (left, top): (i32, i32), out: &mut Frame) {

@@ -36,7 +36,7 @@ use sdl3::event::Event;
 use sdl3::gamepad::{Axis, Button};
 use sdl3::keyboard::{Keycode, Mod, Scancode};
 use sdl3::pixels::{Color, PixelFormat};
-use sdl3::render::{FRect, ScaleMode};
+use sdl3::render::{BlendMode, FRect, ScaleMode};
 use seats::Device;
 use sound::Sound;
 use std::path::PathBuf;
@@ -145,6 +145,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
     let mut size = (WIDTH, LOW);
     let mut texture = sheet(size)?;
+    let mut cards = Vec::new();
 
     let mut events = sdl.event_pump()?;
     let mut pads = Pads::default();
@@ -281,6 +282,24 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         canvas.clear();
         let (x, y, w, h) = fit.place(window);
         canvas.copy(&texture, None, Some(FRect::new(x as f32, y as f32, w as f32, h as f32)))?;
+        let block = |i: usize| plate::place(i, &fit, window);
+        // As many as there are, each of the size that it has now.
+        cards.truncate(frame.cards.len());
+        for (n, card) in frame.cards.iter().enumerate() {
+            let (x, y, w, h) = block(card.player);
+            if cards.get(n).is_none_or(|(size, _)| *size != (w, h)) {
+                let mut texture = creator.create_texture_streaming(PixelFormat::ARGB8888, w, h)?;
+                texture.set_blend_mode(BlendMode::Blend);
+                texture.set_scale_mode(ScaleMode::Nearest);
+                cards.truncate(n);
+                cards.push(((w, h), texture));
+            }
+            let texture = &mut cards[n].1;
+            bytes.clear();
+            bytes.extend(plate::sized(card, (w, h)).iter().flat_map(|pixel| pixel.to_ne_bytes()));
+            texture.update(None, &bytes, w as usize * 4)?;
+            canvas.copy(texture, None, Some(FRect::new(x as f32, y as f32, w as f32, h as f32)))?;
+        }
         canvas.present();
         // A minimised window may not wait for vsync; do not spin.
         if !vsync || now.elapsed() < Duration::from_millis(2) {

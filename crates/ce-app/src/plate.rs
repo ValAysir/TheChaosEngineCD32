@@ -1,8 +1,10 @@
 //! What floats over a level, on a picture drawn by hand: portrait, lives, ability, power, health
-//! and money of each character, in the corners. Without the picture there is `hud` alone.
+//! and money of each character, in the corners. It is shown smaller than the level's own dots would
+//! allow, so it is laid over the finished picture. Without the drawn one there is `hud` alone.
 
-use crate::compose::{set, Frame};
+use crate::compose::{set, Card, Frame};
 use crate::hud::{self, grey, number, Status};
+use crate::scale::Fit;
 use crate::three::Picture;
 use ce_data::gfx::Image;
 use ce_data::panel::Panel;
@@ -10,6 +12,8 @@ use ce_data::shop::Art;
 use ce_data::Palette;
 
 pub const SIZE: (usize, usize) = (160, 97);
+/// How large it is next to the level, in hundredths, and how far from the edge in the level's dots.
+const PART: i32 = 40;
 const EDGE: i32 = 3;
 /// The portrait, a little larger than the game has it, so that it fills its circle.
 const PORTRAIT: (i32, i32, i32) = (11, 27, 57);
@@ -33,31 +37,65 @@ const DARK: [u32; 8] = [0x00_1828, 0x00_1728, 0x0F_2639, 0x0A_3A57, 0x00_456A, 0
 /// The lamp for whoever gets the orders, on the golden knob.
 const LAMP: (i32, i32) = (81, 40);
 
-/// Top-left of block `i` of so many: at the bottom left and right, the third at the top right.
-pub fn corner(i: usize, out: &Frame) -> (i32, i32) {
-    let (right, bottom) = (out.width as i32 - EDGE - SIZE.0 as i32, out.height as i32 - EDGE - SIZE.1 as i32);
-    match i {
-        0 => (EDGE, bottom),
+/// Left, top, width and height of block `i` in the window: at the bottom left and right, the third
+/// at the top right.
+pub fn place(i: usize, fit: &Fit, window: (u32, u32)) -> (i32, i32, u32, u32) {
+    let (left, top, width, height) = fit.place(window);
+    let scale = fit.scale as i32;
+    let long = |n: usize| (n as i32 * PART * scale + 50) / 100;
+    let (w, h, edge) = (long(SIZE.0), long(SIZE.1), EDGE * scale);
+    let (right, bottom) = (left + width as i32 - edge - w, top + height as i32 - edge - h);
+    let (x, y) = match i {
+        0 => (left + edge, bottom),
         1 => (right, bottom),
-        _ => (right, EDGE),
-    }
+        _ => (right, top + edge),
+    };
+    (x, y, w as u32, h as u32)
 }
 
 /// `about`: where in the picture people and monsters are.
 pub fn draw(plate: &Picture, p: &Panel, art: &Art, palette: &Palette, who: &[Status], about: &[(i32, i32)], out: &mut Frame) {
-    for (i, status) in who.iter().enumerate() {
-        let (left, top) = corner(i, out);
+    // One dot of the level to one of the window is enough to know who is behind what.
+    let fit = Fit { scale: 1, size: (out.width, out.height) };
+    for (player, status) in who.iter().enumerate() {
+        let (left, top, ..) = place(player, &fit, (out.width as u32, out.height as u32));
         let block = block(plate, p, art, palette, status);
+        let dot = |n: usize| if plate.solid(((n % SIZE.0) as i32, (n / SIZE.0) as i32)) { 0xFF00_0000 | block.pixels[n] } else { 0 };
         // Nobody disappears behind it.
-        out.faint = about.iter().any(|&(x, y)| {
-            let mut body = (y + 4..y + 32).step_by(3).flat_map(|y| (x + 4..x + 28).step_by(3).map(move |x| (x - left, y - top)));
-            body.any(|at| plate.solid(at))
+        let faint = about.iter().any(|&(x, y)| {
+            let mut body = (y + 4..y + 32).step_by(2).flat_map(|y| (x + 4..x + 28).step_by(2).map(move |x| (x - left, y - top)));
+            body.any(|(x, y)| x >= 0 && y >= 0 && plate.solid((x * 100 / PART, y * 100 / PART)))
         });
-        for (x, y) in (0..SIZE.1 as i32).flat_map(|y| (0..SIZE.0 as i32).map(move |x| (x, y))).filter(|&at| plate.solid(at)) {
-            set(out, left + x, top + y, block.pixels[y as usize * SIZE.0 + x as usize]);
-        }
-        out.faint = false;
+        out.cards.push(Card { player, pixels: (0..SIZE.0 * SIZE.1).map(dot).collect(), faint, dark: false });
     }
+}
+
+/// A card in this many dots, each the mean of what it covers: 0xAARRGGBB.
+pub fn sized(card: &Card, (width, height): (u32, u32)) -> Vec<u32> {
+    let (width, height) = (width as usize, height as usize);
+    // Which dots each one covers, and how much of them, in parts of one new dot.
+    let covers = |n: usize, new: usize, old: usize| {
+        (n * old / new..((n + 1) * old).div_ceil(new)).map(move |k| (k, (((k + 1) * new).min((n + 1) * old) - (k * new).max(n * old)) as u64))
+    };
+    let whole = (SIZE.0 * SIZE.1) as u64;
+    let dot = |x: usize, y: usize| {
+        let mut sums = [0u64; 4];
+        for ((i, wide), (j, high)) in covers(x, width, SIZE.0).flat_map(|c| covers(y, height, SIZE.1).map(move |r| (c, r))) {
+            let c = card.pixels[j * SIZE.0 + i];
+            if c >> 24 != 0 {
+                sums[3] += wide * high;
+                (0..3).for_each(|k| sums[k] += wide * high * u64::from(c >> (8 * k) & 0xFF));
+            }
+        }
+        let solid = sums[3];
+        if solid == 0 {
+            return 0;
+        }
+        let part = |k: usize| ((sums[k] / solid) as u32 >> u32::from(card.dark)) << (8 * k);
+        let alpha = (solid * 255 / whole) as u32 >> u32::from(card.faint);
+        alpha << 24 | part(2) | part(1) | part(0)
+    };
+    (0..height).flat_map(|y| (0..width).map(move |x| (x, y))).map(|(x, y)| dot(x, y)).collect()
 }
 
 /// Everything about one character.
@@ -249,23 +287,45 @@ mod tests {
     }
 
     #[test]
-    fn blocks_are_in_the_corners_and_whoever_is_behind_shows_through() {
-        for size in [(424, 240), (427, 267), (480, 270)] {
-            let mut out = Frame::new(size.0, size.1);
-            let places = [0, 1, 2].map(|i| corner(i, &out));
-            let (w, h) = (SIZE.0 as i32, SIZE.1 as i32);
-            assert!(places.iter().all(|&(x, y)| x >= 0 && y >= 0 && x + w <= size.0 as i32 && y + h <= size.1 as i32));
-            for (a, b) in [(0, 1), (0, 2), (1, 2)] {
-                let (a, b) = (places[a], places[b]);
-                assert!((a.0 - b.0).abs() >= w || (a.1 - b.1).abs() >= h);
+    fn blocks_are_small_and_in_the_corners() {
+        for window in [(1280, 800), (1920, 1080), (2560, 1440), (3840, 2160), (424, 240)] {
+            let fit = crate::scale::level(window, Default::default());
+            let places = [0, 1, 2].map(|i| place(i, &fit, window));
+            let (left, top, across, down) = fit.place(window);
+            for (x, y, w, h) in places {
+                assert!(x >= left && y >= top && x + w as i32 <= left + across as i32 && y + h as i32 <= top + down as i32);
+                assert!((w * 100).abs_diff(160 * 40 * fit.scale) <= 50 && (h * 100).abs_diff(97 * 40 * fit.scale) <= 50);
             }
-            // Nodes and treasure keep their place in the middle of the top.
-            assert!(places[2].0 > size.0 as i32 / 2 + 45);
-            out.pixels.fill(0x00_9900);
-            let behind = (places[1].0 + 100, places[1].1 + 30);
-            draw(&plate(), &test_panel(), &art(), &Palette([0; 16]), &[ONE; 3], &[behind], &mut out);
-            let at = |i: usize, x: i32| out.pixels[(places[i].1 + 5) as usize * size.0 + (places[i].0 + x) as usize];
-            assert_eq!([at(0, 50), at(1, 50), at(2, 50), at(0, 159)], [0x12_3456, 0x09_662B, 0x12_3456, 0x00_9900]);
+            assert!(places[0].0 < places[1].0 && places[1].0 == places[2].0 && places[2].1 < places[1].1);
         }
+        assert_eq!(place(0, &crate::scale::level((1920, 1080), Default::default()), (1920, 1080)), (12, 913, 256, 155));
+    }
+
+    #[test]
+    fn whoever_is_behind_shows_through() {
+        let mut out = Frame::new(480, 270);
+        let behind = (420, 230);
+        draw(&plate(), &test_panel(), &art(), &Palette([0; 16]), &[ONE; 3], &[behind], &mut out);
+        assert_eq!(out.cards.iter().map(|c| c.faint).collect::<Vec<_>>(), [false, true, false]);
+        assert_eq!((out.cards[0].pixels[0], out.cards[0].pixels[159]), (0xFF12_3456, 0));
+        crate::screens::dim(&mut out);
+        assert!(out.cards.iter().all(|c| c.dark));
+        out.clear((320, 200));
+        assert!(out.cards.is_empty());
+    }
+
+    #[test]
+    fn a_smaller_one_is_the_mean_of_what_it_covers() {
+        let half = |n: usize| if n % 2 == 0 { 0xFF00_0020 } else { 0xFF00_0040 };
+        let mut card = Card { player: 0, pixels: (0..SIZE.0 * SIZE.1).map(half).collect(), faint: false, dark: false };
+        let all = (SIZE.0 as u32, SIZE.1 as u32);
+        assert_eq!(sized(&card, all), card.pixels);
+        assert!(sized(&card, (80, 97)).iter().all(|&c| c == 0xFF00_0030));
+        (card.faint, card.dark) = (true, true);
+        assert!(sized(&card, (80, 97)).iter().all(|&c| c == 0x7F00_0018));
+        // Where only half is there, it is half there.
+        card = Card { player: 0, pixels: (0..SIZE.0 * SIZE.1).map(|n| if n % 2 == 0 { 0 } else { 0xFF11_2233 }).collect(), faint: false, dark: false };
+        assert!(sized(&card, (80, 97)).iter().all(|&c| c == 0x7F11_2233));
+        assert_eq!(sized(&card, (192, 116)).len(), 192 * 116);
     }
 }

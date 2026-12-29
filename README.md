@@ -54,7 +54,8 @@ the game files; without them the originals are used, and the game says so.
 What a level shows about each character stands in a frame of its own, `PlayerHUD.png` (160x97),
 which is found the same way: lives, ability, special power, health (green for what is left, orange
 up to the most he can have now, black for what he can grow to) and money. Without it there are
-plain faces and numbers. Nothing of it is smoothed: dots less than half solid are left out.
+plain faces and numbers. It is shown at two fifths of the
+size of the level's own dots, in the finer dots of the window.
 
 A new game takes the first free of three places; with none free it asks which one to
 replace. Every level is saved as it starts, and "Continue" goes on from there. Alone you

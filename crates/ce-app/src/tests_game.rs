@@ -783,7 +783,28 @@ fn three_with_their_frames() {
 
 impl Player {
     fn keep_in(&mut self, window: (u32, u32), name: &str) {
-        self.game.draw(window, &mut self.frame);
+        let fit = self.game.draw(window, &mut self.frame);
+        if self.frame.cards.is_empty() {
+            return self.keep(name);
+        }
+        // As the window shows it.
+        let (left, top, ..) = fit.place(window);
+        let mut whole = Frame::new(window.0 as usize, window.1 as usize);
+        for (n, pixel) in whole.pixels.iter_mut().enumerate() {
+            let at = |n: usize, from: i32, scale: u32| (n as i32 - from) as usize / scale as usize;
+            let (x, y) = (at(n % whole.width, left, fit.scale), at(n / whole.width, top, fit.scale));
+            *pixel = self.frame.pixels[y * self.frame.width + x];
+        }
+        for card in &self.frame.cards {
+            let (x, y, w, h) = crate::plate::place(card.player, &fit, window);
+            for (n, c) in crate::plate::sized(card, (w, h)).into_iter().enumerate() {
+                let under = &mut whole.pixels[(y as usize + n / w as usize) * window.0 as usize + x as usize + n % w as usize];
+                let mix = |s: u32| ((c >> s & 0xFF) * (c >> 24) + (*under >> s & 0xFF) * (255 - (c >> 24))) / 255 << s;
+                *under = mix(16) | mix(8) | mix(0);
+            }
+        }
+        std::mem::swap(&mut self.frame, &mut whole);
         self.keep(name);
+        self.frame = whole;
     }
 }
