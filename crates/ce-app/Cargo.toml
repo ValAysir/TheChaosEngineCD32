@@ -7,3 +7,6 @@ version.workspace = true
 ce-data = { path = "../ce-data" }
 ce-sim = { path = "../ce-sim" }
 sdl3 = { version = "0.24", features = ["build-from-source-static"] }
+ggrs = "0.13"
+postcard = { version = "1", features = ["use-std"] }
+serde = { version = "1", features = ["derive"] }

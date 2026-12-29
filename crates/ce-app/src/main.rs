@@ -3,6 +3,7 @@ mod effects;
 mod game;
 mod input;
 mod mixer;
+mod online;
 mod panel;
 mod save;
 mod scale;
