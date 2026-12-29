@@ -22,6 +22,8 @@ pub type Token = [u8; 8];
 /// Shared by the two of a game: what comes without it is not from the other one.
 pub type Secret = [u8; 8];
 pub type Code = [u8; CODE];
+/// Proof that somebody gets what is sent to the address that he claims to have.
+pub type Cookie = [u8; 8];
 
 /// Letters as typed; `None` if that cannot be a code.
 pub fn code(text: &str) -> Option<Code> {
@@ -48,14 +50,16 @@ pub enum Refusal {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Packet<'a> {
     /// To the server: a new game, under one's own address in one's own network.
-    Host { token: Token, local: SocketAddrV4 },
-    Join { token: Token, code: Code, local: SocketAddrV4 },
+    /// Without the right cookie the answer is one, to be asked with again.
+    Host { token: Token, cookie: Cookie, local: SocketAddrV4 },
+    Join { token: Token, cookie: Cookie, code: Code, local: SocketAddrV4 },
     /// Still there. The answer is the state of things: `Room` or `Paired`.
     Alive { token: Token },
     Leave { token: Token },
     /// To be passed on to the other one.
     Relay { token: Token, inside: &'a [u8] },
     /// From the server.
+    Cookie(Cookie),
     Room { code: Code },
     Paired { secret: Secret, public: SocketAddrV4, local: SocketAddrV4 },
     Refused(Refusal),
@@ -115,8 +119,9 @@ impl<'a> Packet<'a> {
     pub fn encode(&self) -> Vec<u8> {
         let mut out = vec![MAGIC[0], MAGIC[1], VERSION, self.kind()];
         match self {
-            Packet::Host { token, local } => out.extend([&token[..], &address(local)].concat()),
-            Packet::Join { token, code, local } => out.extend([&token[..], code, &address(local)].concat()),
+            Packet::Host { token, cookie, local } => out.extend([&token[..], cookie, &address(local)].concat()),
+            Packet::Join { token, cookie, code, local } => out.extend([&token[..], cookie, code, &address(local)].concat()),
+            Packet::Cookie(cookie) => out.extend(cookie),
             Packet::Alive { token } | Packet::Leave { token } => out.extend(token),
             Packet::Relay { token, inside } => out.extend([&token[..], inside].concat()),
             Packet::Room { code } => out.extend(code),
@@ -157,6 +162,7 @@ impl<'a> Packet<'a> {
             Packet::Refused(_) => 8,
             Packet::Relayed { .. } => 9,
             Packet::Peer { .. } => 10,
+            Packet::Cookie(_) => 11,
         }
     }
 
@@ -173,8 +179,8 @@ impl<'a> Packet<'a> {
             return Err(Wrong::Rubbish);
         }
         Ok(match kind {
-            1 => Packet::Host { token: r.take()?, local: r.address()? },
-            2 => Packet::Join { token: r.take()?, code: r.code()?, local: r.address()? },
+            1 => Packet::Host { token: r.take()?, cookie: r.take()?, local: r.address()? },
+            2 => Packet::Join { token: r.take()?, cookie: r.take()?, code: r.code()?, local: r.address()? },
             3 => Packet::Alive { token: r.take()? },
             4 => Packet::Leave { token: r.take()? },
             5 => Packet::Relay { token: r.take()?, inside: r.0 },
@@ -205,6 +211,7 @@ impl<'a> Packet<'a> {
                 };
                 Packet::Peer { secret, body }
             }
+            11 => Packet::Cookie(r.take()?),
             _ => return Err(Wrong::Rubbish),
         })
     }
@@ -219,8 +226,9 @@ mod tests {
         let at = |n: u8| SocketAddrV4::new(Ipv4Addr::new(192, 168, 1, n), 7000 + u16::from(n));
         let peer = |body| Packet::Peer { secret: token, body };
         vec![
-            Packet::Host { token, local: at(1) },
-            Packet::Join { token, code, local: at(2) },
+            Packet::Host { token, cookie: [9; 8], local: at(1) },
+            Packet::Join { token, cookie: [9; 8], code, local: at(2) },
+            Packet::Cookie([9; 8]),
             Packet::Alive { token },
             Packet::Leave { token },
             Packet::Relay { token, inside: b"something" },
@@ -248,7 +256,7 @@ mod tests {
 
     #[test]
     fn answers_are_no_longer_than_questions() {
-        for p in all().iter().filter(|p| matches!(p, Packet::Room { .. } | Packet::Paired { .. } | Packet::Refused(_))) {
+        for p in all().iter().filter(|p| matches!(p, Packet::Room { .. } | Packet::Paired { .. } | Packet::Refused(_) | Packet::Cookie(_))) {
             assert!(p.encode().len() <= QUESTION);
         }
         let token = [0; 8];

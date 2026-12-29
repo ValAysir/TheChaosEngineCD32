@@ -108,7 +108,7 @@ impl World {
             server_up: true,
             blocked: false,
             dead: false,
-            rooms: Rooms::default(),
+            rooms: Rooms::new(Instant::now()),
             delay: Duration::from_millis(20),
             way: Vec::new(),
             opened: BTreeMap::new(),
@@ -225,6 +225,8 @@ fn a_wrong_code_or_no_server_is_said() {
     assert_eq!(w.lines[1].state(), State::Failed(Why::BadCode));
     // The server stops while the host waits.
     w.net.borrow_mut().server_up = false;
+    w.wait(15_000);
+    assert!(matches!(w.lines[0].state(), State::Waiting(_)));
     w.wait(8000);
     assert_eq!(w.lines[0].state(), State::Failed(Why::NoAnswer));
     w.add(Some(*b"AAAAA"));
@@ -235,9 +237,50 @@ fn a_wrong_code_or_no_server_is_said() {
     // And started again it knows nothing of him.
     let mut w = World::new(Between::Routers);
     w.wait(300);
-    w.net.borrow_mut().rooms = Rooms::default();
+    w.net.borrow_mut().rooms = Rooms::new(Instant::now());
     w.wait(3000);
     assert_eq!(w.lines[0].state(), State::Failed(Why::NoAnswer));
+}
+
+#[test]
+fn a_host_can_wait_for_long() {
+    // One answer in five is lost.
+    let mut w = World::new(Between::Routers);
+    w.wait(300);
+    let code = w.code();
+    for n in 0..3000 {
+        w.net.borrow_mut().server_up = n % 5 != 0;
+        w.wait(100);
+    }
+    // And the server is away for a while, but comes back as it was.
+    w.net.borrow_mut().server_up = false;
+    w.wait(15_000);
+    w.net.borrow_mut().server_up = true;
+    w.wait(3000);
+    // This program stands still, too.
+    w.net.borrow_mut().now += Duration::from_secs(25);
+    w.wait(3000);
+    assert_eq!(w.code(), code);
+    w.add(Some(code));
+    w.wait(3000);
+    assert_eq!(w.lines[1].state(), State::Connected);
+}
+
+#[test]
+fn an_address_that_never_answers_is_left_alone() {
+    let mut w = World::pair(Between::Routers);
+    w.lines.iter_mut().for_each(Line::play);
+    // He claims to hear us at an address in his house.
+    let secret = w.lines[0].other.as_ref().unwrap().secret;
+    let now = w.net.borrow().now;
+    w.lines[0].hear(FAR, Body::Hello { seen: 7, stamp: 1 << 29, echo: 0, held: 0 }, now);
+    assert_ne!(w.lines[0].other.as_ref().unwrap().way(now), NEAR);
+    w.wait(12_000);
+    w.net.borrow_mut().opened.clear();
+    w.wait(2000);
+    let near = w.lines[0].other.as_ref().unwrap().near;
+    assert!(!w.net.borrow().opened.keys().any(|(_, to)| *to == near));
+    assert_eq!((w.talk(), secret), ([10, 10], w.lines[0].other.as_ref().unwrap().secret));
 }
 
 #[test]

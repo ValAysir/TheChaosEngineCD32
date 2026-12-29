@@ -280,12 +280,74 @@ fn one_goes_and_the_other_plays_on() {
                 }
                 assert!(pair.sides[stays].deserted());
             }
-            let before = pair.taken[stays];
-            for _ in 0..300 {
-                pair.tick(awake, false, &levels);
-            }
-            assert!(pair.taken[stays] - before > 250);
+            assert_eq!(pair.sides[stays].run().controls()[who], Control::Partner);
         }
+    }
+}
+
+#[test]
+#[ignore]
+fn a_long_line_does_not_keep_anybody_from_leaving() {
+    let (levels, stock) = real();
+    // Longer than presses are held back: the last ticks are guesses all the time.
+    for delay in [4, 6, 8] {
+        let mut pair = Pair::new(&after('C', &stock, &levels), Wires { delay, ..Wires::default() });
+        while pair.taken.iter().any(|&t| t < 100) {
+            pair.tick([true; 2], true, &levels);
+        }
+        // Through the bonus screen, for a level that is saved.
+        let press = |fire| Press { input: Input { fire, ..Input::default() }, ..Press::default() };
+        pair.presses[0] = press(true);
+        for fire in [true, false] {
+            let p = press(fire);
+            for _ in 0..40 {
+                pair.wires.borrow_mut().now += 1;
+                for i in 0..2 {
+                    let mine = if i == 0 { p } else { Press::default() };
+                    let tick = pair.sides[i].tick(&mine, &levels);
+                    pair.begun[i].extend(tick.begun.map(|s| s.level));
+                }
+                std::thread::sleep(Duration::from_micros(700));
+            }
+        }
+        assert_eq!(pair.begun, [vec!['D'], vec!['D']], "{delay}");
+        // Out by the pause menu.
+        let up = Press { input: Input { walk: Some(Dir8::N), ..Input::default() }, ..Press::default() };
+        for p in [Press { pause: true, ..Press::default() }, up, press(true)] {
+            let mut taken = false;
+            for _ in 0..40 {
+                pair.wires.borrow_mut().now += 1;
+                taken |= pair.sides[0].tick(&if taken { Press::default() } else { p }, &levels).taken;
+                pair.sides[1].tick(&Press::default(), &levels);
+                std::thread::sleep(Duration::from_micros(700));
+            }
+        }
+        assert!(pair.sides[0].left() && pair.sides[1].deserted(), "{delay}");
+        assert!(!pair.sides[0].deserted() && !pair.sides[1].left());
+    }
+}
+
+#[test]
+#[ignore]
+fn a_goodbye_is_understood_at_any_moment() {
+    let (levels, stock) = real();
+    for n in 0..40u32 {
+        let mut pair = Pair::new(&at('A', &stock, &levels), Wires { delay: n % 5, dice: n, uneven: n % 3, ..Wires::default() });
+        // From the very beginning on.
+        for _ in 0..n * 3 {
+            pair.tick([true; 2], false, &levels);
+        }
+        pair.sides[0].part();
+        for _ in 0..3 {
+            pair.tick([true, false], false, &levels);
+        }
+        assert!(pair.sides[0].deserted());
+        let mut run = pair.sides[0].run().clone();
+        run.at_one_machine();
+        for _ in 0..50 {
+            run.step(&[Press::default(); 2], &levels);
+        }
+        assert_eq!(run.controls(), [Control::Human, Control::Partner]);
     }
 }
 

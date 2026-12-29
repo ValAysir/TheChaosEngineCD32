@@ -159,7 +159,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     Button::Start => game.press(Key::Start(Device::Pad(which.raw()), pads.first())),
                     _ => {}
                 },
-                Event::KeyDown { keycode: Some(key), keymod, .. } if game.typing() => match key {
+                Event::KeyDown { keycode: Some(key), keymod, repeat, .. } if game.typing() => match key {
+                    Keycode::Escape | Keycode::Return | Keycode::KpEnter if repeat => {}
                     Keycode::Escape => game.press(Key::Escape),
                     Keycode::Return | Keycode::KpEnter => game.press(Key::Start(Device::Keyboard, pads.first())),
                     Keycode::Backspace => game.press(Key::Erase),

@@ -1,5 +1,6 @@
 //! Playing with someone at another machine.
 
+pub mod check;
 pub mod entry;
 pub mod link;
 pub mod lobby;

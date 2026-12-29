@@ -22,7 +22,7 @@ fn run() -> Result<(), String> {
     let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, port)).map_err(|e| format!("port {port}: {e}"))?;
     socket.set_read_timeout(Some(Duration::from_secs(1))).map_err(|e| e.to_string())?;
     println!("waiting for players on UDP port {port}");
-    let (mut rooms, mut count, mut tidied) = (Rooms::default(), 0, Instant::now());
+    let (mut rooms, mut count, mut tidied) = (Rooms::new(Instant::now()), 0, Instant::now());
     // As long as any packet can be: Windows calls longer ones an error.
     let mut bytes = vec![0; 65536];
     loop {

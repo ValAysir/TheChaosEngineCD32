@@ -1,6 +1,7 @@
 //! One run on two machines. Each answers its own person at once and guesses what the other one
 //! does; where a guess was wrong it goes back and plays those ticks again.
 
+use ce_sim::run::Stage;
 use ce_sim::{Control, Dir8, Input, Levels, Noise, Press, Run, Start};
 use ggrs::{DesyncDetection, Frame, GgrsError, GgrsEvent, GgrsRequest, InputPredictor, InputStatus, NonBlockingSocket, P2PSession, PlayerType, SessionBuilder, SessionState};
 use serde::{Deserialize, Serialize};
@@ -111,6 +112,15 @@ pub struct Tick {
     pub begun: Option<Start>,
 }
 
+/// Something after which it goes on differently.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Turn {
+    Level(Start),
+    /// The computer plays for this one from now on.
+    Gone(usize),
+    Over,
+}
+
 pub struct Session {
     p2p: P2PSession<Terms>,
     run: Run,
@@ -118,8 +128,12 @@ pub struct Session {
     /// The next tick to be played.
     frame: Frame,
     echo: Echo,
-    /// Beginnings of levels that may still turn out differently.
-    begun: VecDeque<(Frame, Start)>,
+    /// Turns that may still be taken back, with the tick in which they came.
+    turns: VecDeque<(Frame, Turn)>,
+    /// The last of them that is certain and ends something.
+    end: Option<Turn>,
+    /// The other one is not listened to any more.
+    parted: bool,
     /// Ticks to let go by, and how many have been asked for.
     brake: u32,
     ticks: u32,
@@ -136,8 +150,9 @@ impl Session {
             .with_fps(RATE)?
             .with_max_prediction_window(AHEAD)
             .with_input_delay(delay)
-            .with_disconnect_timeout(GIVE_UP)
-            .with_disconnect_notify_delay(PATIENCE)
+            // When to give up is decided here: GGRS breaks if it has to do that at the wrong moment.
+            .with_disconnect_timeout(Duration::from_secs(1 << 30))
+            .with_disconnect_notify_delay(Duration::from_secs(1 << 29))
             .with_desync_detection_mode(DesyncDetection::On { interval: COMPARE })
             .add_player(PlayerType::Local, me)?
             .add_player(PlayerType::Remote(other as Seat), other)?
@@ -148,7 +163,9 @@ impl Session {
             me,
             frame: 0,
             echo: Echo::default(),
-            begun: VecDeque::new(),
+            turns: VecDeque::new(),
+            end: None,
+            parted: false,
             brake: 0,
             ticks: 0,
             heard: Instant::now(),
@@ -165,25 +182,27 @@ impl Session {
         self.differs
     }
 
-    /// Whether everything that has been played is certain.
-    pub fn settled(&self) -> bool {
-        self.p2p.confirmed_frame() + 1 >= self.frame
-    }
-
     /// Whether this one plays on alone.
     pub fn deserted(&self) -> bool {
-        self.settled() && self.run.controls()[1 - self.me] == Control::Partner
+        self.parted || self.end == Some(Turn::Gone(1 - self.me))
     }
 
     /// Whether this person has chosen to leave.
     pub fn left(&self) -> bool {
-        self.settled() && self.run.controls()[self.me] == Control::Partner
+        self.end == Some(Turn::Gone(self.me))
     }
 
-    /// The other one says that he is gone.
+    /// Whether the run is over, and that is certain.
+    pub fn over(&self) -> bool {
+        self.end == Some(Turn::Over)
+    }
+
+    /// The other one has gone. What has been played on guesses is as good as anything now.
     pub fn part(&mut self) {
-        // It may know that already.
-        let _ = self.p2p.disconnect_player(1 - self.me);
+        if !self.parted {
+            self.parted = true;
+            self.run.set_control(1 - self.me, Control::Partner);
+        }
     }
 
     pub fn link(&self) -> Link {
@@ -196,6 +215,13 @@ impl Session {
 
     pub fn tick(&mut self, mine: &Press, levels: &dyn Levels) -> Tick {
         let mut tick = Tick::default();
+        if self.heard.elapsed() > GIVE_UP {
+            self.part();
+        }
+        if self.parted {
+            self.certain(Frame::MAX, &mut tick);
+            return tick;
+        }
         self.p2p.poll_remote_clients();
         let mut wait = 0;
         for event in self.p2p.events() {
@@ -212,7 +238,6 @@ impl Session {
             self.brake = wait;
         }
         if self.p2p.current_state() == SessionState::Synchronizing {
-            self.heard = Instant::now();
             return tick;
         }
         self.ticks = self.ticks.wrapping_add(1);
@@ -238,7 +263,7 @@ impl Session {
                         self.run = run;
                     }
                     self.frame = frame;
-                    self.begun.retain(|&(f, _)| f < frame);
+                    self.turns.retain(|&(f, _)| f < frame);
                 }
                 GgrsRequest::AdvanceFrame { inputs } => {
                     tick.noises.extend(self.advance(&inputs, levels));
@@ -249,11 +274,19 @@ impl Session {
         if self.frame > before {
             (tick.taken, self.heard) = (true, Instant::now());
         }
-        let certain = self.p2p.confirmed_frame();
-        while let Some((_, start)) = self.begun.pop_front_if(|(f, _)| *f <= certain) {
-            tick.begun = Some(start);
-        }
+        // Presses are certain up to there: what they led to is, too. It need not be everything that
+        // has been played; on a long line there are always a few ticks more.
+        self.certain(self.p2p.confirmed_frame(), &mut tick);
         tick
+    }
+
+    fn certain(&mut self, frame: Frame, tick: &mut Tick) {
+        while let Some((_, turn)) = self.turns.pop_front_if(|(f, _)| *f <= frame) {
+            match turn {
+                Turn::Level(start) => tick.begun = Some(start),
+                end => self.end = self.end.or(Some(end)),
+            }
+        }
     }
 
     fn advance(&mut self, inputs: &[(Wire, InputStatus)], levels: &dyn Levels) -> Vec<Noise> {
@@ -261,10 +294,17 @@ impl Session {
             Some((_, InputStatus::Disconnected)) | None => Press { gone: true, ..Press::default() },
             Some((wire, _)) => wire.press(),
         });
-        let before = self.run.begun();
+        let state = |run: &Run| (run.begun(), run.controls(), matches!(run.stage(), Stage::Over(_)));
+        let before = state(&self.run);
         self.run.step(&presses, levels);
-        if self.run.begun() != before {
-            self.begun.extend(self.run.play().filter(|p| p.fresh).map(|p| (self.frame, p.start)));
+        let after = state(&self.run);
+        let mut turn = |t| self.turns.push_back((self.frame, t));
+        if after.0 != before.0 {
+            self.run.play().filter(|p| p.fresh).map(|p| Turn::Level(p.start)).into_iter().for_each(&mut turn);
+        }
+        (0..2).filter(|&i| after.1[i] != before.1[i]).map(Turn::Gone).for_each(&mut turn);
+        if after.2 && !before.2 {
+            turn(Turn::Over);
         }
         let new = self.echo.fresh(self.frame, self.run.noises());
         self.frame += 1;

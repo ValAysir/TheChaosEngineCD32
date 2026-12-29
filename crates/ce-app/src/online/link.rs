@@ -1,7 +1,7 @@
 //! The way to the other player: found with the server's help, straight if there is a straight
 //! way, and through the server if not.
 
-use ce_net::{Body, Code, Packet, Refusal, Secret, Token, LONGEST};
+use ce_net::{Body, Code, Cookie, Packet, Refusal, Secret, Token, LONGEST};
 use ggrs::{Message, NonBlockingSocket};
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -15,8 +15,11 @@ pub const PORT: u16 = 7777;
 /// Between two questions to a server that has not answered, and two signs of life afterwards.
 const ASK: Duration = Duration::from_millis(500);
 const ALIVE: Duration = Duration::from_secs(2);
-/// A server that is silent for so long is not there.
+/// A server that is silent for so long is not there; one that has answered may be missed longer.
 const NO_SERVER: Duration = Duration::from_secs(5);
+const SERVER_LOST: Duration = Duration::from_secs(20);
+/// Longer between two looks round means that this program stood still, not the others.
+const STILL: Duration = Duration::from_secs(1);
 /// Between two greetings to the other one: at first, and later.
 const KNOCK: Duration = Duration::from_millis(100);
 const GREET: Duration = Duration::from_millis(250);
@@ -183,6 +186,10 @@ pub struct Line<P> {
     start: Instant,
     asked: Option<Instant>,
     answered: Option<Instant>,
+    /// The last look round.
+    looked: Option<Instant>,
+    /// What the server wants to see again before it does anything for us.
+    cookie: Cookie,
     other: Option<Other>,
     /// Somebody who has gone: the server may still speak of him.
     past: Option<Secret>,
@@ -214,6 +221,8 @@ impl<P: Post> Line<P> {
             start: now,
             asked: None,
             answered: None,
+            looked: None,
+            cookie: Cookie::default(),
             other: None,
             past: None,
             playing: false,
@@ -289,6 +298,11 @@ impl<P: Post> Line<P> {
                 _ => return self.fail(Why::NoName),
             }
         }
+        let stood = self.looked.map_or(Duration::ZERO, |t| now.duration_since(t));
+        self.looked = Some(now);
+        if stood > STILL {
+            self.answered = self.answered.map(|t| t + stood);
+        }
         // Whoever sends without end does not hold the game up.
         for _ in 0..500 {
             let Some((from, bytes)) = self.post.receive() else {
@@ -333,6 +347,7 @@ impl<P: Post> Line<P> {
     /// From the server.
     fn told(&mut self, packet: Packet, now: Instant) {
         match packet {
+            Packet::Cookie(cookie) => (self.cookie, self.asked, self.answered) = (cookie, None, self.answered),
             Packet::Room { code } if self.other.is_none() && !self.playing => self.state = State::Waiting(code),
             Packet::Paired { secret, public, local } => {
                 let known = self.past == Some(secret) || self.other.as_ref().is_some_and(|o| o.secret == secret);
@@ -363,7 +378,8 @@ impl<P: Post> Line<P> {
         match body {
             Body::Hello { seen, stamp, echo, held } => {
                 for (n, reached) in other.reached.iter_mut().enumerate() {
-                    if seen >> n & 1 == 1 {
+                    // Nothing can have come from us by a way on which nothing ever came from him.
+                    if seen >> n & 1 == 1 && other.heard[n].is_some() {
                         *reached = Some(now);
                     }
                 }
@@ -414,15 +430,16 @@ impl<P: Post> Line<P> {
         let Ok(server) = self.server else {
             return;
         };
-        let every = if self.state == State::Asking { ASK } else { ALIVE };
+        let missing = self.answered.is_none() || self.asked > self.answered;
+        let every = if self.state == State::Asking || missing && self.other.is_none() { ASK } else { ALIVE };
         if self.asked.is_some_and(|t| now.duration_since(t) < every) {
             return;
         }
         self.asked = Some(now);
-        let token = self.token;
+        let (token, cookie) = (self.token, self.cookie);
         let packet = match self.join {
-            Some(code) if self.other.is_none() => Packet::Join { token, code, local: self.post.local(server) },
-            None if self.answered.is_none() => Packet::Host { token, local: self.post.local(server) },
+            Some(code) if self.other.is_none() => Packet::Join { token, cookie, code, local: self.post.local(server) },
+            None if self.state == State::Asking && self.other.is_none() => Packet::Host { token, cookie, local: self.post.local(server) },
             _ => Packet::Alive { token },
         };
         self.post.send(server, &packet.encode());
@@ -446,7 +463,9 @@ impl<P: Post> Line<P> {
             None => (0, 0),
         };
         let hello = Body::Hello { seen, stamp, echo, held };
-        for way in [NEAR, FAR, RELAY] {
+        // An address in his network that never answers is left alone after a while.
+        let near = other.heard[NEAR].is_some() || now.duration_since(other.since) < LOST;
+        for way in [NEAR, FAR, RELAY].into_iter().filter(|&w| w != NEAR || near) {
             self.send(way, &hello);
         }
         let due = self.offer_sent.is_none_or(|t| now.duration_since(t) >= GREET);
@@ -460,7 +479,8 @@ impl<P: Post> Line<P> {
     fn look(&mut self, now: Instant) {
         let since = |t: Option<Instant>| now.duration_since(t.unwrap_or(self.start));
         let Some(other) = &self.other else {
-            if since(self.answered) > NO_SERVER {
+            let most = if self.state == State::Asking { NO_SERVER } else { SERVER_LOST };
+            if since(self.answered) > most {
                 self.fail(Why::NoAnswer);
             }
             return;
@@ -532,7 +552,7 @@ impl<P: Post> NonBlockingSocket<super::session::Seat> for Mouth<P> {
     fn receive_all_messages(&mut self) -> Vec<(super::session::Seat, Message)> {
         let mut line = self.0.borrow_mut();
         let seat = u8::from(line.join.is_none());
-        line.inbox.drain(..).filter_map(|b| Some((seat, postcard::from_bytes(&b).ok()?))).collect()
+        line.inbox.drain(..).filter_map(|b| Some((seat, super::check::message(&b)?))).collect()
     }
 }
 

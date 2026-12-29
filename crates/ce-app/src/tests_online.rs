@@ -31,7 +31,7 @@ impl Server {
         let (port, stop) = (socket.local_addr().unwrap().port(), Arc::new(AtomicBool::new(false)));
         let ended = stop.clone();
         std::thread::spawn(move || {
-            let (mut rooms, mut bytes) = (Rooms::default(), [0; 2048]);
+            let (mut rooms, mut bytes) = (Rooms::new(Instant::now()), [0; 2048]);
             while !ended.load(Ordering::Relaxed) {
                 if let Ok((n, SocketAddr::V4(from))) = socket.recv_from(&mut bytes) {
                     rooms.receive(from, &bytes[..n], Instant::now(), &mut |to, out| drop(socket.send_to(out, to)));
@@ -410,4 +410,31 @@ fn the_server_is_typed_in() {
     t.wait(20);
     assert_eq!((t.games[0].place().as_str(), t.games[0].server.as_str()), ("menu Online", "EXAMPLE.COM:700"));
     assert_eq!(Slots(Some(t.dirs[0].clone())).server(), "EXAMPLE.COM:700");
+}
+
+#[test]
+#[ignore]
+fn a_server_for_this_time_only_is_not_kept() {
+    let mut t = Two::new("once");
+    t.games[0].press(Key::FullScreen);
+    let kept = std::fs::read_to_string(t.dirs[0].join("options.txt")).unwrap();
+    assert!(kept.contains("full_screen on") && !kept.contains("127.0.0.1"), "{kept}");
+}
+
+#[test]
+#[ignore]
+fn closing_the_window_leaves_the_other_playing() {
+    for n in 0..6 {
+        let mut t = Two::new(&format!("close{n}"));
+        t.meet("HOST NEW GAME");
+        t.hire();
+        t.wait(n * 7);
+        let guest = t.games.pop();
+        drop(guest);
+        for _ in 0..60 {
+            t.games[0].tick(&[NOTHING; 2], false).unwrap();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(t.games[0].alone() && t.games[0].place() == "level A", "{}", t.games[0].place());
+    }
 }

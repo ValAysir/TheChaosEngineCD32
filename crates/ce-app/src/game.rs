@@ -160,8 +160,9 @@ pub struct Game {
     held: bool,
     /// Start or Enter was pressed, which chooses in menus.
     confirm: bool,
-    /// Where to find other players; one from the command line is not kept.
+    /// Where to find other players, and what of that is kept: not one from the command line.
     pub server: String,
+    kept_server: String,
     /// Whether what is being chosen is for playing online.
     hosting: bool,
     /// Leaving has been asked for once, and this many ticks are left to do it again.
@@ -187,6 +188,7 @@ impl Game {
             reports: reports?,
             saves: slots.read(),
             server: slots.server(),
+            kept_server: slots.server(),
             hosting: false,
             sure: 0,
             slots,
@@ -268,7 +270,7 @@ impl Game {
     }
 
     fn set_options(&mut self) {
-        if self.slots.set_options(self.options, &self.server).is_err() {
+        if self.slots.set_options(self.options, &self.kept_server).is_err() {
             self.say("OPTIONS COULD NOT BE SAVED");
         }
     }
@@ -361,7 +363,8 @@ impl Game {
         let Some(together) = live.together() else {
             return;
         };
-        let waits = together.link() != Link::Good;
+        let over = matches!(together.run().stage(), run::Stage::Over(_));
+        let waits = together.link() != Link::Good || over;
         let elsewhere = matches!(together.run().stage(), run::Stage::Hire(h) if h.driver() != live.me);
         let playing = together.run().play().is_some();
         if key == Key::Pause {
@@ -475,6 +478,7 @@ impl Game {
                     }
                     (Some(Done::Yes), What::Server) => {
                         self.server = entry.text().to_owned();
+                        self.kept_server.clone_from(&self.server);
                         self.set_options();
                         self.page(Page::Online);
                     }
@@ -550,7 +554,7 @@ impl Game {
         match parted {
             Some(Parted::Alone | Parted::Over) => self.apart(),
             Some(Parted::Left) => self.page(Page::Main),
-            Some(Parted::Broken) => {
+            Some(Parted::Differ) => {
                 self.page(Page::Main);
                 self.say("THE TWO GAMES DID NOT STAY THE SAME");
             }
@@ -855,7 +859,10 @@ impl Game {
                 return self.draw_link(live, out);
             }
             (run::Stage::Play(play), Some(scene)) => (play, scene),
-            _ => return out.fill(0),
+            _ => {
+                out.fill(0);
+                return self.small.centred("ONE MOMENT", 120, PALE, out);
+            }
         };
         let between = play.between.as_ref().map(|(it, _)| it);
         scene.draw(&play.world, &self.art, between, self.ticks, out);

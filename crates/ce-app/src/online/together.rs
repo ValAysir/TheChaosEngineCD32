@@ -3,7 +3,6 @@
 use super::link::Mouth;
 use super::lobby::Shared;
 use super::session::{Link, Session, Tick};
-use ce_sim::run::Stage;
 use ce_sim::{Levels, Press, Run};
 use std::collections::VecDeque;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -24,8 +23,8 @@ pub enum Parted {
     Left,
     /// The run is over for both.
     Over,
-    /// The two games are not the same any more, or something broke.
-    Broken,
+    /// The two games are not the same any more.
+    Differ,
 }
 
 pub struct Together {
@@ -73,22 +72,22 @@ impl Together {
         // Whatever the other one sends: a broken game ends, and not the program.
         let session = &mut self.session;
         let Ok(tick) = catch_unwind(AssertUnwindSafe(|| session.tick(&mine, levels))) else {
-            return (Tick::default(), Some(Parted::Broken));
+            // The run itself is whole at any time, and can be gone on with.
+            eprintln!("online: something from the other player could not be made sense of");
+            self.session.part();
+            return (Tick::default(), Some(Parted::Alone));
         };
         if self.waited.len() == LOOK_BACK {
             self.waited.pop_front();
         }
         self.waited.push_back(!tick.taken);
         if self.session.differs() {
-            return (tick, Some(Parted::Broken));
+            return (tick, Some(Parted::Differ));
         }
         if self.ending.is_none() {
-            let over = matches!(self.session.run().stage(), Stage::Over(_));
-            let how = if !self.session.settled() {
-                None
-            } else if self.session.left() {
+            let how = if self.session.left() {
                 Some(Parted::Left)
-            } else if over {
+            } else if self.session.over() {
                 Some(Parted::Over)
             } else if self.session.deserted() {
                 return (tick, Some(Parted::Alone));

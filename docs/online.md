@@ -59,7 +59,9 @@ goes on as he did; where that was wrong it goes back up to eight ticks and plays
 Every half second both compare a checksum of everything.
 
 Packets (`ce-net`) begin with `CE`, a version and a kind. Questions to the server are 64 bytes and
-its answers shorter, so that it cannot be used against others. A player is known to the server by a
+its answers shorter, so that it cannot be used against others. Before it opens or joins
+a game for anybody, he has to send back a cookie: that shows that the address is his. New games and
+codes tried are limited to thirty a minute for each address. A player is known to the server by a
 random token and to the other player by a secret that the server gives both. There is no encryption:
 only presses are sent. The two learn each other's addresses.
 
