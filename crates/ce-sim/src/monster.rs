@@ -23,6 +23,12 @@ pub(crate) const COPY: u16 = 42;
 
 /// Ticks that something stands still to shoot, and to look at after shooting.
 const AIMING: u16 = 14;
+/// How many pixels beside a line still count: for a first try, and for what stands and shoots.
+const NEARLY: (i32, i32) = (10, 14);
+const ON_TARGET: (i32, i32) = (5, 6);
+/// What shoots comes at least as near as this; and for how long it goes on when it cannot shoot from where it is.
+const NEAR_ENOUGH: i32 = 28;
+const SEEKING: u8 = 16;
 /// A frog sits, then leaps, for this long.
 const SIT: u16 = 26;
 const LEAP: u16 = 22;
@@ -130,6 +136,8 @@ pub struct Monster {
     pub(crate) clock: u16,
     /// Ticks for which it still goes by the trail instead of straight at someone.
     round: u8,
+    /// Ticks for which it comes nearer although it could shoot, having found no good place.
+    seeks: u8,
     drift: Dir8,
 }
 
@@ -163,6 +171,7 @@ impl Monster {
             rest: 0,
             clock: 0,
             round: 0,
+            seeks: 0,
             drift: Dir8::SE,
         }
     }
@@ -189,6 +198,9 @@ impl Monster {
             drift: [Dir8::SE, Dir8::SW, Dir8::NW, Dir8::NE][id as usize % 4],
             ..Monster::new(map, i32::from(object.x) - dx, i32::from(object.y) - dy)
         };
+        if monster.gunner() {
+            monster.reload = (monster.reload * tuning::EAGER.0 / tuning::EAGER.1).max(tuning::SOONEST_RELOAD);
+        }
         match monster.family() {
             Family::Turret if monster.patrol > 0 => monster.body.facing = Dir8::ALL[usize::from(monster.patrol - 1) % 8],
             Family::Steam => monster.shot = 0,
@@ -198,6 +210,11 @@ impl Monster {
         monster
     }
 
+    /// Whether it walks and shoots.
+    fn gunner(&self) -> bool {
+        self.shot != 0 && self.family() == Family::Walker
+    }
+
     fn family(&self) -> Family {
         family(self.kind)
     }
@@ -205,6 +222,13 @@ impl Monster {
     /// Whether changes of the scenery push it aside. Some are part of a wall.
     pub(crate) fn moves(&self) -> bool {
         !matches!(self.family(), Family::Turret | Family::Steam | Family::Boss)
+    }
+
+    /// Which way it is walking, and how fast in half pixels per tick.
+    pub(crate) fn goes(&self) -> (i32, i32) {
+        let way = if self.family() == Family::Bouncer && self.patrol == 0 { self.drift } else { self.body.facing };
+        let (x, y) = if self.body.walking_ticks > 0 { way.step() } else { (0, 0) };
+        (x * i32::from(self.speed), y * i32::from(self.speed))
     }
 
     /// Steam and hidden fire cannot be shot.
@@ -290,11 +314,16 @@ impl Monster {
 
     /// Whether nothing solid lies between it and that offset. It may look out of its own wall.
     fn sees(&self, map: &Map, dx: i32, dy: i32) -> bool {
+        self.sees_by(map, dx, dy, 4)
+    }
+
+    /// The same, looking at every so many pixels.
+    fn sees_by(&self, map: &Map, dx: i32, dy: i32, step: usize) -> bool {
         let (x, y) = self.body.centre();
         let far = dx.abs().max(dy.abs()).max(1);
         let stops = |i: &i32| map.stops_shot(x + dx * i / far, y + dy * i / far, self.body.height);
         let out = if self.moves() { 0 } else { (0..far.min(40)).take_while(stops).count() as i32 };
-        (out..=far).step_by(4).all(|i| !stops(&i))
+        (out..=far).step_by(step).all(|i| !stops(&i))
     }
 
     /// Whether its whole box could be moved straight to that offset.
@@ -339,6 +368,9 @@ impl Monster {
             self.body.walking_ticks = 0;
             return self.shoot(dir, (dx, dy), seed);
         }
+        if self.keeps_off(around, dx, dy) {
+            return Vec::new();
+        }
         let mut speed = self.speed;
         if self.family() == Family::Leaper {
             self.clock %= SIT + LEAP;
@@ -372,6 +404,51 @@ impl Monster {
         }
         self.body.walking_ticks = self.body.walking_ticks.wrapping_add(1);
         Vec::new()
+    }
+
+    /// What shoots does not walk into people: near enough, it gets them in line and waits there
+    /// until it can shoot again. False if it has to come nearer first.
+    fn keeps_off(&mut self, around: &Around, dx: i32, dy: i32) -> bool {
+        self.seeks = self.seeks.saturating_sub(1);
+        if !self.gunner() || self.seeks > 0 {
+            return false;
+        }
+        let lobbed = pattern(self.shot).lobbed;
+        let reach = (i32::from(self.shot_range) * 12).clamp(NEAR_ENOUGH, tuning::KEEP_OFF);
+        let far = dx.abs().max(dy.abs());
+        if far > reach || !(lobbed || self.sees(around.map, dx, dy)) {
+            return false;
+        }
+        if !lobbed && !in_line(dx, dy, ON_TARGET) {
+            // Along the shorter side, onto a straight line or out to a diagonal: that is never nearer.
+            let shorter = if dx.abs() < dy.abs() { (dx, 0) } else { (0, dy) };
+            let out = if dx.abs().min(dy.abs()) * 2 > far { -1 } else { 1 };
+            let pixels = self.pixels(self.speed);
+            let way = Dir8::toward(shorter.0 * out, shorter.1 * out);
+            let before = (self.body.x, self.body.y);
+            if let Some(way) = way.filter(|&way| pixels == 0 || self.go(around, way, pixels)) {
+                // Out of sight that way: it would only come back.
+                if !self.sees(around.map, dx + before.0 - self.body.x, dy + before.1 - self.body.y) {
+                    self.seeks = SEEKING;
+                }
+                self.body.facing = way;
+                self.body.walking_ticks = self.body.walking_ticks.wrapping_add(1);
+                return true;
+            }
+            // No room for that.
+            self.seeks = SEEKING;
+            return false;
+        }
+        let way = heading(dx, dy).unwrap_or(self.body.facing);
+        // A shot is not aimed as exactly as it sees: it may catch on a corner.
+        let (x, y) = way.step();
+        if !lobbed && !self.sees_by(around.map, x * far, y * far, 1) {
+            self.seeks = SEEKING;
+            return false;
+        }
+        self.body.facing = way;
+        self.body.walking_ticks = 0;
+        true
     }
 
     /// The next steps along its round, until it is disturbed.
@@ -449,8 +526,7 @@ impl Monster {
         if pattern(self.shot).lobbed {
             return Dir8::toward(dx, dy);
         }
-        let in_line = dx.abs() <= 10 || dy.abs() <= 10 || (dx.abs() - dy.abs()).abs() <= 14;
-        (in_line && self.sees(map, dx, dy)).then(|| heading(dx, dy)).flatten()
+        (in_line(dx, dy, NEARLY) && self.sees(map, dx, dy)).then(|| heading(dx, dy)).flatten()
     }
 
     fn stand(&mut self, around: &Around, (dx, dy): (i32, i32), seed: &mut u32) -> Vec<Bullet> {
@@ -680,7 +756,7 @@ impl Monster {
 
     pub(crate) fn words(&self) -> impl Iterator<Item = i64> {
         let own = [self.id.into(), i64::from(self.health), self.awake.into(), self.hurt.into(), self.half.into()];
-        let doing = [self.along, self.wait, self.rest, self.clock, self.round.into()].map(i64::from);
+        let doing = [self.along, self.wait, self.rest, self.clock, self.round.into(), self.seeks.into()].map(i64::from);
         let more = [self.young.into(), self.den.map_or(-1, |i| i as i64)];
         let more = more.into_iter().chain(self.waits.map(i64::from));
         let hit = [self.hit_by.map_or(-1, |i| i as i64), self.drift.index() as i64];
@@ -691,6 +767,11 @@ impl Monster {
 /// Damage as it is here, from the original's.
 fn share(damage: u8) -> u8 {
     (damage.saturating_add(1) / tuning::DAMAGE_SHARE).max(1)
+}
+
+/// Whether a shot in one of the eight directions would get there, or near it.
+fn in_line(dx: i32, dy: i32, (straight, diagonal): (i32, i32)) -> bool {
+    dx.abs() <= straight || dy.abs() <= straight || (dx.abs() - dy.abs()).abs() <= diagonal
 }
 
 /// The nearest of the eight directions to an offset.

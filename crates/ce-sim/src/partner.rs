@@ -2,9 +2,13 @@
 
 use crate::node::clear_of;
 use crate::path;
-use crate::tuning::{APART, FOLLOW_BEHIND, FOLLOW_FAR, FOLLOW_NEAR, LINE_SLACK, SIGHT, TETHER, WALK_SPEED, WISER_SIGHT};
+use crate::tuning::{
+    self, APART, BULLET_SPEED, FOLLOW_BEHIND, FOLLOW_FAR, FOLLOW_NEAR, FORESIGHT, LINE_SLACK, SIGHT, TETHER, WALK_SPEED, WIDE_SLACK,
+    WISER_SIGHT,
+};
+use crate::monster::heading;
+use crate::{Actor, Control, Dir8, Input, World};
 use std::ops::RangeInclusive;
-use crate::{Control, Dir8, Input, World};
 
 /// Directions to try, in eighths of a turn: the wanted one first, the opposite last.
 const TURNS: [usize; 8] = [0, 1, 7, 2, 6, 3, 5, 4];
@@ -14,6 +18,35 @@ const IN_WALL: i32 = 24;
 /// Sideways offsets at which a shot fired across, or up and down, still lands.
 const ACROSS: RangeInclusive<i32> = -6..=8;
 const DOWN: RangeInclusive<i32> = -7..=8;
+
+/// Something to shoot at.
+struct Target {
+    dx: i32,
+    dy: i32,
+    /// How much wall there may be in front of its middle.
+    wall: i32,
+    /// Where it is going, in half pixels per tick.
+    goes: (i32, i32),
+}
+
+impl Target {
+    fn far(&self) -> i32 {
+        self.dx.abs().max(self.dy.abs())
+    }
+
+    /// Where it will be when a shot gets there.
+    fn ahead(&self) -> (i32, i32) {
+        let ticks = self.far() / BULLET_SPEED;
+        (self.dx + self.goes.0 * ticks / 2, self.dy + self.goes.1 * ticks / 2)
+    }
+
+    /// The nearest direction to something that walks, if it is not far beside that.
+    fn roughly(&self) -> Option<Dir8> {
+        let (x, y) = (self.dx.abs(), self.dy.abs());
+        let beside = x.min(y).min((x - y).abs());
+        heading(self.dx, self.dy).filter(|_| self.goes != (0, 0) && beside <= WIDE_SLACK)
+    }
+}
 
 impl World {
     /// Whether this one can do what it is told.
@@ -44,21 +77,22 @@ pub fn think(world: &World, player: usize) -> Input {
 
     // Monsters in range that it can see, nearest first, as offsets between centres.
     let (mx, my) = me.body.centre();
-    let sight = SIGHT + WISER_SIGHT * i32::from(world.wisdom(player));
-    // The third number is how much wall there may be in front of the target's middle.
-    let near = |dx: i32, dy: i32, wall: i32| {
+    let wisdom = world.wisdom(player);
+    let sight = SIGHT + WISER_SIGHT * i32::from(wisdom);
+    let near = |t: &Target| {
+        let Target { dx, dy, wall, .. } = *t;
         dx * dx + dy * dy <= sight * sight && in_sight(world, me.body.height, (mx, my), dx, dy, wall)
     };
-    let mut targets: Vec<(i32, i32, i32)> = world
-        .monsters()
-        .iter()
-        .filter(|m| m.can_be_hit())
-        .map(|m| (m.body.centre().0 - mx, m.body.centre().1 - my, if m.moves() { 0 } else { IN_WALL }))
-        .filter(|&(dx, dy, wall)| near(dx, dy, wall))
-        .collect();
+    let monsters = world.monsters().iter().filter(|m| m.can_be_hit()).map(|m| Target {
+        dx: m.body.centre().0 - mx,
+        dy: m.body.centre().1 - my,
+        wall: if m.moves() { 0 } else { IN_WALL },
+        goes: if m.moves() { m.goes() } else { (0, 0) },
+    });
+    let mut targets: Vec<Target> = monsters.filter(near).collect();
     if targets.is_empty() {
         let nodes = world.nodes().iter().filter(|n| !n.active()).map(|n| n.centre());
-        targets = nodes.map(|(x, y)| (x - mx, y - my, 0)).filter(|&(dx, dy, wall)| near(dx, dy, wall)).collect();
+        targets = nodes.map(|(x, y)| Target { dx: x - mx, dy: y - my, wall: 0, goes: (0, 0) }).filter(near).collect();
     }
     // The computer's other characters, as offsets, too.
     let others: Vec<(usize, (i32, i32))> = (0..players.len())
@@ -68,11 +102,17 @@ pub fn think(world: &World, player: usize) -> Input {
         .collect();
     // What is nearer to one of them is his, unless there is nothing else.
     let his = |dx: i32, dy: i32| others.iter().any(|&(i, (x, y))| ((dx - x).pow(2) + (dy - y).pow(2), i) < (dx * dx + dy * dy, player));
-    targets.sort_by_key(|&(dx, dy, _)| (his(dx, dy), dx * dx + dy * dy, dx, dy));
-    let shot = targets.iter().find_map(|&(dx, dy, wall)| {
-        let dir = on_a_line(dx, dy)?;
-        clear(world, me.body.height, (mx, my), dir, dx.abs().max(dy.abs()) - wall).then_some(dir)
-    });
+    targets.sort_by_key(|t| (his(t.dx, t.dy), t.dx * t.dx + t.dy * t.dy, t.dx, t.dy));
+    // The wise shoot at where something will be. After that comes what may yet walk into a shot.
+    let clear = |dir: Dir8, t: &Target| clear(world, me.body.height, (mx, my), dir, t.far() - t.wall);
+    let there = |t: &Target| if wisdom >= FORESIGHT { t.ahead() } else { (t.dx, t.dy) };
+    let aimed = |t: &Target| {
+        let (dx, dy) = there(t);
+        on_a_line(dx, dy).filter(|&dir| clear(dir, t))
+    };
+    let shot = targets.iter().find_map(aimed);
+    let sure = shot.is_some();
+    let shot = shot.or_else(|| targets.iter().find_map(|t| t.roughly().filter(|&dir| clear(dir, t))));
     input.special = world.in_trouble(player);
     if let Some(dir) = shot {
         input.aim = Some(dir);
@@ -85,17 +125,21 @@ pub fn think(world: &World, player: usize) -> Input {
     let (dx, dy) = (leader.body.x - me.body.x, leader.body.y - me.body.y);
     // The second in line keeps further back, so that they do not walk in each other.
     let behind = if others.iter().any(|&(i, _)| i < player) { FOLLOW_BEHIND } else { 0 };
-    // With something to fight it may range further; otherwise it keeps close.
-    let slack = match (targets.is_empty(), me.body.walking_ticks > 0) {
+    // With something to fight it may range further, unless the person goes on; otherwise it keeps close.
+    let slack = match (targets.is_empty() || leader.body.walking_ticks > 0, me.body.walking_ticks > 0) {
         (false, _) => TETHER,
         (true, true) => FOLLOW_NEAR + behind,
         (true, false) => FOLLOW_FAR + behind,
     };
-    if dx * dx + dy * dy > slack * slack {
+    let coin = to_a_coin(world, player, &leader.body, &others);
+    if coin.is_some() {
+        input.walk = coin;
+    } else if dx * dx + dy * dy > slack * slack {
         input.walk = path::next_step(world.map(), world.nodes(), &me.body, &leader.body);
-    } else if shot.is_none() {
-        input.walk = targets.iter().find_map(|&(tx, ty, _)| {
-            let step = line_up(tx, ty)?;
+    } else if !sure {
+        input.walk = targets.iter().find_map(|t| {
+            let (dx, dy) = there(t);
+            let step = line_up(dx, dy)?;
             let mut trial = me.body.clone();
             trial.walk_while(world.map(), step, WALK_SPEED, |from, to| clear_of(world.nodes(), from, to));
             let (nx, ny) = (leader.body.x - trial.x, leader.body.y - trial.y);
@@ -113,6 +157,39 @@ pub fn think(world: &World, player: usize) -> Input {
         }
     }
     input
+}
+
+/// The way to the nearest coin that is worth going for.
+fn to_a_coin(world: &World, player: usize, lead: &Actor, others: &[(usize, (i32, i32))]) -> Option<Dir8> {
+    let me = &world.players()[player].body;
+    let (mx, my) = me.centre();
+    let wisdom = world.wisdom(player);
+    let most = tuning::COIN_CELLS + usize::from(wisdom);
+    let danger = tuning::COIN_DANGER * i32::from(wisdom);
+    let mut coins: Vec<_> = world
+        .coins()
+        .iter()
+        .map(|c| (c.x - mx, c.y - my, c))
+        .filter(|&(dx, dy, _)| (dx.abs() + dy.abs()) as usize <= (most + 1) * 16)
+        .filter(|(_, _, c)| (c.x - lead.centre().0).abs() <= tuning::COIN_FROM_PERSON.0)
+        .filter(|(_, _, c)| (c.y - lead.centre().1).abs() <= tuning::COIN_FROM_PERSON.1)
+        // The other one is nearer.
+        .filter(|&(dx, dy, _)| {
+            others.iter().all(|&(i, (x, y))| ((dx - x).pow(2) + (dy - y).pow(2), i) > (dx * dx + dy * dy, player))
+        })
+        .filter(|(_, _, c)| {
+            let near = |(x, y): (i32, i32)| (x - c.x).abs().max((y - c.y).abs()) < danger;
+            !world.monsters().iter().any(|m| m.moves() && near(m.body.centre()))
+        })
+        .collect();
+    coins.sort_by_key(|&(dx, dy, c)| (dx * dx + dy * dy, c.x, c.y));
+    coins.into_iter().take(3).find_map(|(_, _, c)| {
+        let mut there = Actor::on_cell(world.map(), c.x.div_euclid(16), c.y.div_euclid(16));
+        world.map().settle(&mut there);
+        let (way, cells) = path::route(world.map(), world.nodes(), me, &there, most)?;
+        // It must still be there by then.
+        way.filter(|_| cells as i32 * 16 / WALK_SPEED < c.ticks.into())
+    })
 }
 
 /// Three get in each other's way. The way out of the shoes of the person or of the computer's

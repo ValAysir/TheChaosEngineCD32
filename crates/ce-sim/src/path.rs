@@ -15,16 +15,21 @@ fn cell(actor: &Actor) -> (i32, i32) {
 /// The way to walk this tick to get from one actor to another, by the shortest route.
 /// Nodes that still stand are gone round.
 pub(crate) fn next_step(map: &Map, nodes: &[Node], from: &Actor, to: &Actor) -> Option<Dir8> {
+    route(map, nodes, from, to, usize::MAX)?.0
+}
+
+/// The same, with how many cells it is, if it is no more than `most`.
+pub(crate) fn route(map: &Map, nodes: &[Node], from: &Actor, to: &Actor, most: usize) -> Option<(Option<Dir8>, usize)> {
     let (start, goal) = (cell(from), cell(to));
     let shut: BTreeSet<_> = nodes.iter().flat_map(Node::cells).collect();
-    let next = if start == goal {
-        goal
+    let (next, cells) = if start == goal {
+        (goal, 0)
     } else {
-        first_cell(map, &shut, start, from.height, goal, to.height)?
+        first_cell(map, &shut, start, from.height, goal, to.height, most)?
     };
     // Line the collision box up with that cell, so that it fits through gaps one cell wide.
     let (x, y) = (next.0 * TILE - BOX.0, next.1 * TILE - BOX.1);
-    steer(map, nodes, from, x - from.x, y - from.y)
+    Some((steer(map, nodes, from, x - from.x, y - from.y), cells))
 }
 
 /// The direction for an offset. Steps are two pixels, so one pixel of error on an axis
@@ -42,7 +47,7 @@ fn steer(map: &Map, nodes: &[Node], from: &Actor, dx: i32, dy: i32) -> Option<Di
     Dir8::toward(dx, dy)
 }
 
-/// Breadth-first search; returns the first cell on the way to the goal.
+/// Breadth-first search; returns the first cell on the way to the goal, and how far that is.
 fn first_cell(
     map: &Map,
     shut: &BTreeSet<(i32, i32)>,
@@ -50,10 +55,14 @@ fn first_cell(
     height: u8,
     goal: (i32, i32),
     goal_height: u8,
-) -> Option<(i32, i32)> {
+    most: usize,
+) -> Option<((i32, i32), usize)> {
     let mut visited = BTreeSet::from([(start, height)]);
-    let mut queue = VecDeque::from([(start, height, None)]);
-    while let Some((at, height, first)) = queue.pop_front() {
+    let mut queue = VecDeque::from([(start, height, None, 0)]);
+    while let Some((at, height, first, cells)) = queue.pop_front() {
+        if cells == most {
+            break;
+        }
         for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
             let next = (at.0 + dx, at.1 + dy);
             if shut.contains(&next) && next != goal {
@@ -64,10 +73,10 @@ fn first_cell(
             };
             let first = first.or(Some(next));
             if next == goal && h == goal_height {
-                return first;
+                return Some((first?, cells + 1));
             }
             if visited.insert((next, h)) {
-                queue.push_back((next, h, first));
+                queue.push_back((next, h, first, cells + 1));
             }
         }
     }

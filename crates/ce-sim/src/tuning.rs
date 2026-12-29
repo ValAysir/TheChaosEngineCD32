@@ -55,6 +55,15 @@ pub const LOST_TICKS: u8 = 150;
 pub const SIGHT: i32 = 142;
 pub const WISER_SIGHT: i32 = 6;
 pub const LINE_SLACK: i32 = 8;
+/// How far beside a line something that walks may be for the computer to shoot all the same.
+pub const WIDE_SLACK: i32 = 18;
+/// From this wisdom on it shoots at where something will be.
+pub const FORESIGHT: u8 = 4;
+/// It goes this many cells for a coin, and one more for each step of wisdom; not further from the
+/// person than this; and leaves one that a monster is as near to as this for each step of wisdom.
+pub const COIN_CELLS: usize = 4;
+pub const COIN_FROM_PERSON: (i32, i32) = (176, 104);
+pub const COIN_DANGER: i32 = 3;
 pub const TETHER: i32 = 96;
 /// Top of a node's foot, from the top of its sprite. The foot is as deep as a person's box.
 pub const NODE_FOOT: i32 = 34;
@@ -74,6 +83,10 @@ pub const STIRS: i32 = 480;
 /// How far monsters keep from each other, and how long one stops after hurting someone.
 pub const ELBOW_ROOM: i32 = 14;
 pub const PAUSE: u16 = 20;
+/// What shoots comes no nearer than this if its shots reach so far.
+pub const KEEP_OFF: i32 = 72;
+/// What walks and shoots takes this much of the time between shots that the level says.
+pub const EAGER: (u16, u16) = (3, 4);
 /// How near something thrown must land to hurt.
 pub const LOB_REACH: i32 = 14;
 /// Ticks for which something hit shows it.

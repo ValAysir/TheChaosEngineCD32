@@ -1227,4 +1227,6 @@ mod tests_real;
 #[cfg(test)]
 mod tests_three;
 #[cfg(test)]
+mod tests_wits;
+#[cfg(test)]
 mod tests_run;

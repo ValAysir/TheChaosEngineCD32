@@ -83,7 +83,8 @@ and then with yours; alone, you have no choice while there is enough. After ever
 with fire, and leave with B or the lever at the right. Alone you shop for both, one after
 the other. Skill sets how far everything else can go, and can itself be raised only once the
 rest is nearly there. The lever at the left buys as much of all that as your money allows.
-Wisdom is for the computer: a wiser partner sees further and shoots sooner. Skipping
+Wisdom is for the computer: a wiser partner sees further, shoots sooner and at where things
+will be, and goes further for coins but not into trouble for them. Skipping
 levels leaves out these screens and gives everyone 500 to spend and all their special power.
 
 Dens and ambushes send monsters out near the screen, though never while you stand on
