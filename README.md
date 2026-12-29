@@ -3,7 +3,7 @@
 A new program for playing the Amiga CD32 version of The Chaos Engine.
 You supply your own game files; none are included here.
 
-So far (stage 4 of 6): one or two players, with a computer partner, can play the whole
+So far (stage 5 of 6): one or two players, together or over the internet, with a computer partner, can play the whole
 game: story, menu, hiring characters, all sixteen levels with the shop between them, and
 the ending, with music and effects. The game saves by itself.
 
@@ -86,6 +86,9 @@ hurt. Two people share one screen and cannot walk further apart than it.
 
 Music and effects each have their own volume on the options page; left and right change it.
 As on the CD32, the characters' guns make no sound; what they hit does.
+
+Playing over the internet needs a small server that you or a friend runs: see
+[docs/online.md](docs/online.md).
 
 ## Building
 

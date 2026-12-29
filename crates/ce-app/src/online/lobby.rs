@@ -77,6 +77,8 @@ pub struct Lobby {
     /// When the host said what is to be played.
     said: Option<Instant>,
     failed: Option<&'static str>,
+    /// The code has been written to the console.
+    told: bool,
     /// The game has the line now.
     handed: bool,
 }
@@ -99,7 +101,7 @@ impl Lobby {
     /// With a code to join, or without one as the host, who may go on from a save.
     pub fn new(server: &str, join: Option<Code>, save: Option<Save>, same: Same) -> std::io::Result<Lobby> {
         let line = Line::new(Udp::new()?, look_up(server), join, Instant::now());
-        Ok(Lobby { line: Rc::new(RefCell::new(line)), host: join.is_none(), same, save, deal: None, said: None, failed: None, handed: false })
+        Ok(Lobby { line: Rc::new(RefCell::new(line)), host: join.is_none(), same, save, deal: None, said: None, failed: None, told: false, handed: false })
     }
 
     /// For the game, which has to take leave of the other one from now on.
@@ -146,8 +148,13 @@ impl Lobby {
     }
 
     pub fn poll(&mut self, now: Instant) -> Step {
+        self.line.borrow_mut().poll(now);
+        // To be copied from there and sent to the other one.
+        if let Some(code) = self.code().filter(|_| !self.told) {
+            println!("the code of this game is {code}");
+            self.told = true;
+        }
         let mut line = self.line.borrow_mut();
-        line.poll(now);
         if self.failed.is_some() || line.state() != State::Connected {
             // Whoever comes next is asked anew.
             (self.deal, self.said) = (None, None);
@@ -207,7 +214,8 @@ mod tests {
             assert_eq!(Deal::read(text.as_bytes(), &Same { rules: 1, ..SAME }), Err(OTHER_RULES));
             assert_eq!(Deal::read(text.as_bytes(), &Same { data: 1, ..SAME }), Err(OTHER_DATA));
             for n in 0..text.len() {
-                if n != text.find('\n').unwrap() + 1 {
+                // Whole apart from its last line end, or without its save, it still makes sense.
+                if n != text.find('\n').unwrap() + 1 && n != text.len() - 1 {
                     assert!(Deal::read(&text.as_bytes()[..n], &SAME).is_err(), "{n}");
                 }
             }
