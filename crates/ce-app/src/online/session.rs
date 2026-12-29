@@ -499,10 +499,10 @@ impl Session {
         }
         if !has(words.stay, self.me) {
             // They go on without us, perhaps because we asked for that.
-            if has(words.chose, self.me) {
+            self.left_out = !has(words.chose, self.me);
+            if !self.left_out {
                 self.end = self.end.or(Some(Turn::Gone(self.me.into())));
             }
-            self.left_out = true;
             return self.lose(now & !mask([from]));
         }
         if words.stay & now != now || self.settling.is_none() {
