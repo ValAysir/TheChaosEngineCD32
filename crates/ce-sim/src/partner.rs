@@ -7,7 +7,8 @@ use crate::tuning::{
     WISER_SIGHT,
 };
 use crate::monster::heading;
-use crate::{Actor, Control, Dir8, Input, World};
+use crate::{Actor, Control, Dir8, Input, Player, World};
+use ce_data::pickups::Effect;
 use std::ops::RangeInclusive;
 
 /// Directions to try, in eighths of a turn: the wanted one first, the opposite last.
@@ -133,9 +134,9 @@ pub fn think(world: &World, player: usize) -> Input {
         (true, true) => FOLLOW_NEAR + behind,
         (true, false) => FOLLOW_FAR + behind,
     };
-    let coin = to_a_coin(world, player, &leader.body, &others);
-    if coin.is_some() {
-        input.walk = coin;
+    let fetch = to_food(world, player, &leader.body, &others).or_else(|| to_a_coin(world, player, &leader.body, &others));
+    if fetch.is_some() {
+        input.walk = fetch;
     } else if dx * dx + dy * dy > slack * slack {
         input.walk = path::next_step(world.map(), world.nodes(), &me.body, &leader.body);
     } else if !sure {
@@ -163,34 +164,68 @@ pub fn think(world: &World, player: usize) -> Input {
 
 /// The way to the nearest coin that is worth going for.
 fn to_a_coin(world: &World, player: usize, lead: &Actor, others: &[(usize, (i32, i32))]) -> Option<Dir8> {
+    let coins = world.coins().iter().map(|c| (c.x, c.y, c.ticks.into())).collect();
+    to_fetch(world, player, lead, others, coins, tuning::COIN_CELLS)
+}
+
+/// The way to food, if this one is hurt and no person needs it more.
+fn to_food(world: &World, player: usize, lead: &Actor, others: &[(usize, (i32, i32))]) -> Option<Dir8> {
+    let all = world.players();
+    let hurt = |p: &Player| p.health < p.most;
+    let me = &all[player];
+    // People come first, unless they are better off and it is getting serious here.
+    let spare = |p: &Player| {
+        let worse = u32::from(me.health) * u32::from(p.most) < u32::from(p.health) * u32::from(me.most);
+        !hurt(p) || worse && me.health <= me.most / 2
+    };
+    if !hurt(me) || !all.iter().filter(|p| p.standing() && p.control == Control::Human).all(spare) {
+        return None;
+    }
+    let (cx, cy, _) = me.body.cell();
+    let far = (tuning::FOOD_CELLS + usize::from(world.wisdom(player))) as i32;
+    let cells = (cy - far..=cy + far).flat_map(|y| (cx - far..=cx + far).map(move |x| (x, y)));
+    let food = cells.filter(|&(x, y)| {
+        world.scenery.pickup(world.map(), x, y).is_some_and(|kind| matches!(kind.effect, Effect::Food(_)))
+    });
+    let food = food.map(|(x, y)| (x * 16 + 8, y * 16 + 8, u32::MAX)).collect();
+    // Whoever is not hurt does not want it.
+    let others: Vec<_> = others.iter().copied().filter(|&(i, _)| hurt(&all[i])).collect();
+    to_fetch(world, player, lead, &others, food, tuning::FOOD_CELLS)
+}
+
+/// The way to the nearest of these places, given with the ticks that are left to get there.
+/// A wiser partner goes some cells further than these, and keeps clear of danger.
+fn to_fetch(
+    world: &World,
+    player: usize,
+    lead: &Actor,
+    others: &[(usize, (i32, i32))],
+    places: Vec<(i32, i32, u32)>,
+    cells: usize,
+) -> Option<Dir8> {
     let me = &world.players()[player].body;
     let (mx, my) = me.centre();
     let wisdom = world.wisdom(player);
-    let most = tuning::COIN_CELLS + usize::from(wisdom);
+    let most = cells + usize::from(wisdom);
     let danger = tuning::COIN_DANGER * i32::from(wisdom);
     let apart = if lead.walking_ticks > 0 { tuning::COIN_ON_THE_WAY } else { tuning::COIN_FROM_PERSON };
-    let mut coins: Vec<_> = world
-        .coins()
-        .iter()
-        .map(|c| (c.x - mx, c.y - my, c))
-        .filter(|&(dx, dy, _)| (dx.abs() + dy.abs()) as usize <= (most + 1) * 16)
-        .filter(|(_, _, c)| (c.x - lead.centre().0).abs() <= apart.0)
-        .filter(|(_, _, c)| (c.y - lead.centre().1).abs() <= apart.1)
+    let (lx, ly) = lead.centre();
+    let far = |x: i32, y: i32| (x - mx).pow(2) + (y - my).pow(2);
+    let mut places: Vec<_> = places
+        .into_iter()
+        .filter(|&(x, y, _)| ((x - mx).abs() + (y - my).abs()) as usize <= (most + 1) * 16)
+        .filter(|&(x, y, _)| (x - lx).abs() <= apart.0 && (y - ly).abs() <= apart.1)
         // The other one is nearer.
-        .filter(|&(dx, dy, _)| {
-            others.iter().all(|&(i, (x, y))| ((dx - x).pow(2) + (dy - y).pow(2), i) > (dx * dx + dy * dy, player))
-        })
-        .filter(|(_, _, c)| {
-            !world.monsters().iter().any(|m| m.endangers((c.x, c.y), danger))
-        })
+        .filter(|&(x, y, _)| others.iter().all(|&(i, (ox, oy))| (far(x - ox, y - oy), i) > (far(x, y), player)))
+        .filter(|&(x, y, _)| !world.monsters().iter().any(|m| m.endangers((x, y), danger)))
         .collect();
-    coins.sort_by_key(|&(dx, dy, c)| (dx * dx + dy * dy, c.x, c.y));
-    coins.into_iter().take(3).find_map(|(_, _, c)| {
-        let mut there = Actor::on_cell(world.map(), c.x.div_euclid(16), c.y.div_euclid(16));
+    places.sort_by_key(|&(x, y, _)| (far(x, y), x, y));
+    places.into_iter().take(3).find_map(|(x, y, ticks)| {
+        let mut there = Actor::on_cell(world.map(), x.div_euclid(16), y.div_euclid(16));
         world.map().settle(&mut there);
         let (way, cells) = path::route(world.map(), world.nodes(), me, &there, most)?;
         // It must still be there by then.
-        way.filter(|_| cells as i32 * 16 / WALK_SPEED < c.ticks.into())
+        way.filter(|_| ((cells as i32 * 16 / WALK_SPEED) as u32) < ticks)
     })
 }
 

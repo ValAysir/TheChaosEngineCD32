@@ -4,7 +4,8 @@ use super::test_maps::*;
 use super::tests_level::{contents, put};
 use super::tests_monsters::{meeting, until, walker, WIDE};
 use super::*;
-use ce_data::contents::Object;
+use ce_data::contents::{Object, Pickup};
+use ce_data::pickups::{Effect, PickupKind};
 
 fn real() -> ce_data::GameData {
     let dir = std::env::var_os("CHAOS_DATA").expect("set CHAOS_DATA");
@@ -423,4 +424,66 @@ fn it_cannot_be_held_off_for_ever() {
     let free = charged(0, 120);
     let (one, many) = (charged(10, 120), charged(3, 120));
     assert!(one < free * 9 / 10 && many <= one && many > free * 6 / 10, "{one} {many} of {free}");
+}
+
+/// A person and a partner with so much stamina of 20 each, and food at a cell.
+fn hungry(rows: &[&str], person: u8, partner: u8, wisdom: u8, food: (u16, u16)) -> World {
+    let mut c = contents((72, 40));
+    c.kinds = vec![PickupKind { effect: Effect::Food(5), score: 0 }];
+    c.pickups = vec![Pickup { x: food.0, y: food.1, cell: 6 << 11 | 0x17C }];
+    let mut w = World::open(&level(rows), 'A', c, 0);
+    w.add_player(Control::Partner);
+    put(&mut w, 0, 10, 10);
+    put(&mut w, 1, 11, 10);
+    for (p, health) in w.players.iter_mut().zip([person, partner]) {
+        (p.health, p.most) = (health, 20);
+    }
+    w.players[1].wisdom = wisdom;
+    w
+}
+
+/// Whether the partner eats within this time.
+fn eats(mut w: World) -> bool {
+    let health = w.players[1].health;
+    (0..150).any(|_| {
+        let input = partner::think(&w, 1);
+        w.step(&[STILL, input]);
+        w.players[1].health > health
+    })
+}
+
+#[test]
+fn a_hurt_partner_goes_for_food_that_nobody_needs_more() {
+    let rows = [WIDE; 24];
+    let goes = |person, partner| eats(hungry(&rows, person, partner, 5, (16, 12)));
+    assert!(goes(20, 19) && goes(20, 3), "the person needs nothing");
+    assert!(!goes(20, 20), "nor does he");
+    assert!(!goes(12, 14) && !goes(5, 6) && !goes(18, 15), "it is the person's");
+    assert!(goes(18, 6), "he is much worse off");
+}
+
+#[test]
+fn food_is_no_reason_to_get_lost_or_hurt() {
+    let mut wall = vec![WIDE; 24];
+    wall[12] = "##############################..........";
+    assert!(!eats(hungry(&wall, 20, 5, 10, (11, 14))));
+    assert!(!eats(hungry(&[WIDE; 24], 20, 5, 10, (30, 10))));
+    let mut w = hungry(&[WIDE; 24], 20, 5, 10, (14, 13));
+    let (x, y) = at_cell(15, 13);
+    w.add_monster(x, y);
+    (w.monsters[0].speed, w.monsters[0].health) = (0, 5000);
+    assert!(!eats(w));
+}
+
+#[test]
+fn of_two_partners_the_hurt_one_goes_for_food() {
+    let mut w = hungry(&[WIDE; 24], 20, 20, 5, (15, 10));
+    w.add_player(Control::Partner);
+    put(&mut w, 2, 9, 11);
+    (w.players[2].health, w.players[2].most, w.players[2].wisdom) = (10, 20, 5);
+    for _ in 0..150 {
+        let inputs = [STILL, partner::think(&w, 1), partner::think(&w, 2)];
+        w.step(&inputs);
+    }
+    assert_eq!((w.players[1].health, w.players[2].health), (20, 15));
 }

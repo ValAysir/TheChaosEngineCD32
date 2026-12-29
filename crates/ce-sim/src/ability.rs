@@ -146,15 +146,7 @@ impl World {
             Ability::Bomb => self.throw(GadgetKind::Bomb, i, thrown),
             Ability::Molotov => self.throw(GadgetKind::Molotov, i, thrown),
             Ability::Dynamite => self.throw(GadgetKind::Dynamite, i, thrown),
-            Ability::ShotBurst => {
-                let volley = self.volley(i);
-                let strong = weapon::Volley { shots: 1, damage: volley.damage.max(tuning::BURST_DAMAGE), ..volley };
-                for dir in Dir8::ALL {
-                    let from = Actor { facing: dir, ..body.clone() };
-                    let shots = weapon::fire(&strong, &from, i, &self.map, &mut self.seed);
-                    self.bullets.extend(shots);
-                }
-            }
+            Ability::ShotBurst => self.burst(i, &body, false),
             Ability::Map => self.map_open = true,
             Ability::DestroyNodes => self.put(GadgetKind::Seeker, i, at),
             Ability::AirBurst => {
@@ -233,12 +225,15 @@ impl World {
             _ if g.flies() => return true,
             GadgetKind::Bomb => {
                 self.blast(at, tuning::BOMB_REACH, tuning::BOMB_DAMAGE, g.by);
-                self.splinters(g, Look::turning(Pictures::Small, 40), tuning::BOMB_DAMAGE, false);
+                self.splinters(g, Look::turning(Pictures::Small, 40), tuning::BOMB_DAMAGE);
             }
             GadgetKind::Rocket => {
                 self.show(SightKind::Blast, (at.0, at.1 - g.rise()));
                 self.noise(Noise::Large);
-                self.splinters(g, Look::turning(Pictures::Small, 40), tuning::BURST_DAMAGE, true);
+                let mut from = self.players[g.by].body.clone();
+                let (x, y) = from.centre();
+                (from.x, from.y, from.height) = (from.x + at.0 - x, from.y + at.1 - y, g.height);
+                self.burst(g.by, &from, true);
             }
             GadgetKind::Molotov => {
                 self.show(SightKind::Burst, at);
@@ -309,8 +304,19 @@ impl World {
         false
     }
 
-    /// Eight pieces fly off, over everything if they come from above.
-    fn splinters(&mut self, g: &Gadget, look: Look, damage: u8, over: bool) {
+    /// The best that player `i`'s weapon can ever do, eight ways at once, however good it is now;
+    /// over everything if it comes from above.
+    fn burst(&mut self, i: usize, from: &Actor, over: bool) {
+        let best = self.kits.get(i).and_then(|k| k.weapon.last()).copied().unwrap_or(weapon::PLAIN);
+        for dir in Dir8::ALL {
+            let from = Actor { facing: dir, ..from.clone() };
+            let shots = weapon::fire(&best, &from, i, &self.map, &mut self.seed);
+            self.bullets.extend(shots.into_iter().map(|b| Bullet { over, pierces: b.pierces || over, ..b }));
+        }
+    }
+
+    /// Eight pieces fly off.
+    fn splinters(&mut self, g: &Gadget, look: Look, damage: u8) {
         for dir in Dir8::ALL {
             let (dx, dy) = dir.step();
             self.bullets.push(Bullet {
@@ -325,11 +331,11 @@ impl World {
                 by: Some(g.by),
                 damage,
                 look,
-                pierces: over,
+                pierces: false,
                 through: Vec::new(),
                 inside: false,
                 lob: None,
-                over,
+                over: false,
             });
         }
     }

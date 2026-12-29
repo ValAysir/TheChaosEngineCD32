@@ -68,6 +68,8 @@ pub const COIN_FROM_PERSON: (i32, i32) = (176, 104);
 /// The same while the person walks on.
 pub const COIN_ON_THE_WAY: (i32, i32) = (120, 72);
 pub const COIN_DANGER: i32 = 3;
+/// Cells as for coins, for food: that does not go away.
+pub const FOOD_CELLS: usize = 7;
 pub const TETHER: i32 = 96;
 /// The same while the person walks.
 pub const KEEP_UP: i32 = 80;
@@ -131,7 +133,6 @@ pub const ROCKET: u16 = 24;
 /// Damage, and how far from the middle it reaches.
 pub const BOMB_DAMAGE: u8 = 40;
 pub const BOMB_REACH: i32 = 30;
-pub const BURST_DAMAGE: u8 = 50;
 pub const SPLINTER: u8 = 18;
 pub const MINE_DAMAGE: u8 = 60;
 pub const MINE_TOUCH: i32 = 16;

@@ -110,12 +110,46 @@ fn bomb_flies_then_bursts_in_eight_directions() {
 #[test]
 fn shot_burst_goes_eight_ways_and_is_strong() {
     let mut w = ready(Ability::ShotBurst);
+    w.set_weapon(0, grown());
     for (x, y) in [(9, 6), (4, 2), (7, 9)] {
-        monster(&mut w, x, y, 50);
+        monster(&mut w, x, y, 20);
     }
     w.step(&[B]);
     run(&mut w, 40);
     assert_eq!(w.monsters.len(), 0);
+}
+
+/// A weapon that starts with one weak shot and ends with four strong ones.
+fn grown() -> Vec<weapon::Volley> {
+    vec![weapon::PLAIN, weapon::Volley { shots: 4, damage: 11, ..weapon::PLAIN }]
+}
+
+#[test]
+fn bursts_are_as_strong_as_the_weapon_can_ever_be() {
+    // Found on the floor or used with the button, by somebody whose weapon is still at its weakest.
+    let mut c = contents((40, 40));
+    c.pickups = vec![Pickup { x: 10, y: 6, cell: 6 << 11 | (0x17C + 9) }];
+    c.kinds[9].effect = Effect::Special(Ability::ShotBurst);
+    let mut found = ready_with(Ability::Map, c);
+    found.set_weapon(0, grown());
+    put(&mut found, 0, 10, 6);
+    found.step(&[]);
+    let mut own = ready(Ability::ShotBurst);
+    own.set_weapon(0, grown());
+    own.step(&[B]);
+    let mut above = ready(Ability::AirBurst);
+    above.set_weapon(0, grown());
+    above.step(&[B]);
+    while above.bullets.is_empty() {
+        above.step(&[]);
+    }
+    for (w, over) in [(found, false), (own, false), (above, true)] {
+        assert!(w.players[0].power == 0 && w.bullets.len() == 32, "{}", w.bullets.len());
+        assert!(w.bullets.iter().all(|b| b.damage == 11 && b.over == over));
+        for dir in Dir8::ALL {
+            assert_eq!(w.bullets.iter().filter(|b| b.dir == dir).count(), 4, "{dir:?}");
+        }
+    }
 }
 
 #[test]
@@ -267,7 +301,8 @@ fn air_burst_reaches_over_walls() {
     w.set_kit(0, kit(&[Ability::AirBurst]));
     (w.players[0].owned, w.players[0].special) = (1, 1);
     put(&mut w, 0, 8, 8);
-    monster(&mut w, 8, 3, 50);
+    w.set_weapon(0, grown());
+    monster(&mut w, 8, 3, 20);
     w.step(&[]);
     w.step(&[B]);
     run(&mut w, 80);
