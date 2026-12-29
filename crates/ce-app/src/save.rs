@@ -151,9 +151,15 @@ impl Slots {
         Options { full_screen: has("full_screen on"), story: !has("story off"), music: volume("music"), effects: volume("effects") }
     }
 
-    pub fn set_options(&self, o: Options) -> io::Result<()> {
+    /// Where to find other players: a name or address, perhaps with a port.
+    pub fn server(&self) -> String {
+        let text = self.path("options.txt").and_then(|p| fs::read_to_string(p).ok()).unwrap_or_default();
+        text.lines().find_map(|l| l.strip_prefix("server ")).unwrap_or_default().trim().to_ascii_uppercase()
+    }
+
+    pub fn set_options(&self, o: Options, server: &str) -> io::Result<()> {
         let word = |on: bool| if on { "on" } else { "off" };
-        let text = format!("full_screen {}\nstory {}\nmusic {}\neffects {}\n", word(o.full_screen), word(o.story), o.music, o.effects);
+        let text = format!("full_screen {}\nstory {}\nmusic {}\neffects {}\nserver {server}\n", word(o.full_screen), word(o.story), o.music, o.effects);
         self.put("options.txt", &text)
     }
 
@@ -251,8 +257,8 @@ mod tests {
         let (_t, slots) = Temp::new("options");
         assert_eq!(slots.options(), Options::default());
         let o = Options { full_screen: true, story: false, music: 0, effects: 10 };
-        slots.set_options(o).unwrap();
-        assert_eq!(slots.options(), o);
+        slots.set_options(o, "PLAY.EXAMPLE.COM:99").unwrap();
+        assert_eq!((slots.options(), slots.server().as_str()), (o, "PLAY.EXAMPLE.COM:99"));
         // From before there was sound, and by somebody's own hand.
         let old = |text: &str| {
             slots.put("options.txt", text).unwrap();

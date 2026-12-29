@@ -209,6 +209,11 @@ impl Run {
         }
     }
 
+    /// From now on everybody left sits at this machine.
+    pub fn at_one_machine(&mut self) {
+        self.apart = false;
+    }
+
     /// The one person there is, if the computer has the other character.
     fn alone(&self) -> Option<usize> {
         match self.controls {

@@ -160,10 +160,6 @@ impl Session {
         &self.run
     }
 
-    pub fn into_run(self) -> Run {
-        self.run
-    }
-
     /// Whether the two machines have come to different ends, which nothing can mend.
     pub fn differs(&self) -> bool {
         self.differs
@@ -196,11 +192,6 @@ impl Session {
         }
         let silent = self.heard.elapsed();
         if silent > PATIENCE { Link::Waiting(silent) } else { Link::Good }
-    }
-
-    /// Round trip in milliseconds, once that is known.
-    pub fn ping(&self) -> Option<u32> {
-        self.p2p.network_stats(1 - self.me).ok().map(|s| s.ping as u32)
     }
 
     pub fn tick(&mut self, mine: &Press, levels: &dyn Levels) -> Tick {

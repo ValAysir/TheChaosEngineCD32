@@ -164,6 +164,7 @@ fn every_menu_page_can_be_left() {
     p.press(FIRE);
     for back in 0..2 {
         p.press(DOWN);
+        p.press(DOWN);
         p.press(FIRE);
         assert_eq!(p.at(), "menu Options");
         p.shot("f_options");
@@ -521,6 +522,7 @@ fn volumes_change_on_the_page_of_options() {
     p.game.press(Key::Escape);
     p.press(FIRE);
     p.press(DOWN);
+    p.press(DOWN);
     p.press(FIRE);
     p.press(DOWN);
     p.shot("f_volumes");
@@ -549,6 +551,7 @@ fn a_held_direction_runs_through_the_volumes() {
     let mut p = Player::new("held");
     p.game.press(Key::Escape);
     p.press(FIRE);
+    p.press(DOWN);
     p.press(DOWN);
     p.press(FIRE);
     p.press(DOWN);

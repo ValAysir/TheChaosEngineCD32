@@ -124,6 +124,17 @@ impl GameData {
         DataError::File { name: name.to_owned(), source: Box::new(source) }
     }
 
+    /// A number for everything that decides how the levels play.
+    pub fn sum(&self) -> Result<u64, DataError> {
+        let levels = LEVELS.map(|l| format!("{l}1CHAOS.CAS"));
+        let mut sum = 0xcbf2_9ce4_8422_2325u64;
+        for name in levels.chain([PROGRAM, ARCHIVE, LEVEL_TABLE].map(str::to_owned)) {
+            // FNV-1a.
+            sum = self.file(&name)?.iter().fold(sum, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
+        }
+        Ok(sum)
+    }
+
     /// A file's contents, unpacked if it is packed.
     pub fn file(&self, name: &str) -> Result<Vec<u8>, DataError> {
         let path = self.files.get(&name.to_ascii_uppercase()).ok_or_else(|| self.missing(name))?;

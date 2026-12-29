@@ -15,6 +15,8 @@ mod sound;
 mod text;
 #[cfg(test)]
 mod tests_game;
+#[cfg(test)]
+mod tests_online;
 
 use ce_data::disc::Disc;
 use ce_data::GameData;
@@ -27,7 +29,7 @@ use save::Slots;
 use sdl3::audio::{AudioCallback, AudioFormat, AudioSpec, AudioStream, AudioStreamWithCallback};
 use sdl3::event::Event;
 use sdl3::gamepad::{Axis, Button};
-use sdl3::keyboard::{Keycode, Scancode};
+use sdl3::keyboard::{Keycode, Mod, Scancode};
 use sdl3::pixels::{Color, PixelFormat};
 use sdl3::render::{FRect, ScaleMode};
 use seats::Device;
@@ -40,15 +42,21 @@ use std::time::{Duration, Instant};
 /// PAL update rate.
 const TICK: Duration = Duration::from_millis(20);
 const TRIGGER: i16 = 8000;
-const USAGE: &str = "usage: ce-app --data <CD32 data folder>   (or set CHAOS_DATA)";
+const USAGE: &str = "usage: ce-app --data <CD32 data folder> [--server <name or address[:port]>]   (or set CHAOS_DATA)";
 
-fn data_dir() -> Result<PathBuf, String> {
+/// The data folder, and a server for this time only.
+fn asked() -> Result<(PathBuf, Option<String>), String> {
+    let (mut data, mut server) = (std::env::var_os("CHAOS_DATA").map(PathBuf::from), None);
     let mut args = std::env::args_os().skip(1);
-    match args.next() {
-        Some(flag) if flag == "--data" => args.next().map(PathBuf::from).ok_or_else(|| USAGE.into()),
-        Some(_) => Err(USAGE.into()),
-        None => std::env::var_os("CHAOS_DATA").map(PathBuf::from).ok_or_else(|| USAGE.into()),
+    while let Some(flag) = args.next() {
+        let value = args.next().ok_or(USAGE)?;
+        match flag.to_str() {
+            Some("--data") => data = Some(value.into()),
+            Some("--server") => server = Some(value.into_string().map_err(|_| USAGE)?),
+            _ => return Err(USAGE.into()),
+        }
     }
+    Ok((data.ok_or(USAGE)?, server))
 }
 
 fn main() -> ExitCode {
@@ -90,7 +98,7 @@ fn speaker(sdl: &sdl3::Sdl, orders: Receiver<Order>) -> Result<(sdl3::AudioSubsy
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Read the data before opening a window, so a bad folder fails with just a message.
-    let folder = data_dir()?;
+    let (folder, server) = asked()?;
     let data = GameData::open(&folder)?;
     let disc = Disc::find(&folder);
     match &disc {
@@ -99,6 +107,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     let (sound, orders) = Sound::new(disc);
     let mut game = Game::new(data, Slots(saves_dir()), sound)?;
+    if let Some(server) = server {
+        game.server = server.to_ascii_uppercase();
+    }
 
     let sdl = sdl3::init()?;
     let video = sdl.video()?;
@@ -126,6 +137,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut frame = game::blank();
     let mut bytes = vec![0u8; WIDTH * HEIGHT * 4];
     let mut full_screen = false;
+    let mut typing = false;
     let mut last = Instant::now();
     let mut owed = Duration::ZERO;
 
@@ -147,6 +159,18 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     Button::Start => game.press(Key::Start(Device::Pad(which.raw()), pads.first())),
                     _ => {}
                 },
+                Event::KeyDown { keycode: Some(key), keymod, .. } if game.typing() => match key {
+                    Keycode::Escape => game.press(Key::Escape),
+                    Keycode::Return | Keycode::KpEnter => game.press(Key::Start(Device::Keyboard, pads.first())),
+                    Keycode::Backspace => game.press(Key::Erase),
+                    Keycode::V if keymod.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD | Mod::LGUIMOD | Mod::RGUIMOD) => {
+                        if let Ok(text) = video.clipboard().clipboard_text() {
+                            game.paste(&text);
+                        }
+                    }
+                    _ => {}
+                },
+                Event::TextInput { text, .. } if game.typing() => text.chars().for_each(|c| game.press(Key::Letter(c))),
                 Event::KeyDown { keycode: Some(key), repeat: false, .. } => match key {
                     Keycode::Escape => game.press(Key::Escape),
                     Keycode::R => game.press(Key::Menu),
@@ -161,6 +185,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 },
                 _ => {}
             }
+        }
+        if typing != game.typing() {
+            typing = game.typing();
+            // Letters as this keyboard has them, wherever they are on it.
+            if typing { video.text_input().start(canvas.window()) } else { video.text_input().stop(canvas.window()) }
         }
         if full_screen != game.options.full_screen {
             full_screen = game.options.full_screen;
@@ -194,10 +223,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 (axis(Scancode::Down) - axis(Scancode::Up)) * i16::MAX,
             )
         });
-        input.fire |= held(Scancode::Z);
-        input.lock |= held(Scancode::X);
-        input.special |= held(Scancode::A);
-        input.switch |= held(Scancode::S);
+        if !game.typing() {
+            input.fire |= held(Scancode::Z);
+            input.lock |= held(Scancode::X);
+            input.special |= held(Scancode::A);
+            input.switch |= held(Scancode::S);
+        }
 
         // Fixed-rate movement; drop time lost to a stall instead of catching up.
         let now = Instant::now();

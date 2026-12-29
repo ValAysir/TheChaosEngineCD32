@@ -1,6 +1,10 @@
 //! The whole game from the story to the credits, without any window: controls in, pictures out.
 
 use crate::compose::{HEIGHT, WIDTH};
+use crate::online::entry::{Done, Entry, What};
+use crate::online::lobby::{Lobby, Same, Step};
+use crate::online::session::{Link, GIVE_UP};
+use crate::online::together::{Parted, Together};
 use crate::panel;
 use crate::save::{Options, Place, Save, Slots, LOUDEST, SLOTS};
 use crate::scene::{Library, Scene, WHITE};
@@ -17,11 +21,15 @@ use ce_sim::run::{self, End};
 use ce_sim::{tuning, Control, Hire, Input, Kit, Noise, Press, Run, Stock};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Instant;
 
 type Error = Box<dyn std::error::Error>;
 
 /// How long the ending shows before a button ends it.
 const SEEN_TICKS: u32 = 50;
+/// Ticks in which leaving has to be asked for twice.
+const SURE_TICKS: u32 = 150;
+const PEOPLE: [Control; 2] = [Control::Human; 2];
 /// How long a note stays.
 const NOTE_TICKS: u32 = 200;
 const PALE: u32 = 0xF0_D8_A0;
@@ -52,6 +60,9 @@ pub enum Key {
     Lost(u32),
     FullScreen,
     Mute,
+    /// Typed, where something is asked for.
+    Letter(char),
+    Erase,
     /// For testing: other levels, and the end of this one.
     Skip(i32),
     Finish,
@@ -65,11 +76,18 @@ enum Page {
     Replace,
     Options,
     Controls,
+    Online,
 }
 
 /// A run through the game, and what goes with it on this machine.
 struct Live {
-    run: Run,
+    core: Core,
+    /// Which of the two this machine's first player is.
+    me: usize,
+    /// Whether the game is saved here: a guest's is not.
+    owner: bool,
+    /// Pressed, but not taken into an online game yet.
+    pending: Press,
     /// The level that shows, and how many have begun.
     scene: Option<Rc<Scene>>,
     begun: u32,
@@ -77,9 +95,30 @@ struct Live {
     saved: bool,
 }
 
+enum Core {
+    Here(Run),
+    Together(Box<Together>),
+}
+
 impl Live {
-    fn new(run: Run, saved: bool) -> Live {
-        Live { run, scene: None, begun: 0, saved }
+    fn new(core: Core, me: usize, saved: bool) -> Live {
+        Live { core, me, owner: me == 0, pending: Press::default(), scene: None, begun: 0, saved }
+    }
+
+    fn run(&self) -> &Run {
+        match &self.core {
+            Core::Here(run) => run,
+            Core::Together(t) => t.run(),
+        }
+    }
+
+    /// Unless it is shared with another machine.
+    fn own(&mut self) -> Option<&mut Run> {
+        if let Core::Here(run) = &mut self.core { Some(run) } else { None }
+    }
+
+    fn together(&self) -> Option<&Together> {
+        if let Core::Together(t) = &self.core { Some(t) } else { None }
     }
 }
 
@@ -87,6 +126,8 @@ enum Stage {
     Story(Box<Story>),
     Title,
     Menu(Page, List),
+    Entry(Entry),
+    Lobby(Box<Lobby>),
     Run(Box<Live>),
     Finale(Box<Finale>),
 }
@@ -119,6 +160,12 @@ pub struct Game {
     held: bool,
     /// Start or Enter was pressed, which chooses in menus.
     confirm: bool,
+    /// Where to find other players; one from the command line is not kept.
+    pub server: String,
+    /// Whether what is being chosen is for playing online.
+    hosting: bool,
+    /// Leaving has been asked for once, and this many ticks are left to do it again.
+    sure: u32,
 }
 
 impl Game {
@@ -139,6 +186,9 @@ impl Game {
             stock: Arc::new(Stock { kits, prices: data.prices()?, lives: data.first_lives()? }),
             reports: reports?,
             saves: slots.read(),
+            server: slots.server(),
+            hosting: false,
+            sure: 0,
             slots,
             sound,
             muted: false,
@@ -179,7 +229,7 @@ impl Game {
         let lines = match page {
             Page::Main => {
                 let saved = self.saves.iter().any(|s| matches!(s, Place::Saved(_)));
-                let words = ["NEW GAME", "CONTINUE", "OPTIONS", "QUIT"];
+                let words = ["NEW GAME", "CONTINUE", "PLAY ONLINE", "OPTIONS", "QUIT"];
                 words.map(|w| Line::new(w).open(w != "CONTINUE" || saved)).to_vec()
             }
             Page::Load => self.saves.iter().enumerate().map(|(n, place)| slot_line(n, place)).collect(),
@@ -198,6 +248,17 @@ impl Game {
                 ]
             }
             Page::Controls => vec![Line::new("BACK")],
+            Page::Online => {
+                let saved = self.saves.iter().any(|s| matches!(s, Place::Saved(_)));
+                let known = !self.server.is_empty();
+                vec![
+                    Line::new("HOST NEW GAME").open(known).with("YOU GET A CODE TO TELL YOUR FRIEND"),
+                    Line::new("HOST SAVED GAME").open(known && saved).with("YOU ARE PLAYER 1"),
+                    Line::new("JOIN GAME").open(known).with("WITH THE CODE THAT YOUR FRIEND TELLS YOU"),
+                    Line::new("SERVER").with(if known { &self.server } else { "TYPE THE NAME OF A SERVER FIRST" }),
+                    Line::new("BACK"),
+                ]
+            }
         };
         let mut list = List::new(lines);
         if page == Page::Main && self.saves.iter().any(|s| matches!(s, Place::Saved(_))) {
@@ -207,7 +268,7 @@ impl Game {
     }
 
     fn set_options(&mut self) {
-        if self.slots.set_options(self.options).is_err() {
+        if self.slots.set_options(self.options, &self.server).is_err() {
             self.say("OPTIONS COULD NOT BE SAVED");
         }
     }
@@ -236,14 +297,14 @@ impl Game {
                 }
             }
             Key::Menu | Key::Pause | Key::Escape => match &mut self.stage {
-                Stage::Run(live) => {
-                    if live.run.play().is_some() {
-                        live.run.pause();
-                    } else if key != Key::Pause {
-                        live.run.undo();
-                    }
-                }
+                Stage::Run(live) => match live.own() {
+                    Some(run) if run.play().is_some() => run.pause(),
+                    Some(run) if key != Key::Pause => run.undo(),
+                    Some(_) => {}
+                    None => self.press_together(key),
+                },
                 _ if key == Key::Pause => {}
+                Stage::Entry(_) | Stage::Lobby(_) => self.page(Page::Online),
                 Stage::Menu(page, list) => {
                     let page = *page;
                     // On the first page there is only the way out.
@@ -254,22 +315,86 @@ impl Game {
             },
             Key::Skip(steps) => {
                 if let Stage::Run(live) = &mut self.stage {
-                    live.run.skip(steps, &self.library);
+                    let Some(run) = live.own() else {
+                        return;
+                    };
+                    run.skip(steps, &self.library);
                     live.saved = false;
                 }
                 self.follow();
             }
             Key::Finish => {
                 if let Stage::Run(live) = &mut self.stage {
-                    live.run.finish();
+                    live.own().map(Run::finish);
+                }
+            }
+            Key::Letter(c) => {
+                if let Stage::Entry(entry) = &mut self.stage {
+                    entry.letter(c);
+                }
+            }
+            Key::Erase => {
+                if let Stage::Entry(entry) = &mut self.stage {
+                    entry.erase();
                 }
             }
         }
     }
 
+    /// Whether letters are being typed, so that they mean nothing else.
+    pub fn typing(&self) -> bool {
+        matches!(self.stage, Stage::Entry(_))
+    }
+
+    /// Everything that is there goes, and this comes instead.
+    pub fn paste(&mut self, text: &str) {
+        if let Stage::Entry(entry) = &mut self.stage {
+            entry.paste(text);
+        }
+    }
+
+    /// In an online game, what is pressed goes into it with the next tick.
+    fn press_together(&mut self, key: Key) {
+        let Stage::Run(live) = &mut self.stage else {
+            return;
+        };
+        let Some(together) = live.together() else {
+            return;
+        };
+        let waits = together.link() != Link::Good;
+        let elsewhere = matches!(together.run().stage(), run::Stage::Hire(h) if h.driver() != live.me);
+        let playing = together.run().play().is_some();
+        if key == Key::Pause {
+            live.pending.pause |= playing;
+        } else if waits || elsewhere {
+            // Nothing that is pressed here has any effect: this is the way out.
+            if self.sure > 0 {
+                self.page(Page::Main);
+            } else {
+                self.sure = SURE_TICKS;
+                self.say("PRESS AGAIN TO LEAVE THE GAME");
+            }
+        } else if playing {
+            live.pending.pause = true;
+        } else {
+            live.pending.undo = true;
+        }
+    }
+
     fn start(&mut self, device: Device, first: Option<u32>) {
-        let playing = matches!(&self.stage, Stage::Run(live) if live.run.play().is_some());
-        let joins = matches!(&self.stage, Stage::Run(live) if live.run.play().is_none_or(|p| p.pause.is_none()));
+        if let Stage::Run(live) = &self.stage {
+            if live.together().is_some() {
+                let going = live.run().play().is_some_and(|p| p.pause.is_none() && p.between.is_none());
+                if going && device != Device::Keyboard {
+                    self.press(Key::Pause);
+                } else {
+                    self.confirm = true;
+                }
+                return;
+            }
+        }
+        let playing = matches!(&self.stage, Stage::Run(live) if live.run().play().is_some());
+        let joins = matches!(&self.stage, Stage::Run(live) if live.run().play().is_none_or(|p| p.pause.is_none()));
         let pauses = match device {
             Device::Pad(id) => self.seats.pauses(id, first),
             Device::Keyboard => false,
@@ -287,18 +412,29 @@ impl Game {
     fn set_control(&mut self) {
         let control = self.control();
         if let Stage::Run(live) = &mut self.stage {
-            live.run.set_control(1, control);
+            let second = 1 - live.me;
+            if let Some(run) = live.own() {
+                run.set_control(second, control);
+            }
         }
     }
 
     fn pause(&mut self) {
         if let Stage::Run(live) = &mut self.stage {
-            live.run.stop();
+            if let Some(run) = live.own() {
+                run.stop();
+            } else if !self.paused() {
+                self.press(Key::Pause);
+            }
         }
     }
 
     fn back(&mut self, page: Page) {
-        self.page(if page == Page::Controls { Page::Options } else { Page::Main });
+        self.page(match page {
+            Page::Controls => Page::Options,
+            Page::Load | Page::Replace if self.hosting => Page::Online,
+            _ => Page::Main,
+        });
     }
 
     /// One tick. `ask` is the button for the computer's ability.
@@ -308,6 +444,7 @@ impl Game {
             self.ticks = self.ticks.wrapping_add(1);
         }
         let confirm = std::mem::take(&mut self.confirm);
+        self.sure = self.sure.saturating_sub(1);
         if let Some((_, left)) = &mut self.note {
             *left -= 1;
             self.note.take_if(|(_, left)| *left == 0);
@@ -319,7 +456,32 @@ impl Game {
             let [a, b] = *inputs;
             Input { walk: a.walk.or(b.walk), aim: a.aim.or(b.aim), fire: a.fire || b.fire, special: a.special || b.special, ..Input::default() }
         };
+        if let Stage::Lobby(lobby) = &mut self.stage {
+            let over = lobby.news().1;
+            match lobby.poll(Instant::now()) {
+                Step::Ready(deal) => self.together(deal.save, deal.delay)?,
+                Step::Going if pressed && (over || both.special) => self.page(Page::Online),
+                Step::Going => {}
+            }
+        }
         match &mut self.stage {
+            Stage::Lobby(_) => {}
+            Stage::Entry(entry) => {
+                let done = entry.step(&both).or((confirm && entry.full()).then_some(Done::Yes));
+                match (done, entry.what) {
+                    (Some(Done::Yes), What::Code) => {
+                        let code = ce_net::code(entry.text());
+                        self.lobby(code, None);
+                    }
+                    (Some(Done::Yes), What::Server) => {
+                        self.server = entry.text().to_owned();
+                        self.set_options();
+                        self.page(Page::Online);
+                    }
+                    (Some(Done::Back), _) => self.page(Page::Online),
+                    (None, _) => {}
+                }
+            }
             Stage::Story(story) => {
                 if !story.tick() || pressed {
                     self.go(Stage::Title);
@@ -349,8 +511,14 @@ impl Game {
             Stage::Run(live) => {
                 // At one machine it does not matter who presses what is not on the sticks.
                 let press = |i: usize| Press { input: inputs[i], ask, confirm, ..Press::default() };
-                live.run.step(&[press(0), press(1)], &self.library);
-                let noises = live.run.noises().to_vec();
+                let me = live.me;
+                let Some(run) = live.own() else {
+                    return self.tick_together(press(0));
+                };
+                let mut presses = [press(0), press(1)];
+                presses.rotate_right(me);
+                run.step(&presses, &self.library);
+                let noises = run.noises().to_vec();
                 self.follow();
                 self.hear(&noises);
             }
@@ -360,13 +528,104 @@ impl Game {
         Ok(())
     }
 
+    /// One tick of an online game.
+    fn tick_together(&mut self, press: Press) -> Result<(), Error> {
+        let Stage::Run(live) = &mut self.stage else {
+            return Ok(());
+        };
+        let Core::Together(together) = &mut live.core else {
+            return Ok(());
+        };
+        live.pending.confirm |= press.confirm;
+        let (tick, parted) = together.tick(&Press { input: press.input, ask: press.ask, ..live.pending }, &self.library);
+        if tick.taken {
+            live.pending = Press::default();
+        }
+        let owner = live.owner;
+        self.follow();
+        self.hear(&tick.noises);
+        if let Some(start) = tick.begun.filter(|_| owner) {
+            self.keep(start);
+        }
+        match parted {
+            Some(Parted::Alone | Parted::Over) => self.apart(),
+            Some(Parted::Left) => self.page(Page::Main),
+            Some(Parted::Broken) => {
+                self.page(Page::Main);
+                self.say("THE TWO GAMES DID NOT STAY THE SAME");
+            }
+            None => {}
+        }
+        self.sound.hush(self.paused());
+        self.sound.follow(&self.data, self.now());
+        Ok(())
+    }
+
+    /// The online game goes on as one at this machine.
+    fn apart(&mut self) {
+        let Stage::Run(live) = &mut self.stage else {
+            return;
+        };
+        let Core::Together(together) = &live.core else {
+            return;
+        };
+        let (mut run, other) = (together.run().clone(), 2 - live.me);
+        run.at_one_machine();
+        let over = matches!(run.stage(), run::Stage::Over(_));
+        let left = matches!(run.stage(), run::Stage::Over(End::Left));
+        live.core = Core::Here(run);
+        self.follow();
+        if !over {
+            self.say(format!("PLAYER {other} HAS LEFT"));
+        } else if left && other == 1 {
+            // Only the one who chooses first can go back from there.
+            self.say("PLAYER 1 HAS ENDED THE GAME");
+        }
+    }
+
+    /// Waits for the other one, as the host or with his code.
+    fn lobby(&mut self, code: Option<ce_net::Code>, save: Option<Save>) {
+        let same = self.data.sum().map(|data| Same { rules: crate::online::rules(), data });
+        match same.map_err(Error::from).and_then(|same| Ok(Lobby::new(&self.server, code, save, same)?)) {
+            Ok(lobby) => self.go(Stage::Lobby(Box::new(lobby))),
+            Err(e) => {
+                eprintln!("online: {e}");
+                self.page(Page::Online);
+                self.say("THERE IS NO NETWORK");
+            }
+        }
+    }
+
+    /// Both are there.
+    fn together(&mut self, save: Option<Save>, delay: usize) -> Result<(), Error> {
+        let Stage::Lobby(lobby) = &mut self.stage else {
+            return Ok(());
+        };
+        let me = usize::from(!lobby.host());
+        let line = lobby.hand_over();
+        self.seats = Seats::default();
+        let stock = self.stock.clone();
+        let run = match save {
+            Some(save) => Run::resume(save, PEOPLE, true, stock, &self.library),
+            None => Run::hire(PEOPLE, true, stock),
+        };
+        match Together::new(run, me, delay, line) {
+            Some(together) => {
+                self.go(Stage::Run(Box::new(Live::new(Core::Together(Box::new(together)), me, save.is_some()))));
+                self.follow();
+            }
+            None => self.page(Page::Online),
+        }
+        Ok(())
+    }
+
     fn paused(&self) -> bool {
-        matches!(&self.stage, Stage::Run(live) if live.run.play().is_some_and(|p| p.pause.is_some()))
+        matches!(&self.stage, Stage::Run(live) if live.run().play().is_some_and(|p| p.pause.is_some()))
     }
 
     fn hear(&mut self, noises: &[Noise]) {
         if let Stage::Run(live) = &self.stage {
-            if let Some(play) = live.run.play() {
+            if let Some(play) = live.run().play() {
                 self.sound.hear(noises, play.start.characters);
             }
         }
@@ -377,7 +636,8 @@ impl Game {
         let Stage::Run(live) = &mut self.stage else {
             return;
         };
-        if let run::Stage::Over(end) = live.run.stage() {
+        // An online one takes leave of the other machine first.
+        if let Some(run::Stage::Over(end)) = live.own().map(|r| r.stage()) {
             match end {
                 End::Left => self.page(Page::Main),
                 End::Broken => {
@@ -394,13 +654,16 @@ impl Game {
             }
             return;
         }
-        let Some(play) = live.run.play().filter(|_| live.run.begun() != live.begun) else {
+        let (run, together) = (live.run(), live.together().is_some());
+        let begun = run.begun();
+        let Some(play) = run.play().filter(|_| begun != live.begun) else {
             return;
         };
-        live.begun = live.run.begun();
+        // Which of the levels of an online game are certain, it says itself.
+        let (start, fresh) = (play.start, play.fresh && live.owner && !together);
+        live.begun = begun;
         self.visits += 1;
         self.ticks = 0;
-        let (start, fresh) = (play.start, play.fresh);
         let scene = self.library.scene(&start).ok();
         let shown = live.scene.as_ref().map(|s| (s.letter, s.characters));
         // The same level again is not another one.
@@ -433,9 +696,9 @@ impl Game {
     fn now(&self) -> Now {
         match &self.stage {
             Stage::Story(_) => Now::Story,
-            Stage::Title | Stage::Menu(..) => Now::Title,
+            Stage::Title | Stage::Menu(..) | Stage::Entry(_) | Stage::Lobby(_) => Now::Title,
             Stage::Finale(finale) => finale.part(),
-            Stage::Run(live) => match live.run.play() {
+            Stage::Run(live) => match live.run().play() {
                 Some(play) if play.between.is_none() && play.world.won() => Now::Silence,
                 Some(play) if play.between.is_none() => {
                     let (x, y) = play.world.view();
@@ -482,15 +745,24 @@ impl Game {
 
     fn picked(&mut self, page: Page, n: usize) -> Result<(), Error> {
         match (page, n) {
-            (Page::Main, 0) => match self.saves.iter().position(|s| *s == Place::Empty) {
+            (Page::Main | Page::Online, 0) => {
+                self.hosting = page == Page::Online;
+                match self.saves.iter().position(|s| *s == Place::Empty) {
                 Some(free) => {
                     self.slot = free;
                     self.begin();
                 }
                 None => self.page(Page::Replace),
-            },
-            (Page::Main, 1) => self.page(Page::Load),
-            (Page::Main, 2) => self.page(Page::Options),
+                }
+            }
+            (Page::Main | Page::Online, 1) => {
+                self.hosting = page == Page::Online;
+                self.page(Page::Load);
+            }
+            (Page::Main, 2) => self.page(Page::Online),
+            (Page::Main, 3) => self.page(Page::Options),
+            (Page::Online, 2) => self.go(Stage::Entry(Entry::new(What::Code, ""))),
+            (Page::Online, 3) => self.go(Stage::Entry(Entry::new(What::Server, &self.server))),
             (Page::Main, _) => self.quit = true,
             (Page::Replace, n) => {
                 self.slot = n;
@@ -499,8 +771,12 @@ impl Game {
             (Page::Load, n) => {
                 if let Place::Saved(save) = self.saves[n] {
                     self.slot = n;
+                    if self.hosting {
+                        self.lobby(None, Some(save));
+                        return Ok(());
+                    }
                     let run = Run::resume(save, [Control::Human, self.control()], false, self.stock.clone(), &self.library);
-                    self.go(Stage::Run(Box::new(Live::new(run, true))));
+                    self.go(Stage::Run(Box::new(Live::new(Core::Here(run), 0, true))));
                     self.follow();
                 }
             }
@@ -516,15 +792,18 @@ impl Game {
                 self.options_at(3);
             }
             (Page::Options, 4) => self.page(Page::Controls),
-            (Page::Options | Page::Controls, _) => self.back(page),
+            (Page::Options | Page::Controls | Page::Online, _) => self.back(page),
         }
         Ok(())
     }
 
     /// A new game in the slot that has been chosen.
     fn begin(&mut self) {
+        if self.hosting {
+            return self.lobby(None, None);
+        }
         let run = Run::hire([Control::Human, self.control()], false, self.stock.clone());
-        self.go(Stage::Run(Box::new(Live::new(run, false))));
+        self.go(Stage::Run(Box::new(Live::new(Core::Here(run), 0, false))));
     }
 
     pub fn draw(&self, out: &mut [u32]) {
@@ -554,12 +833,15 @@ impl Game {
                 let heading = match page {
                     Page::Replace => "NO FREE PLACE. WHICH GAME MAY GO?",
                     Page::Load => "GO ON FROM",
+                    Page::Online => "TWO PLAYERS, EACH AT HOME",
                     _ => "",
                 };
                 self.small.centred(heading, 48, PALE, out);
                 self.list(list, top, out);
             }
             Stage::Run(live) => self.draw_run(live, out),
+            Stage::Entry(entry) => self.draw_entry(entry, out),
+            Stage::Lobby(lobby) => self.draw_lobby(lobby, out),
         }
         if let Some((text, _)) = &self.note {
             self.small.centred(text, 4, 0xFF_6040, out);
@@ -567,8 +849,11 @@ impl Game {
     }
 
     fn draw_run(&self, live: &Live, out: &mut [u32]) {
-        let (play, scene) = match (live.run.stage(), &live.scene) {
-            (run::Stage::Hire(hire), _) => return self.draw_hire(hire, out),
+        let (play, scene) = match (live.run().stage(), &live.scene) {
+            (run::Stage::Hire(hire), _) => {
+                self.draw_hire(hire, live.together().map(Together::me), out);
+                return self.draw_link(live, out);
+            }
             (run::Stage::Play(play), Some(scene)) => (play, scene),
             _ => return out.fill(0),
         };
@@ -581,7 +866,11 @@ impl Game {
             }
             let mut list = list.clone();
             for line in list.lines.iter_mut().filter(|l| l.text == run::LEAVE) {
-                let detail = if !live.saved {
+                let detail = if live.together().is_some() {
+                    "THE OTHER ONE GOES ON WITH THE COMPUTER"
+                } else if !live.owner {
+                    "ONLY THE HOST HAS THIS GAME SAVED"
+                } else if !live.saved {
                     "THIS LEVEL COULD NOT BE SAVED"
                 } else if between.is_some() {
                     "THIS LEVEL WILL HAVE TO BE PLAYED AGAIN"
@@ -596,8 +885,81 @@ impl Game {
                 panel::sign(&panel::game_over(), &WHITE, out);
             } else if play.ready > 0 {
                 panel::sign(&scene.signs[0], &scene.signs_pal, out);
+                if live.together().is_some() {
+                    let who = NAMES[play.start.characters[live.me]];
+                    self.small.centred(&format!("YOU ARE PLAYER {}, THE {who}", live.me + 1), 150, 0xFF_FFFF, out);
+                }
             }
         }
+        self.draw_link(live, out);
+    }
+
+    /// What there is to say about the line to the other machine.
+    fn draw_link(&self, live: &Live, out: &mut [u32]) {
+        let Some(together) = live.together() else {
+            return;
+        };
+        let other = 2 - live.me;
+        match together.link() {
+            Link::Starting => self.small.centred("STARTING", 120, PALE, out),
+            Link::Waiting(silent) => {
+                screens::dim(out);
+                self.small.centred(&format!("WAITING FOR PLAYER {other}"), 112, 0xFF_FFFF, out);
+                let left = GIVE_UP.saturating_sub(silent).as_secs();
+                self.small.centred(&format!("THE COMPUTER TAKES OVER IN {left}"), 126, PALE, out);
+            }
+            Link::Good if together.poor() => self.small.centred("SLOW LINE", 14, 0xFF_6040, out),
+            Link::Good => {}
+        }
+    }
+
+    fn draw_entry(&self, entry: &Entry, out: &mut [u32]) {
+        out.fill(0);
+        screens::painting(&self.menu.back, (0, 28), out);
+        screens::dim(out);
+        let blink = self.ticks / 12 % 2 == 0;
+        match entry.what {
+            What::Code => {
+                self.small.centred("THE CODE OF YOUR FRIEND'S GAME", 70, PALE, out);
+                // A cell of three letters' width for each.
+                for n in 0..ce_net::CODE {
+                    let letter = entry.text().chars().nth(n);
+                    let mut word = [' '; ce_net::CODE * 2 - 1];
+                    word[n * 2] = letter.unwrap_or(' ');
+                    let here = n == entry.cursor();
+                    text::big(&self.menu, &word.iter().collect::<String>(), 108, here, false, out);
+                    if letter.is_none() || here && blink {
+                        let mut line = [' '; ce_net::CODE * 4 - 3];
+                        line[n * 4] = '-';
+                        self.small.centred(&line.iter().collect::<String>(), 128, if here { 0xFF_FFFF } else { PALE }, out);
+                    }
+                }
+                self.small.centred("TYPE IT, OR UP AND DOWN FOR A LETTER", 170, PALE, out);
+                self.small.centred("FIRE FOR THE NEXT ONE. ESC OR B: BACK", 184, PALE, out);
+            }
+            What::Server => {
+                self.small.centred("THE SERVER WHERE PLAYERS MEET", 70, PALE, out);
+                self.small.centred(&format!("{}{}", entry.text(), if blink { "-" } else { " " }), 112, 0xFF_FFFF, out);
+                self.small.centred("TYPE A NAME OR ADDRESS ON THE KEYBOARD,", 156, PALE, out);
+                self.small.centred("OR PASTE IT WITH CTRL AND V", 170, PALE, out);
+                self.small.centred("ENTER: DONE. ESC: BACK", 184, PALE, out);
+            }
+        }
+    }
+
+    fn draw_lobby(&self, lobby: &Lobby, out: &mut [u32]) {
+        out.fill(0);
+        screens::painting(&self.menu.back, (0, 28), out);
+        screens::dim(out);
+        let (news, over) = lobby.news();
+        if let Some(code) = lobby.code() {
+            self.small.centred("TELL YOUR FRIEND THIS CODE", 70, PALE, out);
+            let wide: String = code.chars().flat_map(|c| [c, ' ']).collect();
+            text::big(&self.menu, wide.trim_end(), 100, true, false, out);
+        }
+        let dots = if over { 0 } else { (self.ticks / 20 % 4) as usize };
+        self.small.centred(&format!("{news}{:<3}", ".".repeat(dots)), 150, 0xFF_FFFF, out);
+        self.small.centred(if over { "ANY BUTTON: BACK" } else { "ESC OR B: BACK" }, 184, PALE, out);
     }
 
     fn list(&self, list: &List, top: i32, out: &mut [u32]) {
@@ -609,10 +971,13 @@ impl Game {
         }
     }
 
-    fn draw_hire(&self, hire: &Hire, out: &mut [u32]) {
+    /// `me`: which player sits here, if the other one is elsewhere.
+    fn draw_hire(&self, hire: &Hire, me: Option<usize>, out: &mut [u32]) {
         screens::hire(&self.art, &self.hire, hire, &self.stock.kits, self.stock.lives, out);
         let full = hire.picks().len() == 2;
         let ask = match (hire.picks().len(), hire.driver()) {
+            (_, driver) if me.is_some_and(|me| me != driver) => "THE OTHER PLAYER IS CHOOSING",
+            (0 | 1, _) if me.is_some() => "CHOOSE YOUR CHARACTER",
             (0, _) => "PLAYER 1: CHOOSE YOUR CHARACTER",
             (1, 1) => "PLAYER 2: CHOOSE YOUR CHARACTER",
             (1, _) => "NOW CHOOSE THE COMPUTER'S CHARACTER",
@@ -652,7 +1017,9 @@ impl Game {
             Stage::Title => "title".into(),
             Stage::Menu(page, _) => format!("menu {page:?}"),
             Stage::Finale(_) => "ending".into(),
-            Stage::Run(live) => match live.run.play() {
+            Stage::Entry(e) => format!("entry {:?}", e.what),
+            Stage::Lobby(l) => format!("lobby {}", l.news().0),
+            Stage::Run(live) => match live.run().play() {
                 None => "hire".into(),
                 Some(p) => {
                     let what = if p.pause.is_some() { "paused" } else if p.between.is_some() { "after" } else { "level" };
@@ -664,13 +1031,34 @@ impl Game {
 
     pub fn end(&mut self, won: bool) {
         if let Stage::Run(live) = &mut self.stage {
-            live.run.end(won);
+            live.own().expect("not online").end(won);
         }
     }
 
     fn play(&self) -> &run::Play {
         let Stage::Run(live) = &self.stage else { panic!("not playing") };
-        live.run.play().expect("not playing")
+        live.run().play().expect("not playing")
+    }
+
+    /// The line of the menu that is pointed at.
+    pub fn pointed(&self) -> Option<String> {
+        let Stage::Menu(_, list) = &self.stage else { return None };
+        Some(list.lines[list.cursor].text.clone())
+    }
+
+    pub fn code(&self) -> Option<String> {
+        let Stage::Lobby(lobby) = &self.stage else { return None };
+        lobby.code()
+    }
+
+    pub fn players(&self) -> [&ce_sim::Player; 2] {
+        let players = self.play().world.players();
+        [&players[0], &players[1]]
+    }
+
+    /// Whether the run is this machine's only.
+    pub fn alone(&self) -> bool {
+        matches!(&self.stage, Stage::Run(live) if live.together().is_none())
     }
 
     /// The first player on the level.
