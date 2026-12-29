@@ -1012,11 +1012,12 @@ impl World {
 
     /// The manual: a partner left off screen reappears near player 1 after about three seconds.
     fn fetch_lost_partners(&mut self) {
-        let (vx, vy) = self.view();
+        // Seen in every window, not only in the largest.
+        let (vx, vy) = self.view_of(tuning::ROOM);
         for i in 0..self.players.len() {
             let p = &self.players[i];
-            let on_screen = (p.body.x + 32 > vx && p.body.x < vx + tuning::SEEN.0)
-                && (p.body.y + 32 > vy && p.body.y < vy + tuning::SEEN.1);
+            let on_screen = (p.body.x + 32 > vx && p.body.x < vx + tuning::ROOM.0)
+                && (p.body.y + 32 > vy && p.body.y < vy + tuning::ROOM.1);
             if p.control != Control::Partner || !p.standing() || on_screen {
                 self.players[i].away = 0;
                 continue;

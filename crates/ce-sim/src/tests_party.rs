@@ -458,3 +458,22 @@ fn leaving_with_someone_out_works_through_a_door() {
     assert!(w.finished().is_some());
     assert_eq!(w.leave_with().members[1].lives, 2);
 }
+
+#[test]
+fn a_partner_that_some_windows_do_not_show_is_fetched() {
+    let row = ".".repeat(80);
+    // To the left and right, and above and below, of someone in the middle of a large field.
+    for (dx, dy) in [(-240, 0), (240, 0), (0, -140), (0, 140)] {
+        let mut w = World::open(&level(&vec![row.as_str(); 80]), 'A', contents((40, 40)), 0);
+        w.add_player(Control::Partner);
+        put(&mut w, 0, 40, 40);
+        let lead = w.players[0].body.clone();
+        (w.players[1].body.x, w.players[1].body.y) = (lead.x + dx, lead.y + dy);
+        for _ in 0..tuning::LOST_TICKS {
+            // Without orders it stands where it is.
+            w.step(&[]);
+        }
+        let b = &w.players[1].body;
+        assert!((b.x - lead.x).abs() < 60 && (b.y - lead.y).abs() < 60, "{dx} {dy}: {} {}", b.x - lead.x, b.y - lead.y);
+    }
+}

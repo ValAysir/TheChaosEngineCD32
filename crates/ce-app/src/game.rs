@@ -876,7 +876,9 @@ impl Game {
         }
         if let Some((text, _)) = &self.note {
             out.top();
-            self.small.centred(text, 4, 0xFF_6040, out);
+            // Over a level, nodes and treasure are at the very top.
+            let over_level = (out.width, out.height) == size;
+            self.small.centred(text, if over_level { 19 } else { 4 }, 0xFF_6040, out);
         }
     }
 
@@ -1022,7 +1024,7 @@ impl Game {
         };
         let mine = me.is_none_or(|me| me == hire.driver());
         let hint = !full && mine && self.ticks / 125 % 3 == 2;
-        self.small.centred(if hint { "HOLD X TO READ ABOUT HIM" } else { ask }, 191, 0xFF_FFFF, out);
+        self.small.centred(if hint { "HOLD X, OR S ON A KEYBOARD: ABOUT HIM" } else { ask }, 191, 0xFF_FFFF, out);
         if let Some(report) = self.reports.get(hire.cursor()).filter(|_| self.about && !full) {
             screens::dim(out);
             screens::dim(out);

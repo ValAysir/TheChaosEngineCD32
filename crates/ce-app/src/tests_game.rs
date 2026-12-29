@@ -617,6 +617,17 @@ fn a_level_has_the_shape_that_is_chosen() {
         assert_eq!(p.frame.pixels.len(), p.frame.width * p.frame.height);
     }
     p.game.options.shape = Shape::Auto;
+    // A note leaves the numbers above it alone.
+    p.wait(1);
+    let above = |p: &mut Player| {
+        p.game.draw(deck, &mut p.frame);
+        p.frame.pixels[..16 * p.frame.width].to_vec()
+    };
+    let before = above(&mut p);
+    p.game.press(Key::Mute);
+    assert!(before == above(&mut p));
+    p.shot("w_note");
+    p.game.press(Key::Mute);
     p.game.press(Key::Skip(1));
     for t in 0..700 {
         p.game.tick(&[Input { walk: Some(if t / 40 % 2 == 0 { Dir8::N } else { Dir8::NE }), ..FIRE }, NOTHING], false).unwrap();
