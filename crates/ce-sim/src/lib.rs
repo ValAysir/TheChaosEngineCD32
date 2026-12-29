@@ -919,7 +919,7 @@ impl World {
 
     fn meet_wall(&mut self, b: &Bullet) {
         let target = self.scenery.target(&self.map, b.x, b.y, b.height).filter(|_| b.by.is_some());
-        self.show(if target.is_some() { SightKind::Clang } else { SightKind::Spark }, (b.x, b.y));
+        self.show(if target.is_some() { SightKind::Clang } else { SightKind::Spark }, (b.x, b.y - b.rise()));
         if let Some(target) = target {
             self.hit_target(target);
         }
@@ -943,13 +943,13 @@ impl World {
             (monster.hit_by, monster.hurt, monster.awake) = (Some(by), tuning::HURT_SHOWS, true);
             b.through.push(monster.id);
             self.noise(Noise::Struck);
-            self.show(SightKind::Hit, (b.x, b.y));
+            self.show(SightKind::Hit, (b.x, b.y - b.rise()));
             return !b.pierces;
         }
         let Some(i) = self.nodes.iter().position(|n| !wall && n.is_hit(b.x, b.y)) else {
             return false;
         };
-        self.show(SightKind::Clang, (b.x, b.y));
+        self.show(SightKind::Clang, (b.x, b.y - b.rise()));
         self.hit_node(i, Some(by));
         true
     }

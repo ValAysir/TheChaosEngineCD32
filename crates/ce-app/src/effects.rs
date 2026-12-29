@@ -4,6 +4,7 @@ use crate::compose::Drawn;
 use ce_data::gfx::Image;
 use ce_data::monsters::Sheet;
 use ce_data::Palette;
+use ce_sim::tuning::GUN;
 use ce_sim::{Bullet, Coin, Gadget, GadgetKind, Monster, Pictures, Player, Sight, SightKind};
 use std::collections::BTreeMap;
 
@@ -34,8 +35,9 @@ enum Size {
 const COINS: [usize; 2] = [120, 128];
 /// Flashes at the muzzle, clockwise from up.
 const FLASHES: usize = 20;
-/// Where flashes are, from the middle of whoever fires.
+/// Where flashes are, from the middle of whoever fires: straight on, and along each side of a diagonal.
 const REACH: i32 = 18;
+const ACROSS: i32 = 13;
 
 fn frames(kind: SightKind) -> (Size, &'static [usize]) {
     match kind {
@@ -103,9 +105,10 @@ impl Pool {
 
     pub fn flash(&self, player: &Player) -> Option<Drawn<'_>> {
         let ((x, y), (dx, dy)) = (player.body.centre(), player.body.facing.step());
-        let at = (x + dx * REACH, y + dy * REACH - 4);
+        let reach = if dx != 0 && dy != 0 { ACROSS } else { REACH };
+        let at = (x + dx * reach, y + dy * reach - GUN);
         let mut drawn = Pool::middle(&self.large, FLASHES + player.body.facing.index(), at, &self.palette)?;
-        drawn.foot += 8 * dy;
+        drawn.foot += 8 * dy + GUN - 4;
         Some(drawn)
     }
 
@@ -144,7 +147,7 @@ impl Pool {
         let (dx, dy) = bullet.dir.step();
         let gap = i32::from(look.gap);
         let tail = look.tail.iter().flatten().zip(1..).filter(|&(_, n)| n * gap <= 6 * i32::from(bullet.age) + 6);
-        let tail = tail.map(|(&image, n)| (usize::from(image), (bullet.x - dx * gap * n, bullet.y - dy * gap * n)));
+        let tail = tail.map(|(&image, n)| (usize::from(image), (bullet.x - dx * gap * n, bullet.y - bullet.rise() - dy * gap * n)));
         let drawn = std::iter::once((index, (bullet.x, bullet.y - bullet.rise())))
             .chain(tail)
             .filter_map(|(index, at)| Pool::middle(images, index, at, palette));

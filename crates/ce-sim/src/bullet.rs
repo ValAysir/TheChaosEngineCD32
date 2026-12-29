@@ -1,4 +1,4 @@
-use crate::tuning::{BOX, LOB_REACH};
+use crate::tuning::{BOX, GUN, LOB_REACH};
 use crate::{Actor, Dir8, Map};
 
 /// Fractions of a pixel that speeds are given in.
@@ -90,7 +90,8 @@ impl Bullet {
 
     /// How high it is drawn above its place on the floor.
     pub fn rise(&self) -> i32 {
-        self.lob.map_or(0, |all| {
+        let held = if self.by.is_some() && !self.over { GUN } else { 0 };
+        self.lob.map_or(held, |all| {
             let (t, all) = (i32::from(self.age), i32::from(all).max(1));
             (t * (all - t) * 160 / (all * all)).max(0)
         })

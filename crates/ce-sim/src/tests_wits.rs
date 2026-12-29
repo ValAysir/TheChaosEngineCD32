@@ -381,3 +381,14 @@ fn a_wise_partner_leaves_coins_in_steam() {
     };
     assert_eq!([goes(0), goes(10)], [true, false]);
 }
+
+#[test]
+fn shots_leave_the_gun_not_the_boots() {
+    for dir in Dir8::ALL {
+        let mut w = with_coin(&[WIDE; 24], (10, 10), (14, 14), 10, (30, 20));
+        until(&mut w, 30, Input { aim: Some(dir), fire: true, ..STILL }, |w| !w.bullets.is_empty());
+        let (b, (_, y)) = (&w.bullets[0], w.players[0].body.centre());
+        // On the floor it goes from the middle; what shows is as high as the gun in the pictures.
+        assert_eq!((b.y - y, b.rise()), (dir.step().1 * tuning::MUZZLE, 7), "{dir:?}");
+    }
+}

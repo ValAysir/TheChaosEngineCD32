@@ -22,6 +22,8 @@ pub const RELOAD: u8 = 10;
 pub const FLASH: u8 = 3;
 /// How far in front of the box centre a bullet starts.
 pub const MUZZLE: i32 = 12;
+/// How high above the floor characters hold their guns: only for the picture.
+pub const GUN: i32 = 7;
 /// Monsters: pixels per tick, hits to kill, and how close wakes one.
 pub const MONSTER_SPEED: i32 = 1;
 pub const MONSTER_HEALTH: u16 = 3;
