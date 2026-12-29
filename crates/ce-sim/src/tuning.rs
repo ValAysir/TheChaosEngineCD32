@@ -11,7 +11,7 @@ pub const MOST_SPEED: u8 = 10;
 /// The computer's when nothing else is said; and what it lacks costs so many ticks before it shoots.
 pub const WISDOM: u8 = 10;
 pub const MOST_WISDOM: u8 = 10;
-pub const SLOW_WITS: u8 = 2;
+pub const SLOW_WITS: u8 = 1;
 /// Ticks each frame of the walk cycle is shown.
 pub const STEP_TICKS: u32 = 6;
 /// Bullet pixels per tick, and how many ticks one lasts.
@@ -63,8 +63,12 @@ pub const FORESIGHT: u8 = 4;
 /// person than this; and leaves one that a monster is as near to as this for each step of wisdom.
 pub const COIN_CELLS: usize = 4;
 pub const COIN_FROM_PERSON: (i32, i32) = (176, 104);
+/// The same while the person walks on.
+pub const COIN_ON_THE_WAY: (i32, i32) = (120, 72);
 pub const COIN_DANGER: i32 = 3;
 pub const TETHER: i32 = 96;
+/// The same while the person walks.
+pub const KEEP_UP: i32 = 80;
 /// Top of a node's foot, from the top of its sprite. The foot is as deep as a person's box.
 pub const NODE_FOOT: i32 = 34;
 /// From the middle of an arrival point to the first character's sprite.

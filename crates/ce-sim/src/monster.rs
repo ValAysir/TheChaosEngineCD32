@@ -29,12 +29,16 @@ const ON_TARGET: (i32, i32) = (5, 6);
 /// What shoots comes at least as near as this; and for how long it goes on when it cannot shoot from where it is.
 const NEAR_ENOUGH: i32 = 28;
 const SEEKING: u8 = 16;
+/// Nearer than this it would walk into people.
+const BESIDE: i32 = 20;
 /// A frog sits, then leaps, for this long.
 const SIT: u16 = 26;
 const LEAP: u16 = 22;
 /// The blob gathers itself, then leaps up and comes down.
 const BLOB_REST: u16 = 90;
 const BLOB_LEAP: u16 = 48;
+/// How far down it blows.
+const MOST_STEAM: i32 = 80;
 /// Hidden fire flickers for this long before it shoots.
 const WARNING: u16 = 24;
 /// Steam blows for this long. Its first four images are of the shut valve.
@@ -90,8 +94,8 @@ pub(crate) struct Around<'a> {
     /// The last boss's shots.
     pub baron: &'a [Object],
     pub patrols: &'a [Vec<(i8, i8)>],
-    /// The other monsters that move, by number.
-    pub others: Vec<(u32, (i32, i32))>,
+    /// The other monsters that move, by number, and whether they keep their distance to shoot.
+    pub others: Vec<(u32, (i32, i32), bool)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -211,7 +215,7 @@ impl Monster {
     }
 
     /// Whether it walks and shoots.
-    fn gunner(&self) -> bool {
+    pub(crate) fn gunner(&self) -> bool {
         self.shot != 0 && self.family() == Family::Walker
     }
 
@@ -410,19 +414,23 @@ impl Monster {
     /// until it can shoot again. False if it has to come nearer first.
     fn keeps_off(&mut self, around: &Around, dx: i32, dy: i32) -> bool {
         self.seeks = self.seeks.saturating_sub(1);
-        if !self.gunner() || self.seeks > 0 {
+        let far = dx.abs().max(dy.abs());
+        // Right beside somebody there is nothing to be gained by going on.
+        if !self.gunner() || self.seeks > 0 && far > BESIDE {
             return false;
         }
         let lobbed = pattern(self.shot).lobbed;
         let reach = (i32::from(self.shot_range) * 12).clamp(NEAR_ENOUGH, tuning::KEEP_OFF);
-        let far = dx.abs().max(dy.abs());
         if far > reach || !(lobbed || self.sees(around.map, dx, dy)) {
             return false;
+        }
+        if self.makes_room(around, (dx, dy), reach) {
+            return true;
         }
         if !lobbed && !in_line(dx, dy, ON_TARGET) {
             // Along the shorter side, onto a straight line or out to a diagonal: that is never nearer.
             let shorter = if dx.abs() < dy.abs() { (dx, 0) } else { (0, dy) };
-            let out = if dx.abs().min(dy.abs()) * 2 > far { -1 } else { 1 };
+            let out = if dx.abs().min(dy.abs()) * 2 > far || self.lane_taken(around, dx, dy) { -1 } else { 1 };
             let pixels = self.pixels(self.speed);
             let way = Dir8::toward(shorter.0 * out, shorter.1 * out);
             let before = (self.body.x, self.body.y);
@@ -435,19 +443,51 @@ impl Monster {
                 self.body.walking_ticks = self.body.walking_ticks.wrapping_add(1);
                 return true;
             }
-            // No room for that.
-            self.seeks = SEEKING;
-            return false;
+            // No room for that. Where it is may do, or somebody else is there and shoots.
+            let taken = way.is_some_and(|way| self.free(around, way.step().0, way.step().1));
+            if far > BESIDE && !taken && !in_line(dx, dy, NEARLY) {
+                self.seeks = SEEKING;
+                return false;
+            }
         }
         let way = heading(dx, dy).unwrap_or(self.body.facing);
         // A shot is not aimed as exactly as it sees: it may catch on a corner.
         let (x, y) = way.step();
-        if !lobbed && !self.sees_by(around.map, x * far, y * far, 1) {
+        if !lobbed && far > BESIDE && !self.sees_by(around.map, x * far, y * far, 1) {
             self.seeks = SEEKING;
             return false;
         }
         self.body.facing = way;
         self.body.walking_ticks = 0;
+        true
+    }
+
+    /// Whether another shooter already stands where it would get by going onto the straight line.
+    fn lane_taken(&self, around: &Around, dx: i32, dy: i32) -> bool {
+        let (x, y) = if dx.abs() < dy.abs() { (self.body.x + dx, self.body.y) } else { (self.body.x, self.body.y + dy) };
+        let there = |(ox, oy): (i32, i32)| (ox - x).abs().max((oy - y).abs()) < tuning::ELBOW_ROOM;
+        around.others.iter().any(|&(id, at, stands)| stands && id < self.id && there(at))
+    }
+
+    /// Of two that stand in each other one steps back, or aside, but not out of reach.
+    fn makes_room(&mut self, around: &Around, (dx, dy): (i32, i32), reach: i32) -> bool {
+        let at = (self.body.x, self.body.y);
+        let close = |(x, y): (i32, i32)| (x - at.0).abs().max((y - at.1).abs()) < tuning::ELBOW_ROOM;
+        if !around.others.iter().any(|&(id, other, stands)| stands && id < self.id && close(other)) {
+            return false;
+        }
+        let back = heading(-dx, -dy).unwrap_or(Dir8::N).index();
+        let pixels = self.pixels(self.speed);
+        let turns = if self.id % 2 == 0 { [0, 1, 7, 2, 6] } else { [0, 7, 1, 6, 2] };
+        let mut ways = turns.iter().map(|turn| Dir8::ALL[(back + turn) % 8]).filter(|way| {
+            let (sx, sy) = way.step();
+            (dx - sx * pixels).abs().max((dy - sy * pixels).abs()) <= reach
+        });
+        if pixels > 0 && !ways.any(|way| self.go(around, way, pixels)) {
+            return false;
+        }
+        self.body.facing = heading(dx, dy).unwrap_or(self.body.facing);
+        self.body.walking_ticks = self.body.walking_ticks.wrapping_add(1);
         true
     }
 
@@ -483,8 +523,10 @@ impl Monster {
         let close: Vec<(i32, i32)> = around
             .others
             .iter()
-            .filter(|&&(id, (x, y))| id != self.id && (x - before.0).abs() < 24 && (y - before.1).abs() < 24)
-            .map(|&(_, at)| at)
+            // What fights with its body goes past those that stand and shoot.
+            .filter(|&&(_, _, stands)| self.gunner() || !stands)
+            .filter(|&&(id, (x, y), _)| id != self.id && (x - before.0).abs() < 24 && (y - before.1).abs() < 24)
+            .map(|&(_, at, _)| at)
             .collect();
         let apart = |(ax, ay): (i32, i32), (bx, by): (i32, i32)| (ax - bx).abs().max((ay - by).abs());
         self.body.walk_while(around.map, way, pixels, |from, to| {
@@ -681,6 +723,14 @@ impl Monster {
             BLOB if (BLOB_REST + 12..BLOB_REST + BLOB_LEAP - 8).contains(&self.clock) => false,
             _ => dx.abs() < BOX.2 && dy.abs() < BOX.3,
         }
+    }
+
+    /// Whether someone at that map pixel would soon be hurt by it: it is within this distance, or
+    /// below it if it blows steam.
+    pub(crate) fn endangers(&self, (x, y): (i32, i32), near: i32) -> bool {
+        let (dx, dy) = (x - self.body.centre().0, y - self.body.centre().1);
+        let down = if self.kind == STEAM { MOST_STEAM } else { 0 };
+        (self.moves() || !self.can_be_hit()) && dx.abs() < near && dy > -near && dy < near + down
     }
 
     /// Having hurt someone it stops for a moment.

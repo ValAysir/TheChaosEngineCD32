@@ -830,7 +830,7 @@ impl World {
             trail: Trail::new(&self.map, &self.nodes, seen.iter()),
             baron: &self.scenery.contents.baron,
             patrols: &self.scenery.contents.patrols,
-            others: self.monsters.iter().filter(|m| m.moves()).map(|m| (m.id, (m.body.x, m.body.y))).collect(),
+            others: self.monsters.iter().filter(|m| m.moves()).map(|m| (m.id, (m.body.x, m.body.y), m.gunner())).collect(),
             repel: self.spells.repel > 0,
             standing: people,
             people: seen,
@@ -844,7 +844,7 @@ impl World {
             let shots = monster.act(&around, &mut self.seed);
             fired.extend((!shots.is_empty()).then_some(monster.shot()));
             self.bullets.extend(shots);
-            if let Some(other) = around.others.iter_mut().find(|(id, _)| *id == monster.id) {
+            if let Some(other) = around.others.iter_mut().find(|(id, ..)| *id == monster.id) {
                 other.1 = (monster.body.x, monster.body.y);
             }
         }

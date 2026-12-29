@@ -38,7 +38,9 @@ fn how_a_partner_does() {
                 slowest = slowest.max(start.elapsed());
                 let p = &w.players[1];
                 let (x, y) = p.body.centre();
-                let near = w.monsters.iter().any(|m| m.can_be_hit() && (m.body.centre().0 - x).abs().max((m.body.centre().1 - y).abs()) < 110);
+let clear = |dx: i32, dy: i32| (0..=16).all(|i| !w.map.stops_shot(x + dx * i / 16, y + dy * i / 16, p.body.height));
+                let offsets = w.monsters.iter().filter(|m| m.can_be_hit()).map(|m| (m.body.centre().0 - x, m.body.centre().1 - y));
+                let near = offsets.into_iter().any(|(dx, dy)| dx.abs().max(dy.abs()) < 110 && clear(dx, dy));
                 let (before, health, own, worth) = (w.coins.len(), p.health, w.players[0].health, w.treasure);
                 w.step(&[Input { walk, fire: t % 40 < 8, ..Input::default() }, other]);
                 let p = &w.players[1];
@@ -128,10 +130,8 @@ fn what_shoots_comes_after_whom_it_cannot_reach() {
         w.players[0].health = 20;
         w.step(&[Input { walk: Some(Dir8::E), ..STILL }]);
     }
-    let far = far(&w);
-    let left = w.monsters[0].body.x;
     stood_off(&mut w, 200);
-    assert!(w.monsters[0].body.x > left + 40 || far < 100, "{far}");
+    assert!(far(&w) <= tuning::KEEP_OFF, "{}", far(&w));
 }
 
 #[test]
@@ -221,7 +221,7 @@ fn only_a_fool_takes_a_coin_from_under_a_monster() {
         (w.monsters[0].speed, w.monsters[0].health) = (0, 5000);
         fetched(&mut w, 100).is_some()
     };
-    assert_eq!((goes(0), goes(10)), (true, false));
+    assert_eq!([goes(0), goes(10)], [true, false]);
 }
 
 #[test]
@@ -243,10 +243,10 @@ fn a_partner_keeps_up_while_shooting() {
     w.add_monster(x, y);
     (w.monsters[0].speed, w.monsters[0].health) = (0, 5000);
     let mut both = 0;
-    for t in 0..80 {
+    for t in 0..90 {
         let input = partner::think(&w, 1);
         both += u32::from(input.walk.is_some() && input.fire);
-        w.step(&[Input { walk: Some(Dir8::W).filter(|_| t < 45), ..STILL }, input]);
+        w.step(&[Input { walk: Some(Dir8::W).filter(|_| t < 60), ..STILL }, input]);
     }
     assert!(both > 10, "{both}");
 }
@@ -277,4 +277,107 @@ fn hits_across(wisdom: u8) -> u32 {
 fn a_wise_partner_shoots_where_it_will_be() {
     let hits = [0, 5, 10].map(hits_across);
     assert!(hits[0] > 0 && hits[1] > hits[0] && hits[2] >= hits[1] && hits[2] >= 12, "{hits:?}");
+}
+
+#[test]
+fn nobody_aims_ahead_of_what_is_frozen() {
+    let mut w = with_coin(&[WIDE; 24], (10, 10), (11, 10), 10, (30, 20));
+    w.coins.clear();
+    let (x, y) = at_cell(17, 12);
+    w.add_monster(x, y);
+    (w.monsters[0].health, w.monsters[0].speed) = (5000, 4);
+    for _ in 0..5 {
+        w.step(&[]);
+    }
+    assert!(w.monsters[0].body.walking_ticks > 0);
+    let start = w.monsters[0].health;
+    for _ in 0..200 {
+        w.spells.freeze = 100;
+        let input = partner::think(&w, 1);
+        w.step(&[STILL, input]);
+    }
+    assert!(start - w.monsters[0].health >= 12, "{}", start - w.monsters[0].health);
+}
+
+#[test]
+fn a_partner_is_steady_beside_someone_who_pushes_a_wall() {
+    let mut rows = vec![WIDE; 24];
+    rows[9] = "##############..........................";
+    let mut w = with_coin(&rows, (10, 10), (10, 10), 10, (30, 20));
+    w.coins.clear();
+    let (x, y) = at_cell(18, 14);
+    w.add_monster(x, y);
+    let (mut turns, mut fires, mut last) = (0, 0, None);
+    for _ in 0..300 {
+        (w.monsters[0].speed, w.monsters[0].health) = (0, 5000);
+        let input = partner::think(&w, 1);
+        fires += u32::from(input.fire);
+        turns += u32::from(input.walk.is_some() && last.is_some() && input.walk != last);
+        last = input.walk.or(last);
+        w.step(&[Input { walk: Some(Dir8::N), ..STILL }, input]);
+    }
+    assert!(turns < 10 && fires > 200, "{turns} turns, {fires} firing");
+}
+
+/// Several of these in one place, as a den leaves them, awake.
+fn band(rows: &[&str], objects: &[(Object, (i32, i32))]) -> World {
+    let mut c = contents((72, 40));
+    c.objects = objects
+        .iter()
+        .map(|&(o, (x, y))| {
+            let (x, y) = at_cell(x, y);
+            Object { x: x as u16, y: y as u16, ..o }
+        })
+        .collect();
+    let mut w = World::open(&level(rows), 'A', c, 0);
+    put(&mut w, 0, 10, 10);
+    w.monsters.iter_mut().for_each(|m| m.awake = true);
+    w
+}
+
+#[test]
+fn shooters_do_not_stand_in_each_other() {
+    let mut w = band(&[WIDE; 24], &[(gunman(8), (14, 10)); 5]);
+    let (shots, hits, nearest) = stood_off(&mut w, 400);
+    let at: Vec<_> = w.monsters.iter().map(|m| (m.body.x, m.body.y)).collect();
+    let close = (0..5).flat_map(|a| (0..a).map(move |b| (a, b)));
+    let close = close.filter(|&(a, b): &(usize, usize)| (at[a].0 - at[b].0).abs().max((at[a].1 - at[b].1).abs()) < 10).count();
+    assert!(close == 0 && shots > 20 && hits > 5 && nearest > 30, "{at:?} {shots} {hits} {nearest}");
+    // And they come to rest.
+    let mut moves = 0;
+    for _ in 0..200 {
+        let before: Vec<_> = w.monsters.iter().map(|m| (m.body.x, m.body.y)).collect();
+        stood_off(&mut w, 1);
+        moves += w.monsters.iter().zip(before).filter(|(m, b)| (m.body.x, m.body.y) != *b).count();
+    }
+    assert!(moves < 100, "{moves}");
+}
+
+#[test]
+fn a_shooter_does_not_hold_up_a_fighter() {
+    let mut passage = vec!["########################################"; 24];
+    passage[10] = WIDE;
+    for (rows, at) in [(&passage[..], (18, 10)), (&[WIDE; 24], (18, 10)), (&[WIDE; 24], (17, 11))] {
+        let mut w = band(rows, &[(gunman(8), (14, 10)), (Object { damage: 200, ..walker(4) }, at)]);
+        for t in 0.. {
+            assert!(t < 300, "{at:?}");
+            let (a, b) = (w.monsters[1].body.centre(), w.players[0].body.centre());
+            if (a.0 - b.0).abs() < 16 && (a.1 - b.1).abs() < 14 {
+                break;
+            }
+            w.players[0].health = 200;
+            w.step(&[]);
+        }
+    }
+}
+
+#[test]
+fn a_wise_partner_leaves_coins_in_steam() {
+    let goes = |wisdom| {
+        let mut w = with_coin(&[WIDE; 24], (10, 10), (11, 10), wisdom, (13, 12));
+        let steam = Object { kind: 28, health: 1, reload: 30, x: 13 * 16, y: 11 * 16, ..Object::default() };
+        w.monsters = vec![Monster::placed(&w.map, &steam, 0)];
+        fetched(&mut w, 100).is_some()
+    };
+    assert_eq!([goes(0), goes(10)], [true, false]);
 }

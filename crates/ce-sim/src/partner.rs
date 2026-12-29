@@ -3,7 +3,7 @@
 use crate::node::clear_of;
 use crate::path;
 use crate::tuning::{
-    self, APART, BULLET_SPEED, FOLLOW_BEHIND, FOLLOW_FAR, FOLLOW_NEAR, FORESIGHT, LINE_SLACK, SIGHT, TETHER, WALK_SPEED, WIDE_SLACK,
+    self, APART, BULLET_SPEED, FOLLOW_BEHIND, FOLLOW_FAR, FOLLOW_NEAR, FORESIGHT, KEEP_UP, LINE_SLACK, SIGHT, TETHER, WALK_SPEED, WIDE_SLACK,
     WISER_SIGHT,
 };
 use crate::monster::heading;
@@ -87,7 +87,7 @@ pub fn think(world: &World, player: usize) -> Input {
         dx: m.body.centre().0 - mx,
         dy: m.body.centre().1 - my,
         wall: if m.moves() { 0 } else { IN_WALL },
-        goes: if m.moves() { m.goes() } else { (0, 0) },
+        goes: if m.moves() && !(world.frozen() && m.freezes()) { m.goes() } else { (0, 0) },
     });
     let mut targets: Vec<Target> = monsters.filter(near).collect();
     if targets.is_empty() {
@@ -125,8 +125,10 @@ pub fn think(world: &World, player: usize) -> Input {
     let (dx, dy) = (leader.body.x - me.body.x, leader.body.y - me.body.y);
     // The second in line keeps further back, so that they do not walk in each other.
     let behind = if others.iter().any(|&(i, _)| i < player) { FOLLOW_BEHIND } else { 0 };
-    // With something to fight it may range further, unless the person goes on; otherwise it keeps close.
-    let slack = match (targets.is_empty() || leader.body.walking_ticks > 0, me.body.walking_ticks > 0) {
+    // With something to fight it may range further, though less if the person goes on; otherwise
+    // it keeps close.
+    let slack = match (targets.is_empty(), me.body.walking_ticks > 0) {
+        (false, _) if leader.body.walking_ticks > 0 => KEEP_UP,
         (false, _) => TETHER,
         (true, true) => FOLLOW_NEAR + behind,
         (true, false) => FOLLOW_FAR + behind,
@@ -148,9 +150,9 @@ pub fn think(world: &World, player: usize) -> Input {
                 let after = (x - (trial.x - me.body.x), y - (trial.y - me.body.y));
                 after.0.abs().max(after.1.abs()) < APART
             });
-            // Only if it can move that way, and never further out than the tether.
+            // Only if it can move that way, and never so far that it would have to come back.
             let moved = (trial.x, trial.y) != (me.body.x, me.body.y);
-            (moved && !taken && nx * nx + ny * ny <= TETHER * TETHER).then_some(step)
+            (moved && !taken && nx * nx + ny * ny <= slack * slack).then_some(step)
         });
         if let Some(dir) = room_of_its_own(world, player, (dx, dy), &others) {
             input.walk = Some(dir);
@@ -166,20 +168,20 @@ fn to_a_coin(world: &World, player: usize, lead: &Actor, others: &[(usize, (i32,
     let wisdom = world.wisdom(player);
     let most = tuning::COIN_CELLS + usize::from(wisdom);
     let danger = tuning::COIN_DANGER * i32::from(wisdom);
+    let apart = if lead.walking_ticks > 0 { tuning::COIN_ON_THE_WAY } else { tuning::COIN_FROM_PERSON };
     let mut coins: Vec<_> = world
         .coins()
         .iter()
         .map(|c| (c.x - mx, c.y - my, c))
         .filter(|&(dx, dy, _)| (dx.abs() + dy.abs()) as usize <= (most + 1) * 16)
-        .filter(|(_, _, c)| (c.x - lead.centre().0).abs() <= tuning::COIN_FROM_PERSON.0)
-        .filter(|(_, _, c)| (c.y - lead.centre().1).abs() <= tuning::COIN_FROM_PERSON.1)
+        .filter(|(_, _, c)| (c.x - lead.centre().0).abs() <= apart.0)
+        .filter(|(_, _, c)| (c.y - lead.centre().1).abs() <= apart.1)
         // The other one is nearer.
         .filter(|&(dx, dy, _)| {
             others.iter().all(|&(i, (x, y))| ((dx - x).pow(2) + (dy - y).pow(2), i) > (dx * dx + dy * dy, player))
         })
         .filter(|(_, _, c)| {
-            let near = |(x, y): (i32, i32)| (x - c.x).abs().max((y - c.y).abs()) < danger;
-            !world.monsters().iter().any(|m| m.moves() && near(m.body.centre()))
+            !world.monsters().iter().any(|m| m.endangers((c.x, c.y), danger))
         })
         .collect();
     coins.sort_by_key(|&(dx, dy, c)| (dx * dx + dy * dy, c.x, c.y));
