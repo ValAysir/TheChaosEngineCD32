@@ -11,7 +11,10 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 /// The host hears no answer to what is to be played.
-const NO_ANSWER: Duration = Duration::from_secs(8);
+/// It is longer than it takes to give up somebody who is silent.
+const NO_ANSWER: Duration = Duration::from_secs(12);
+/// It begins without this one, who has only just come.
+const PASSED_OVER: Duration = Duration::from_secs(3);
 /// Answers of a guest.
 const YES: u8 = 0;
 const OTHER_RULES: u8 = 1;
@@ -99,6 +102,8 @@ pub struct Lobby {
     failed: Option<&'static str>,
     /// Somebody who cannot play along, and why.
     odd: Option<(usize, &'static str)>,
+    /// Since when it has been said that it begins without this one.
+    without: Option<Instant>,
     /// The code has been written to the console.
     told: bool,
     /// The game has the line now.
@@ -125,7 +130,7 @@ impl Lobby {
     pub fn new(server: &str, join: Option<Code>, save: Option<Save>, count: usize, same: Same) -> std::io::Result<Lobby> {
         let line = Line::new(Udp::new()?, look_up(server), join, count, Instant::now());
         let line = Rc::new(RefCell::new(line));
-        Ok(Lobby { line, host: join.is_none(), same, save, count, deal: None, failed: None, odd: None, told: false, handed: false })
+        Ok(Lobby { line, host: join.is_none(), same, save, count, deal: None, failed: None, odd: None, without: None, told: false, handed: false })
     }
 
     /// For the game, which has to take leave of the others from now on.
@@ -162,11 +167,11 @@ impl Lobby {
         let text = match line.state() {
             State::Failed(why) => {
                 let text = match why {
-                    Why::NoName => "THE SERVER CANNOT BE FOUND. IS ITS NAME RIGHT?",
+                    Why::NoName => "SERVER NOT FOUND. IS THE NAME RIGHT?",
                     Why::NoAnswer => "THE SERVER DOES NOT ANSWER",
                     Why::BadCode => "THERE IS NO GAME WITH THIS CODE",
                     Why::Full => "SOMEONE ELSE HAS JOINED THIS GAME",
-                    Why::Busy => "THE SERVER IS BUSY. TRY AGAIN IN A MINUTE",
+                    Why::Busy => "SERVER BUSY. TRY AGAIN IN A MINUTE",
                     Why::Version => "THE SERVER HAS ANOTHER VERSION",
                     Why::Gone => "THE HOST CANNOT BE REACHED",
                 };
@@ -242,12 +247,16 @@ impl Lobby {
                 let me = line.me().unwrap_or(0);
                 let there = line.connected();
                 let reached = deal.members.iter().all(|&s| usize::from(s) == me || there.contains(&s.into()));
-                if !deal.begin {
+                let member = deal.members.contains(&(me as Seat));
+                self.without = self.without.or(Some(now)).filter(|_| deal.begin && !member);
+                if self.without.is_some_and(|t| now.duration_since(t) > PASSED_OVER) {
+                    self.failed = Some("THE GAME HAS BEGUN WITHOUT YOU");
+                } else if !deal.begin {
                     self.deal = None;
                     line.answer(YES);
-                } else if reached && deal.members.contains(&(me as Seat)) {
+                } else if member && (reached || self.deal.is_some()) {
                     line.answer(YES);
-                    // It has begun once the first of them plays.
+                    // It has begun once the first of them plays, even if another has gone since.
                     if line.begun() {
                         return Step::Ready(deal);
                     }
@@ -270,7 +279,7 @@ impl Lobby {
 /// Of somebody else.
 fn reason(why: u8) -> &'static str {
     match why {
-        OTHER_RULES => "HAS ANOTHER VERSION OF THE GAME",
+        OTHER_RULES => "HAS ANOTHER VERSION",
         OTHER_DATA => "HAS OTHER GAME FILES",
         _ => "DID NOT UNDERSTAND",
     }

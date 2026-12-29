@@ -86,5 +86,6 @@ the others: who stays, up to which tick he has everybody's presses, and the last
 them. Whoever hears that stops, too, and says the same for himself. Once those who stay agree on
 who that is, all go to the latest of these ticks, with the presses that they lacked, give the
 character to the computer and begin a new GGRS session from there. Packets of the game carry the
-number of such changes, so that old ones do no harm. Who is not among those who stay goes on alone.
+number of such changes, so that old ones do no harm. Who is not among those who stay goes on alone,
+or is out if he chose to leave. One who wakes later and still plays the old game is told it again.
 If two do not hear each other but both hear the third, he goes on with the one who said so first.

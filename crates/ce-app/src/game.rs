@@ -628,8 +628,8 @@ impl Game {
                 _ => "THE OTHERS HAVE LEFT".into(),
             });
         } else if left && me > 0 {
-            // Only the one who chooses first can go back from there.
-            self.say("PLAYER 1 HAS ENDED THE GAME");
+            // Whoever chooses first can go back from there.
+            self.say("SOMEBODY HAS ENDED THE GAME");
         }
     }
 

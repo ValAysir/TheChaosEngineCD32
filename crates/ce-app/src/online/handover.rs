@@ -13,8 +13,12 @@ pub const TOLD: usize = 40;
 pub struct Words {
     /// How many times this has happened before.
     pub epoch: u8,
+    /// Said to one who seems not to have heard it, after it was settled: it wants no answer.
+    pub again: bool,
     /// Those who are to go on, a bit for each seat.
     pub stay: u8,
+    /// Those who chose to go.
+    pub chose: u8,
     /// The last tick for which the presses of all are known, and the presses up to there: those of
     /// every player of this epoch in turn, tick by tick.
     pub last: i32,
@@ -30,7 +34,7 @@ impl Words {
     pub fn read(bytes: &[u8], players: usize) -> Option<Words> {
         let words: Words = postcard::from_bytes(bytes).ok()?;
         let whole = words.wires.len() % players.max(1) == 0 && words.wires.len() <= TOLD * players;
-        (whole && words.last >= -1 && words.last < i32::MAX / 2 && words.stay < 8).then_some(words)
+        (whole && words.last >= -1 && words.last < i32::MAX / 2 && words.stay < 8 && words.chose < 8).then_some(words)
     }
 
     /// The presses of one tick.
@@ -61,7 +65,7 @@ mod tests {
     #[test]
     fn a_tick_is_found_from_the_end() {
         let (o, x) = (wire(false), wire(true));
-        let words = Words { epoch: 0, stay: 3, last: 9, wires: vec![o, o, o, x, x, o] };
+        let words = Words { epoch: 0, again: false, stay: 3, chose: 0, last: 9, wires: vec![o, o, o, x, x, o] };
         assert_eq!(Words::read(&words.write(), 2), Some(words.clone()));
         assert_eq!((words.tick(9, 2), words.tick(8, 2), words.tick(7, 2)), (Some(&[x, o][..]), Some(&[o, x][..]), Some(&[o, o][..])));
         assert_eq!((words.tick(6, 2), words.tick(10, 2), words.tick(i32::MIN, 2)), (None, None, None));
@@ -69,7 +73,7 @@ mod tests {
 
     #[test]
     fn what_cannot_be_is_turned_away() {
-        let words = Words { epoch: 0, stay: 3, last: 9, wires: vec![wire(true); 6] };
+        let words = Words { epoch: 0, again: false, stay: 3, chose: 0, last: 9, wires: vec![wire(true); 6] };
         assert!(Words::read(&words.write(), 4).is_none(), "not whole ticks");
         for bad in [Words { last: -2, ..words.clone() }, Words { stay: 9, ..words.clone() }, Words { wires: vec![wire(true); 200], ..words.clone() }] {
             assert!(Words::read(&bad.write(), 2).is_none(), "{bad:?}");

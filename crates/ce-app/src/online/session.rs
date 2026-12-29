@@ -38,6 +38,8 @@ pub type Seat = u8;
 pub trait Lines {
     fn send(&mut self, to: Seat, epoch: u8, message: &Message);
     fn receive(&mut self, epoch: u8, players: usize) -> Vec<(Seat, Message)>;
+    /// Those from whom something came that belongs before the last change of players.
+    fn late(&mut self) -> Vec<Seat>;
     /// How long nothing has come from him.
     fn silent(&self, who: Seat) -> Duration;
     /// Whether he has said goodbye.
@@ -194,6 +196,8 @@ pub struct Session {
     settling: Option<Settling>,
     /// What was settled last, for one who did not hear it.
     settled: Option<Words>,
+    /// When somebody was last told of it again.
+    answered: Option<Instant>,
     /// Those who have chosen to leave, which is certain.
     leaving: Vec<Seat>,
     echo: Echo,
@@ -250,6 +254,7 @@ impl Session {
             pressed: VecDeque::new(),
             settling: None,
             settled: None,
+            answered: None,
             leaving: Vec::new(),
             echo: Echo::default(),
             turns: VecDeque::new(),
@@ -299,6 +304,13 @@ impl Session {
     /// The others have gone. What has been played on guesses is as good as anything now.
     pub fn part(&mut self) {
         if !self.parted {
+            // Whoever chose to leave may not have come to the tick yet in which he did.
+            if !self.leaving.is_empty() {
+                let words = self.words(mask([self.me])).write();
+                for _ in 0..3 {
+                    self.leaving.iter().for_each(|&s| self.lines.borrow_mut().say(s, &words));
+                }
+            }
             self.parted = true;
             self.settling = None;
             for other in self.others().collect::<Vec<_>>() {
@@ -421,6 +433,13 @@ impl Session {
         for (from, bytes) in said {
             self.listen(from, &bytes);
         }
+        let late = self.lines.borrow_mut().late();
+        if self.answered.is_none_or(|t| t.elapsed() >= AGAIN) {
+            for who in late {
+                self.answered = Some(Instant::now());
+                self.say_again(who);
+            }
+        }
         let stands = self.went.elapsed();
         let here: Vec<Seat> = {
             let lines = self.lines.borrow();
@@ -440,32 +459,34 @@ impl Session {
         if stay == mask([self.me]) {
             return self.part();
         }
-        if let Some(settling) = &mut self.settling {
-            (settling.stay, settling.mine.stay, settling.said) = (stay, stay, None);
-            return;
-        }
+        let mine = self.words(stay);
+        let theirs = self.settling.take().map(|s| s.theirs).unwrap_or_default();
+        self.settling = Some(Settling { stay, mine, said: None, theirs });
+    }
+
+    /// How things stand here.
+    fn words(&self, stay: u8) -> Words {
         let from = self.sure - TOLD as Frame;
         let wires = self.pressed.iter().filter(|(f, _)| (from + 1..=self.sure).contains(f)).flat_map(|(_, w)| w.iter().copied()).collect();
-        let mine = Words { epoch: self.epoch, stay, last: self.sure, wires };
-        self.settling = Some(Settling { stay, mine, said: None, theirs: Vec::new() });
+        Words { epoch: self.epoch, again: false, stay, chose: mask(self.leaving.iter().copied()), last: self.sure, wires }
+    }
+
+    /// For somebody who did not hear how it was settled.
+    fn say_again(&mut self, who: Seat) {
+        if let Some(words) = self.settled.clone() {
+            self.lines.borrow_mut().say(who, &Words { again: true, ..words }.write());
+        }
     }
 
     fn listen(&mut self, from: Seat, bytes: &[u8]) {
-        if !self.members.contains(&from) || from == self.me {
-            // Somebody who has been given up, and does not know: he hears it once more.
-            if let Some(words) = &self.settled {
-                self.lines.borrow_mut().say(from, &words.write());
-            }
-            return;
-        }
-        let Some(&epoch) = bytes.first() else {
+        let Some(&[epoch, again]) = bytes.get(..2) else {
             return;
         };
-        if epoch.wrapping_add(1) == self.epoch {
-            // He did not hear how it was settled.
-            if let Some(words) = &self.settled {
-                self.lines.borrow_mut().say(from, &words.write());
-            }
+        if epoch.wrapping_add(1) == self.epoch && again == 0 {
+            // Whether he has been given up or goes on with us: he does not know it yet.
+            return self.say_again(from);
+        }
+        if !self.members.contains(&from) || from == self.me {
             return;
         }
         let Some(words) = Words::read(bytes, self.members.len()).filter(|w| w.epoch == self.epoch && has(w.stay, from)) else {
@@ -477,7 +498,10 @@ impl Session {
             return;
         }
         if !has(words.stay, self.me) {
-            // They go on without us.
+            // They go on without us, perhaps because we asked for that.
+            if has(words.chose, self.me) {
+                self.end = self.end.or(Some(Turn::Gone(self.me.into())));
+            }
             self.left_out = true;
             return self.lose(now & !mask([from]));
         }

@@ -152,6 +152,8 @@ struct Wires {
     off: Vec<Seat>,
     /// Who has said goodbye.
     gone: Vec<Seat>,
+    /// How often anything was said about how it goes on.
+    words: usize,
 }
 
 impl Wires {
@@ -166,11 +168,12 @@ struct End {
     heard: [Instant; 3],
     game: Vec<(Seat, u8, Message)>,
     words: Vec<(Seat, Vec<u8>)>,
+    late: Vec<Seat>,
 }
 
 impl End {
     fn new(wires: &Rc<RefCell<Wires>>, me: Seat) -> End {
-        End { wires: wires.clone(), me, heard: [Instant::now(); 3], game: Vec::new(), words: Vec::new() }
+        End { wires: wires.clone(), me, heard: [Instant::now(); 3], game: Vec::new(), words: Vec::new(), late: Vec::new() }
     }
 
     fn post(&self, to: Seat, parcel: Parcel) {
@@ -208,7 +211,13 @@ impl Lines for End {
     }
 
     fn receive(&mut self, epoch: u8, _: usize) -> Vec<(Seat, Message)> {
-        self.game.drain(..).filter(|m| m.1 == epoch).map(|(s, _, m)| (s, m)).collect()
+        let (now, other): (Vec<_>, Vec<_>) = self.game.drain(..).partition(|m| m.1 == epoch);
+        self.late.extend(other.iter().filter(|m| m.1.wrapping_add(1) == epoch).map(|m| m.0));
+        now.into_iter().map(|(s, _, m)| (s, m)).collect()
+    }
+
+    fn late(&mut self) -> Vec<Seat> {
+        std::mem::take(&mut self.late)
     }
 
     fn silent(&self, who: Seat) -> Duration {
@@ -220,6 +229,7 @@ impl Lines for End {
     }
 
     fn say(&mut self, to: Seat, words: &[u8]) {
+        self.wires.borrow_mut().words += 1;
         self.post(to, Parcel::Words(words.to_vec()));
     }
 
@@ -651,4 +661,99 @@ fn made_up_words_do_nothing() {
     }
     assert!(group.sides.iter().all(|s| s.epoch == 0 && !s.deserted() && !s.differs()));
     assert!(group.taken.iter().all(|&t| t > 1500), "{:?}", group.taken);
+}
+
+#[test]
+#[ignore]
+fn one_who_slept_hears_that_the_others_went_on() {
+    let (levels, stock) = real();
+    let mut group = Group::new(&trio('A', 3, &stock, &levels), Wires { delay: 2, ..Wires::default() });
+    for _ in 0..200 {
+        group.tick(&[true; 3], false, &levels);
+    }
+    group.wires.borrow_mut().off.push(2);
+    let start = Instant::now();
+    while group.sides[..2].iter().any(|s| s.epoch == 0) {
+        group.tick(&[true, true, false], false, &levels);
+        assert!(start.elapsed() < GIVE_UP * 2);
+    }
+    // Nothing of what they settled has come to him; but he hears them again as he wakes.
+    group.wires.borrow_mut().off.clear();
+    group.ends[2].borrow_mut().heard = [Instant::now(); 3];
+    let woke = Instant::now();
+    while !group.sides[2].deserted() {
+        group.tick(&[true; 3], false, &levels);
+        // As greetings do.
+        group.ends[2].borrow_mut().heard = [Instant::now(); 3];
+        assert!(woke.elapsed() < Duration::from_secs(2), "he waits for them");
+    }
+    assert!(group.sides[2].left_out() && !group.sides[2].left());
+}
+
+#[test]
+#[ignore]
+fn whoever_chose_to_leave_has_left_however_late_he_hears_of_it() {
+    let (levels, stock) = real();
+    for count in [2, 3] {
+        for hitch in [0, 1, 3, 6, 12] {
+            let run = if count == 2 { at('A', &stock, &levels) } else { trio('A', 3, &stock, &levels) };
+            let mut group = Group::new(&run, Wires { delay: 1, ..Wires::default() });
+            for _ in 0..100 {
+                group.tick(&vec![true; count], true, &levels);
+            }
+            let who = count - 1;
+            let up = Press { input: Input { walk: Some(Dir8::N), ..Input::default() }, ..Press::default() };
+            tap(&mut group, who, &Press { pause: true, ..Press::default() }, &levels);
+            tap(&mut group, who, &up, &levels);
+            // Pressed, and then he stands still for a moment.
+            while !group.step(who, &FIRE, &levels) {
+                group.tick(&vec![true; count], true, &levels);
+            }
+            let mut awake = vec![true; count];
+            awake[who] = false;
+            for _ in 0..hitch {
+                group.tick(&awake, true, &levels);
+                // Those who are alone then say goodbye.
+                if count == 2 && group.sides[0].deserted() {
+                    group.wires.borrow_mut().gone.push(0);
+                }
+            }
+            for _ in 0..60 {
+                group.tick(&vec![true; count], true, &levels);
+                if count == 2 && group.sides[0].deserted() {
+                    group.wires.borrow_mut().gone.push(0);
+                }
+            }
+            assert!(group.sides[who].left(), "{count} {hitch}: {} {}", group.sides[who].deserted(), group.sides[who].left_out());
+        }
+    }
+}
+
+#[test]
+#[ignore]
+fn once_it_is_settled_nobody_talks_about_it() {
+    let (levels, stock) = real();
+    let mut group = Group::new(&trio('A', 3, &stock, &levels), Wires { delay: 4, uneven: 3, ..Wires::default() });
+    for _ in 0..200 {
+        group.tick(&[true; 3], false, &levels);
+    }
+    group.wires.borrow_mut().gone.push(2);
+    for _ in 0..1000 {
+        group.tick(&[true, true, false], false, &levels);
+    }
+    assert!(group.sides[..2].iter().all(|s| s.epoch == 1));
+    // Something that was said before comes late, to each of them.
+    for i in 0..2 {
+        let old = group.sides[1 - i].settled.as_ref().unwrap().write();
+        group.ends[i].borrow_mut().words.push((1 - i as Seat, old));
+    }
+    for _ in 0..100 {
+        group.tick(&[true, true, false], false, &levels);
+    }
+    let said = |g: &Group| g.wires.borrow().words;
+    let before = said(&group);
+    for _ in 0..500 {
+        group.tick(&[true, true, false], false, &levels);
+    }
+    assert_eq!(said(&group), before);
 }

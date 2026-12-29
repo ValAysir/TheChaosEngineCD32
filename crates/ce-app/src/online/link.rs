@@ -238,6 +238,7 @@ pub struct Line<P> {
     answer: Option<u8>,
     inbox: VecDeque<(usize, u8, Vec<u8>)>,
     words: VecDeque<(usize, Vec<u8>)>,
+    late: Vec<Seat>,
 }
 
 impl<P: Post> Line<P> {
@@ -270,6 +271,7 @@ impl<P: Post> Line<P> {
             answer: None,
             inbox: VecDeque::new(),
             words: VecDeque::new(),
+            late: Vec::new(),
         }
     }
 
@@ -352,9 +354,9 @@ impl<P: Post> Line<P> {
         self.others.get(who)?.as_ref()?.answer
     }
 
-    /// Whether somebody has begun to play.
+    /// Whether somebody has begun to play, or even gone since then.
     pub fn begun(&self) -> bool {
-        !self.inbox.is_empty()
+        !self.inbox.is_empty() || !self.words.is_empty()
     }
 
     pub fn play(&mut self) {
@@ -490,7 +492,11 @@ impl<P: Post> Line<P> {
                 let Some((&serial, what)) = what.split_first() else {
                     return;
                 };
-                if !self.playing && self.offered.as_ref().is_none_or(|(n, w)| (*n, w.as_slice()) != (serial, what)) {
+                // What was said earlier may come later.
+                if self.offered.as_ref().is_some_and(|(n, _)| serial.wrapping_sub(*n) as i8 <= -1) {
+                    return;
+                }
+                if !self.playing && self.offered.as_ref().is_none_or(|(n, _)| *n != serial) {
                     (self.offered, self.answer) = (Some((serial, what.to_vec())), None);
                 }
                 // He has not had the answer yet.
@@ -505,7 +511,8 @@ impl<P: Post> Line<P> {
                 }
             }
             Body::Words(bytes) => {
-                if self.playing && self.words.len() < MOST_WAITING {
+                // Even before we play: it may have begun without our knowing.
+                if self.words.len() < MOST_WAITING {
                     self.words.push_back((who, bytes.to_vec()));
                 }
             }
@@ -657,7 +664,15 @@ impl<P: Post> Lines for Line<P> {
 
     fn receive(&mut self, epoch: u8, players: usize) -> Vec<(Seat, Message)> {
         // Those of an earlier line-up are of no use, and those of a later one come again.
-        self.inbox.drain(..).filter(|(_, e, _)| *e == epoch).filter_map(|(who, _, b)| Some((who as Seat, super::check::message(&b, players)?))).collect()
+        let (now, other): (Vec<_>, Vec<_>) = self.inbox.drain(..).partition(|(_, e, _)| *e == epoch);
+        let late = other.iter().filter(|(_, e, _)| e.wrapping_add(1) == epoch).map(|(who, ..)| *who as Seat);
+        self.late.extend(late);
+        self.late.dedup();
+        now.into_iter().filter_map(|(who, _, b)| Some((who as Seat, super::check::message(&b, players)?))).collect()
+    }
+
+    fn late(&mut self) -> Vec<Seat> {
+        std::mem::take(&mut self.late)
     }
 
     fn silent(&self, who: Seat) -> Duration {

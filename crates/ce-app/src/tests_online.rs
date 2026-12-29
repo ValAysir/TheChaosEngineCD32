@@ -558,3 +558,69 @@ fn the_host_need_not_wait_for_a_third() {
     use ce_sim::Control::{Human, Partner};
     assert!(t.games[..2].iter().all(|g| g.controls() == [Human, Human, Partner]));
 }
+
+#[test]
+#[ignore]
+fn a_guest_who_goes_in_the_last_moment_strands_nobody() {
+    for delay in 0..12 {
+        let mut t = Two::of(&format!("last{delay}"), 3);
+        t.meet("HOST NEW GAME");
+        t.until(["lobby WAITING FOR ANOTHER PLAYER", "lobby WAITING FOR THE HOST TO BEGIN", "title"]);
+        let code = t.games[0].code().unwrap();
+        t.join(2, &code);
+        let start = Instant::now();
+        'all: loop {
+            for i in 0..3 {
+                t.games[i].tick(&[NOTHING], &[]).unwrap();
+                if t.games[0].place() == "hire" {
+                    break 'all;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(1));
+            assert!(start.elapsed() < Duration::from_secs(15), "{:?}", t.at());
+        }
+        // The second one's program ends while the third has or has not heard that it begins.
+        for _ in 0..delay {
+            t.games[0].tick(&[NOTHING], &[]).unwrap();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        drop(t.games.remove(1));
+        t.until(["hire", "hire"]);
+        let start = Instant::now();
+        while t.games.iter().any(|g| g.controls()[1] != ce_sim::Control::Partner) {
+            t.wait(1);
+            assert!(start.elapsed() < Duration::from_secs(4), "{delay}");
+        }
+        assert!(!t.games[0].alone() && !t.games[1].alone(), "{delay}");
+    }
+}
+
+#[test]
+#[ignore]
+fn whoever_comes_as_it_begins_is_told() {
+    for wait in [0, 5, 20, 40] {
+        let mut t = Two::of(&format!("late{wait}"), 3);
+        t.meet("HOST NEW GAME");
+        t.until(["lobby WAITING FOR ANOTHER PLAYER", "lobby WAITING FOR THE HOST TO BEGIN", "title"]);
+        t.wait(60);
+        let code = t.games[0].code().unwrap();
+        // The third one types it, and the host does not wait.
+        t.page(2);
+        t.point(2, "JOIN GAME");
+        t.press(2, FIRE);
+        t.games[2].paste(&code);
+        t.games[2].press(Key::Start(Device::Keyboard, None));
+        t.wait(wait);
+        t.press(0, FIRE);
+        let start = Instant::now();
+        loop {
+            t.wait(1);
+            let at = t.at();
+            let told = at[2] == "lobby THE GAME HAS BEGUN WITHOUT YOU" || at[2] == "lobby SOMEONE ELSE HAS JOINED THIS GAME";
+            if at[0] == "hire" && at[1] == "hire" && (at[2] == "hire" || told) {
+                break;
+            }
+            assert!(start.elapsed() < Duration::from_secs(8), "{wait}: {at:?}");
+        }
+    }
+}
