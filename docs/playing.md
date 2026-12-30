@@ -74,6 +74,13 @@ Dens and ambushes send monsters out near the screen, though never while you stan
 them; many can be shot to pieces. What comes out does no harm for half a second. The
 Baron waits at the end of level P, behind four machines that have to be shot.
 
+The fight with him is longer than the original's. He turns two lines of lightning about him that
+hurt twice as much as anything else. At two thirds of his health he shields himself and calls the
+globes of his level, at one third the others: nothing hurts him until they are all dead, nor does he
+do anything. After each time his lines are longer and faster, and he fires more shots and throws
+bombs. In the last round only the very edge of the platform is out of the lines' reach. Difficulty
+sets his health and how many he calls; three characters face half as much health again as two.
+
 Monsters leave coins, which go after about three seconds. Weapon power-ups make your
 own weapon stronger and are kept, even after a fall. Your shots do not hurt your
 partner. While you flicker you cannot be hurt.

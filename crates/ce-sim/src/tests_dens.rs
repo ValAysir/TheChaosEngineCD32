@@ -265,31 +265,13 @@ fn he_comes_when_his_room_is_entered() {
     assert!(w.monsters().is_empty());
     w.raise(16);
     none(&mut w, 50);
-    assert!(w.monsters()[0].arm().is_some());
+    assert!(!w.monsters()[0].beams().is_empty());
 }
 
 #[test]
-fn his_arm_turns_and_hurts() {
+fn he_shoots_three_ways() {
     let mut w = throne();
     w.raise(16);
-    none(&mut w, 50);
-    let at = (w.monsters()[0].body.x, w.monsters()[0].body.y);
-    let mut ways = BTreeSet::new();
-    w.players[0].body = Actor { x: at.0 + 44, ..w.monsters()[0].body.clone() };
-    for _ in 0..60 {
-        w.step(&[]);
-        ways.insert(w.monsters()[0].arm().unwrap().0.index());
-    }
-    assert_eq!(ways.len(), 8);
-    assert_eq!((w.monsters()[0].body.x, w.monsters()[0].body.y), at);
-    assert!(w.players()[0].health < 20);
-}
-
-#[test]
-fn he_shoots_three_ways_along_his_arm() {
-    let mut w = throne();
-    w.raise(16);
-    w.players[0].immune = 255;
     let mut looks = BTreeSet::new();
     for _ in 0..700 {
         w.players[0].immune = 255;
@@ -305,9 +287,9 @@ fn his_death_wins_the_game() {
     w.raise(16);
     none(&mut w, 30);
     w.players[0].immune = 255;
-    // One shot counts for little.
+    // One shot counts for little, but this is his last round.
     let i = w.monsters.len() - 1;
-    w.monsters[i].health = 1;
+    (w.monsters[i].health, w.monsters[i].reign.stage) = (1, 4);
     w.add_monster(20, 20);
     for _ in 0..60 {
         w.step(&[FIRE]);
@@ -381,7 +363,8 @@ fn stronger_weapons_tell_against_him() {
         none(&mut w, 30);
         w.monsters()[0].health
     };
-    assert_eq!((left(5), left(15)), (1024 - 5, 1024 - 15));
+    let whole = 128 * tuning::BARON_ARMOUR[1];
+    assert_eq!((left(5), left(15)), (whole - 5, whole - 15));
 }
 
 #[test]

@@ -132,9 +132,37 @@ pub const MOST_SENT: usize = 24;
 pub const MOST_SENT_AT_THREE: usize = 36;
 pub const MONEY_FOR_THREE: (u32, u32) = (3, 2);
 pub const GRACE: u8 = 25;
-/// The last boss: ticks his arm points one way, and how many times the health in the files he has.
-pub const ARM_TICKS: u16 = 6;
-pub const BARON_ARMOUR: u16 = 8;
+/// The last boss: how many times the health in the files he has, by difficulty; half more
+/// against three.
+pub const BARON_ARMOUR: [u16; 3] = [28, 36, 44];
+/// How far his lines reach in each round, and how far they turn in a tick, in 4096ths.
+pub const BEAMS: [(i32, u16); 3] = [(60, 9), (86, 11), (160, 13)];
+/// They begin this far from him, are so wide to each side, go no further than this across and
+/// down, take so many ticks to grow, and hurt so many times as much as he does.
+pub const BEAM_INNER: i32 = 26;
+pub const BEAM_WIDTH: i32 = 10;
+pub const BEAM_EDGE: (i32, i32) = (132, 106);
+pub const UNFOLDS: u16 = 50;
+pub const BEAM_DAMAGE: u8 = 2;
+/// Ticks at least between two of his shots.
+pub const BETWEEN: u16 = 30;
+/// In the second and third round: least and most shots at once, and ticks between; how far they
+/// are apart, in 4096ths of a turn; bombs at once in a normal game, and ticks between.
+pub const VOLLEYS: [(i32, i32, u16); 2] = [(1, 3, 42), (3, 5, 50)];
+pub const SPREAD: i32 = 190;
+pub const BOMBS: [(i32, u16); 2] = [(3, 80), (5, 70)];
+/// Who guards him, by difficulty: globes first, then the others. And globes for the last round.
+pub const GLOBES: [u8; 3] = [5, 7, 10];
+pub const GUARDS: [u8; 3] = [10, 14, 18];
+pub const LAST_GLOBES: u8 = 4;
+/// Ticks until the first of them comes, ticks between, and how many may be about at once.
+pub const SENDS: u16 = 50;
+pub const SEND_GAP: u16 = 14;
+pub const MOST_GUARDS: usize = 12;
+/// Half his platform, across and down.
+pub const ARENA: (i32, i32) = (152, 128);
+/// Longer than this need not be counted.
+pub const LONG: u16 = 1000;
 /// The height his shots fly at: his throne is lower than the floor around it.
 pub const BARON_REACH: u8 = 3;
 /// Abilities: how long they last, in ticks.
@@ -176,6 +204,8 @@ pub const MOST_GADGETS: usize = 40;
 pub const REPEL_REACH: i32 = 170;
 /// Ticks before the computer helps itself to another ability.
 pub const COMPOSED: u8 = 60;
+/// For how many ticks it looks where the last boss's lines will be.
+pub const LOOKS_AHEAD: u16 = 22;
 /// Monsters this near are trouble for the computer.
 pub const TROUBLE: i32 = 90;
 /// In an easy game monsters and their shots go at this part of their pace.

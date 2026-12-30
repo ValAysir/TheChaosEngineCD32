@@ -75,7 +75,7 @@ pub fn think(world: &World, player: usize) -> Input {
         let Target { dx, dy, wall, .. } = *t;
         dx * dx + dy * dy <= sight * sight && in_sight(world, me.body.height, (mx, my), dx, dy, wall)
     };
-    let monsters = world.monsters().iter().filter(|m| m.can_be_hit() && !m.is_beyond(me.body.height)).map(|m| Target {
+    let monsters = world.monsters().iter().filter(|m| m.can_be_hit() && !m.sealed() && !m.is_beyond(me.body.height)).map(|m| Target {
         dx: m.body.centre().0 - mx,
         dy: m.body.centre().1 - my,
         wall: if m.moves() { 0 } else { IN_WALL },
@@ -151,7 +151,32 @@ pub fn think(world: &World, player: usize) -> Input {
             input.walk = Some(dir);
         }
     }
+    if let Some(way) = out_of_the_beams(world, &me.body, input.walk) {
+        input.walk = way;
+    }
     input
+}
+
+/// Where to go, if anywhere, when the last boss's lines would soon come where this way leads.
+fn out_of_the_beams(world: &World, me: &Actor, walk: Option<Dir8>) -> Option<Option<Dir8>> {
+    let him = world.monsters().iter().find(|m| !m.beams().is_empty())?;
+    // Ticks until it is touched, going that way.
+    let lasts = |way: Option<Dir8>| {
+        let mut trial = me.clone();
+        let ticks = (0..tuning::LOOKS_AHEAD).step_by(2).find(|&t| {
+            if let Some(way) = way.filter(|_| t > 0) {
+                trial.walk_while(world.map(), way, 2 * WALK_SPEED, |from, to| clear_of(world.nodes(), from, to));
+            }
+            him.beam_will_touch(trial.centre(), t)
+        });
+        ticks.unwrap_or(tuning::LOOKS_AHEAD)
+    };
+    if lasts(walk) == tuning::LOOKS_AHEAD {
+        return None;
+    }
+    let ways = Dir8::ALL.map(Some).into_iter().chain([None]);
+    // Of ways that are as good the first.
+    ways.rev().max_by_key(|&way| lasts(way))
 }
 
 /// The way to the nearest coin that is worth going for.

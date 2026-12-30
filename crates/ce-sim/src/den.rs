@@ -1,5 +1,6 @@
 //! Things that send monsters out, one after another.
 
+use crate::baron::BARON;
 use crate::monster::Monster;
 use crate::trail::Trail;
 use crate::tuning::{DEN_GAP, DEN_NEAR, GRACE, MORE, MOST_SENT, MOST_SENT_AT_THREE, SEEN};
@@ -54,7 +55,7 @@ impl DenState {
 
     /// For a hard game; but only of those that are nothing but in the way.
     pub fn send_more(&mut self, contents: &Contents) {
-        let common = contents.things[self.thing].den.is_some_and(|d| d.sends.event == 0 && d.sends.kind != NODE);
+        let common = contents.things[self.thing].den.is_some_and(|d| d.sends.event == 0 && ![NODE, BARON].contains(&d.sends.kind));
         if let Some(left) = self.left.as_mut().filter(|_| common) {
             *left = (usize::from(*left) * MORE.0).div_ceil(MORE.1).min(u8::MAX.into()) as u8;
         }
@@ -222,6 +223,7 @@ impl World {
         if monster.moves() {
             monster.body = self.way_out(&monster.body);
         }
+        self.crown(&mut monster);
         monster.den = Some(i);
         monster.send_out(GRACE);
         self.monsters.push(monster);

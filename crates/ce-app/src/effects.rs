@@ -5,7 +5,7 @@ use ce_data::gfx::Image;
 use ce_data::monsters::Sheet;
 use ce_data::Palette;
 use ce_sim::tuning::GUN;
-use ce_sim::{Bullet, Coin, Gadget, GadgetKind, Monster, Pictures, Player, Sight, SightKind};
+use ce_sim::{WHOLE_TURN, Bullet, Coin, Gadget, GadgetKind, Monster, Pictures, Player, Sight, SightKind};
 use std::collections::BTreeMap;
 
 /// The pictures they are taken from.
@@ -16,8 +16,9 @@ pub struct Pool {
     pub large: Vec<Image>,
     pub huge: Vec<Image>,
     pub shells: Vec<Image>,
-    /// Straight pieces in four directions, then sparks.
-    pub lightning: Vec<Image>,
+    /// A piece of lightning, turned bit by bit through half a circle; and a shield as it moves.
+    pub beam: Vec<Image>,
+    pub shield: Vec<Image>,
     pub palette: Palette,
     pub sheets: BTreeMap<u16, Sheet>,
     /// The colours of each sheet when its monster is frozen.
@@ -51,6 +52,50 @@ fn frames(kind: SightKind) -> (Size, &'static [usize]) {
         SightKind::Glint => (Size::Large, &[65, 66, 67, 68]),
         SightKind::Puff => (Size::Large, &[4, 5, 6, 7, 8, 9]),
     }
+}
+
+/// How many pictures there are of a piece of lightning. Half a circle is enough: its ends are alike.
+const TURNS: usize = 64;
+
+/// The original has it in four directions only. `upright` is 16x16.
+pub fn turned(upright: &Image) -> Vec<Image> {
+    const SIZE: usize = 19;
+    let turn = |n: usize| {
+        let (sin, cos) = (n as f32 * std::f32::consts::PI / TURNS as f32).sin_cos();
+        let pixel = |i: usize| {
+            let (x, y) = ((i % SIZE) as f32 - 9.0, (i / SIZE) as f32 - 9.0);
+            let (x, y) = ((x * cos + y * sin + 8.0).floor(), (y * cos - x * sin + 8.0).floor());
+            let inside = (0.0..16.0).contains(&x) && (0.0..16.0).contains(&y);
+            if inside { upright.pixels.get(y as usize * upright.width + x as usize).copied().unwrap_or(0) } else { 0 }
+        };
+        Image { width: SIZE, pixels: (0..SIZE * SIZE).map(pixel).collect() }
+    };
+    (0..TURNS).map(turn).collect()
+}
+
+/// A bubble in the colours of the lightning, with light running round it.
+pub fn bubble() -> Vec<Image> {
+    const SIZE: usize = 65;
+    const STEPS: usize = 16;
+    let step = |n: usize| {
+        let pixel = |i: usize| {
+            let (column, row) = (i % SIZE, i / SIZE);
+            let (x, y) = (column as f32 - 32.0, row as f32 - 32.0);
+            let far = x.hypot(y);
+            let round = (y.atan2(x) / std::f32::consts::TAU + 1.0 + n as f32 / STEPS as f32 / 2.0) * 2.0 % 1.0;
+            match far {
+                _ if far > 31.5 => 0,
+                _ if far > 29.5 => if round < 0.3 { 1 } else { 2 },
+                _ if far > 28.0 => if round < 0.3 { 2 } else { 12 },
+                // Thinner towards the middle.
+                _ if far > 23.0 => if (column + row) % 2 == 0 { 12 } else { 0 },
+                _ if far > 17.0 => if column % 2 == 0 && (row + n / 2) % 4 == 0 { 12 } else { 0 },
+                _ => 0,
+            }
+        };
+        Image { width: SIZE, pixels: (0..SIZE * SIZE).map(pixel).collect() }
+    };
+    (0..STEPS).map(step).collect()
 }
 
 impl Pool {
@@ -112,13 +157,16 @@ impl Pool {
         Some(drawn)
     }
 
-    /// The last boss's arm.
-    pub fn arm(&self, monster: &Monster) -> Vec<Drawn<'_>> {
-        let Some((dir, places)) = monster.arm() else {
-            return Vec::new();
-        };
-        let drawn = places.iter().filter_map(|&at| Pool::middle(&self.lightning, dir.index() % 4, at, &self.palette));
-        drawn.map(|d| Drawn { foot: d.foot + 16, ..d }).collect()
+    /// The last boss's lines of lightning, and his shield.
+    pub fn boss(&self, monster: &Monster) -> Vec<Drawn<'_>> {
+        let turned = |turn: u16| usize::from(turn) * 2 * self.beam.len() / usize::from(WHOLE_TURN) % self.beam.len().max(1);
+        let pieces = monster.beams().into_iter().flat_map(|beam| beam.pieces().map(move |at| (turned(beam.turn), at)));
+        let lines = pieces.filter_map(|(n, at)| Pool::middle(&self.beam, n, at, &self.palette));
+        let shield = monster.shield().and_then(|(at, since)| {
+            let n = usize::from(since / 3) % self.shield.len().max(1);
+            Pool::middle(&self.shield, n, at, &self.palette)
+        });
+        lines.map(|d| Drawn { foot: d.foot + 16, ..d }).chain(shield).collect()
     }
 
     /// Fire about to come out of the floor.
@@ -161,6 +209,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn lightning_points_every_way() {
+        // Upright, and marked at the top.
+        let upright = Image { width: 16, pixels: (0..256).map(|i| if (6..10).contains(&(i % 16)) { 1 + u8::from(i < 64) } else { 0 }).collect() };
+        let all = turned(&upright);
+        assert_eq!(all.len(), TURNS);
+        let at = |n: usize, x: usize, y: usize| all[n].pixels[y * all[n].width + x];
+        assert_eq!((at(0, 9, 3), at(0, 9, 15), at(0, 3, 9)), (2, 1, 0));
+        // Clockwise.
+        assert_eq!((at(TURNS / 2, 15, 9), at(TURNS / 2, 3, 9), at(TURNS / 2, 9, 3)), (2, 1, 0));
+        assert_eq!((at(TURNS / 4, 13, 5), at(TURNS / 4, 5, 5)), (2, 0));
+    }
+
+    #[test]
     fn every_effect_has_pictures_for_its_whole_life() {
         let image = |size: usize| Image { width: size, pixels: vec![1; size * size] };
         let pool = Pool {
@@ -168,7 +229,8 @@ mod tests {
             large: (0..103).map(|_| image(16)).collect(),
             huge: (0..18).map(|_| image(32)).collect(),
             shells: (0..24).map(|_| image(16)).collect(),
-            lightning: Vec::new(),
+            beam: Vec::new(),
+            shield: Vec::new(),
             palette: Palette::grey(),
             sheets: BTreeMap::new(),
             ice: BTreeMap::new(),

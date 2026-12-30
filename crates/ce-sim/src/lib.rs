@@ -30,6 +30,7 @@ pub mod tuning;
 
 pub use ability::{Gadget, GadgetKind};
 pub use actor::Actor;
+pub use baron::{Beam, WHOLE_TURN};
 pub use bullet::{Bullet, Look, Pictures};
 pub use dir::Dir8;
 pub use few::{Few, MOST};
@@ -933,6 +934,7 @@ impl World {
         if !self.frozen() {
             self.tend_dens();
         }
+        self.tend_baron();
         self.stir_monsters();
         self.fly();
         self.tend_gadgets();
@@ -1053,8 +1055,9 @@ impl World {
         if let Some(monster) = hit {
             monster.struck(by, b.damage);
             b.through.push(monster.id);
-            self.noise(Noise::Struck);
-            self.show(SightKind::Hit, (b.x, b.y - b.rise()));
+            let sealed = monster.sealed();
+            self.noise(if sealed { Noise::Small } else { Noise::Struck });
+            self.show(if sealed { SightKind::Clang } else { SightKind::Hit }, (b.x, b.y - b.rise()));
             return !b.pierces;
         }
         let Some(i) = self.nodes.iter().position(|n| !wall && (b.dropped || b.lob.is_some() || !n.is_beyond(b.height)) && n.is_hit(b.x, b.y)) else {
@@ -1159,7 +1162,7 @@ impl World {
             }
             if let Some(monster) = self.monsters.iter_mut().find(|m| m.young == 0 && !(frozen && m.freezes()) && m.touches(&player.body)) {
                 monster.pause();
-                let damage = monster.damage;
+                let damage = monster.hurts(&player.body);
                 self.harm(i, damage);
             }
         }
@@ -1361,6 +1364,8 @@ pub(crate) mod test_maps;
 mod tests;
 #[cfg(test)]
 mod tests_ability;
+#[cfg(test)]
+mod tests_baron;
 #[cfg(test)]
 mod tests_dens;
 #[cfg(test)]

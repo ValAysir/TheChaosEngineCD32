@@ -1,7 +1,7 @@
 //! Everything that a level looks like, and the picture of it.
 
 use crate::compose::{self, Drawn, Frame};
-use crate::effects::Pool;
+use crate::effects::{self, Pool};
 use crate::hud::{self, Rest, Status};
 use crate::{plate, screens};
 use crate::three::Three;
@@ -128,7 +128,8 @@ impl Scene {
         let (large, huge) = data.bursts()?;
         let palette = data.things_palette(letter as char)?;
         let ice = sheets.iter().map(|(&kind, sheet)| (kind, screens::tint(&sheet.palette, 0x60_A0FF))).collect();
-        let pool = Pool { small: data.small()?, large, huge, shells: data.shells()?, lightning: data.lightning()?, palette, ice, sheets };
+        let beam = data.lightning()?.first().map(effects::turned).unwrap_or_default();
+        let pool = Pool { small: data.small()?, large, huge, shells: data.shells()?, beam, shield: effects::bubble(), palette, ice, sheets };
         let tiles = data.tiles(letter as char)?;
         let tile_pal = data.tile_palette(letter as char)?;
         Ok(Scene {
@@ -167,7 +168,7 @@ impl Scene {
         let pool = &self.pool;
         let mut drawn: Vec<Drawn> = Vec::new();
         for monster in world.monsters() {
-            drawn.extend(pool.arm(monster));
+            drawn.extend(pool.boss(monster));
             if let Some(look) = monster.copy_of().and_then(|i| self.looks.get(i)) {
                 let palette = match monster.hurt {
                     0 if world.frozen() => &look.shielded,

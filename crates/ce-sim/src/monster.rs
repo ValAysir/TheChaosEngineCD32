@@ -1,9 +1,9 @@
-use crate::baron::BARON;
+use crate::baron::{Reign, BARON};
 use crate::bullet::{Look, Pictures, FINE};
 use crate::chance::pick;
 use crate::node::clear_of;
 use crate::trail::Trail;
-use crate::tuning::{self, BARON_ARMOUR, BOX, MONSTER_HEALTH, STEP_TICKS, WAKE_DISTANCE};
+use crate::tuning::{self, BOX, MONSTER_HEALTH, STEP_TICKS, WAKE_DISTANCE};
 use crate::{Actor, Bullet, Dir8, Map, Node};
 use ce_data::contents::Object;
 
@@ -149,6 +149,9 @@ pub struct Monster {
     drift: Dir8,
     /// Goes slower than it was meant to, as all of them do in an easy game.
     pub(crate) slow: bool,
+    /// For the last boss: how his fight goes. And whether he called for it.
+    pub(crate) reign: Reign,
+    pub(crate) guard: bool,
 }
 
 impl Monster {
@@ -185,6 +188,8 @@ impl Monster {
             seeks: 0,
             drift: Dir8::SE,
             slow: false,
+            reign: Reign::default(),
+            guard: false,
         }
     }
 
@@ -193,7 +198,7 @@ impl Monster {
         let mut monster = Monster {
             kind: object.kind,
             // Pipes have none of their own.
-            health: u16::from(object.health.max(1)) * if object.kind == BARON { BARON_ARMOUR } else { 1 },
+            health: object.health.max(1).into(),
             id,
             event: object.event.into(),
             gone_on: object.gone_on.into(),
@@ -402,10 +407,11 @@ impl Monster {
         }
         self.round = self.round.saturating_sub(1);
         let straight = self.round == 0 && self.has_room(around, dx, dy);
-        // In the same cell, the last few pixels are walked straight.
+        // In the same cell, the last few pixels are walked straight. The last boss's platform is
+        // larger than the trail is long.
         let near = dx.abs() < 20 && dy.abs() < 20;
         let round = if straight { None } else { self.follow(around) };
-        let way = round.or_else(|| heading(dx, dy).filter(|_| straight || near));
+        let way = round.or_else(|| heading(dx, dy).filter(|_| straight || near || self.guard));
         let pixels = self.pixels(speed);
         let Some(way) = way else {
             self.body.walking_ticks = 0;
@@ -779,7 +785,7 @@ impl Monster {
         let (dx, dy) = (other.x - self.body.x, other.y - self.body.y);
         match self.kind {
             FIRE | PIPE => false,
-            BARON => dx.abs() < 20 && dy.abs() < 18 || self.arm_touches(other),
+            BARON => !self.sealed() && dx.abs() < 20 && dy.abs() < 18 || self.beam_touches(other),
             STEAM => {
                 let length = 16 * self.steam().len() as i32;
                 self.blows() && dx.abs() < 14 && dy > -10 && dy < length
@@ -800,11 +806,22 @@ impl Monster {
 
     /// Player `by` has hit it.
     pub(crate) fn struck(&mut self, by: usize, damage: u8) {
-        self.health = self.health.saturating_sub(damage.into());
+        if self.sealed() {
+            return;
+        }
+        match self.kind {
+            BARON => self.weaken(damage),
+            _ => self.health = self.health.saturating_sub(damage.into()),
+        }
         (self.hit_by, self.hurt, self.awake) = (Some(by), tuning::HURT_SHOWS, true);
         if self.reels == 0 {
             self.reels = tuning::STAGGER_AGAIN;
         }
+    }
+
+    /// What it does to somebody it touches.
+    pub(crate) fn hurts(&self, other: &Actor) -> u8 {
+        self.damage * if self.beam_touches(other) { tuning::BEAM_DAMAGE } else { 1 }
     }
 
     /// Having hurt someone it stops for a moment.
@@ -884,7 +901,7 @@ impl Monster {
         let more = [self.young.into(), self.den.map_or(-1, |i| i as i64)];
         let more = more.into_iter().chain(self.waits.map(i64::from));
         let hit = [self.hit_by.map_or(-1, |i| i as i64), self.drift.index() as i64];
-        self.body.words().into_iter().chain(own).chain(doing).chain(more).chain(hit)
+        self.body.words().into_iter().chain(own).chain(doing).chain(more).chain(hit).chain(self.reign.words())
     }
 }
 
@@ -913,6 +930,11 @@ struct Pattern {
     around: bool,
     /// Thrown high, over walls, to where somebody stands.
     lobbed: bool,
+}
+
+/// What a type of shot looks like.
+pub(crate) fn picture_of(shot: u8) -> Look {
+    pattern(shot).look
 }
 
 /// What each of the original's shot types is like.
