@@ -18,7 +18,12 @@ modern controllers, and up to three can play, on one machine or over the interne
 
 ## Play
 
-Download the package for your system from [Releases](../../releases/latest) and unpack it.
+Download the package for your system and unpack it:
+
+- **Windows:** [ChaosEngine-Windows.zip](../../raw/downloads/ChaosEngine-Windows.zip)
+- **Linux and Steam Deck:** [ChaosEngine-Linux-SteamDeck.tar.gz](../../raw/downloads/ChaosEngine-Linux-SteamDeck.tar.gz)
+
+Then:
 
 1. Copy the folder with your CD32 game files into it, named `ChaosEngine CD32`.
 2. For the music and the story's voice, also copy in an image of the disc: `.chd`, or `.cue` with
