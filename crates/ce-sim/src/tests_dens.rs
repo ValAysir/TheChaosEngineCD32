@@ -15,7 +15,7 @@ pub(super) fn den(x: u16, y: u16, wakes_on: u16, sends: Object) -> Thing {
     let sends = Object { x: x * 16, y: y * 16, ..sends };
     let den = Den { sends, count: Some(1), first: 0, pause: 20, sound: 0, open: None, shut: None, spent: None, spent_event: 0 };
     let (idle, awake, broken) = (None, None, Broken::AsItWas);
-    Thing { x, y, strength: 5, idle, awake, broken, event: 0, wakes_on, breaks_on: 0, den: Some(den), puff: 0, sound: 0, starts_node: false, clears: false, gone: false, calls: 0 }
+    Thing { x, y, strength: 5, idle, awake, broken, event: 0, wakes_on, breaks_on: 0, den: Some(den), puff: 0, sound: 0, starts_node: false, clears: false, gone: false, calls: 0, pops: None }
 }
 
 pub(super) fn with(thing: Thing, change: impl Fn(&mut Den)) -> Thing {
@@ -214,15 +214,25 @@ fn starting_again_refills_dens() {
 fn chained_events_take_monsters_away() {
     let pipe = Object { x: 160, y: 62, kind: 8, shot: 31, patrol: 7, reload: 10, shot_speed: 15, shot_range: 7, damage: 99, gone_on: 4, ..Object::default() };
     let mut w = world(&FIELD, (5, 6), |c| {
-        c.objects = vec![pipe];
+        c.objects = vec![pipe, Object { x: 40, y: 160, gone_on: 4, health: 5, ..lizard() }];
         c.things = vec![Thing { event: 4, breaks_on: 3, den: None, ..den(18, 2, 0, lizard()) }];
     });
-    // It sprays across the way.
-    none(&mut w, 60);
+    // It sprays across the way, and pulses.
+    let mut seen = BTreeSet::new();
+    for _ in 0..60 {
+        none(&mut w, 1);
+        seen.extend(w.monsters().iter().filter_map(|m| m.pylon()).map(|p| p.0));
+    }
     assert_eq!(w.players()[0].lives, 2);
+    assert_eq!(seen, BTreeSet::from([3, 4, 5, 6]));
     w.raise(3);
     none(&mut w, 2);
-    assert!(w.monsters().is_empty());
+    // The pylon itself stays, at rest.
+    let left: Vec<_> = w.monsters().iter().map(|m| (m.kind, m.pylon())).collect();
+    assert_eq!(left, [(8, Some((3, (160, 62))))]);
+    w.bullets.clear();
+    none(&mut w, 60);
+    assert!(w.bullets().is_empty());
 }
 
 #[test]
@@ -329,7 +339,7 @@ fn a_broken_machine_starts_a_node_from_afar() {
         c.things = vec![Thing { den: None, starts_node: true, ..den(12, 6, 0, lizard()) }];
     });
     for _ in 0..5 {
-        w.hit_target(Target::Thing(0));
+        w.hit_target(Target::Thing(0), 1);
     }
     assert_eq!(w.nodes().iter().map(Node::active).collect::<Vec<_>>(), [true, false]);
     assert!(w.scenery.has_happened(1) && !w.scenery.has_happened(2));
@@ -396,7 +406,7 @@ fn a_broken_den_takes_its_hole_with_it() {
     none(&mut w, 25);
     assert_eq!(w.map.cell(11, 7), Some(3 << 11), "it stays open between one and the next");
     for _ in 0..5 {
-        w.hit_target(Target::Thing(0));
+        w.hit_target(Target::Thing(0), 1);
     }
     none(&mut w, 1);
     assert_eq!(w.map.cell(11, 7), Some(0));

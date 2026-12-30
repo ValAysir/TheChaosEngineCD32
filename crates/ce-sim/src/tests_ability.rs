@@ -109,6 +109,36 @@ fn bomb_flies_then_bursts_in_eight_directions() {
     assert_eq!((w.monsters.len(), w.gadgets.len()), (1, 0), "only the near one is dead");
 }
 
+/// The blast takes in all who stand near, and the stars go through everyone in their way.
+#[test]
+fn a_bomb_hurts_all_around_and_its_stars_go_through() {
+    let mut w = ready(Ability::Bomb);
+    // Not straight ahead of any star, then two behind each other.
+    for (x, y) in [(9, 4), (4, 9)] {
+        monster(&mut w, x, y, 1);
+    }
+    w.step(&[]);
+    let at = (112, 100);
+    w.put(GadgetKind::Bomb, 0, at);
+    let near: Vec<_> = [(34, 14), (-34, 14), (14, -36), (90, 0), (120, 0), (90, 40)]
+        .iter()
+        .map(|&(dx, dy)| {
+            let i = monster(&mut w, 0, 0, 200);
+            let m = &mut w.monsters[i];
+            (m.body.x, m.body.y, m.speed) = (at.0 + dx - 16, at.1 + dy - 23, 0);
+            m.id
+        })
+        .collect();
+    w.step(&[]);
+    let left = |w: &World, n: usize| w.monsters.iter().find(|m| m.id == near[n]).unwrap().health;
+    for n in 0..3 {
+        assert!(left(&w, n) <= 200 - u16::from(tuning::BOMB_DAMAGE), "{n}");
+    }
+    assert!(w.shake() > 0 && w.bullets.len() == 8);
+    run(&mut w, 40);
+    assert_eq!([3, 4, 5].map(|n| 200 - left(&w, n)), [20, 20, 0]);
+}
+
 #[test]
 fn shot_burst_goes_eight_ways_and_is_strong() {
     let mut w = ready(Ability::ShotBurst);

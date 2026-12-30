@@ -106,6 +106,8 @@ pub struct Thing {
     pub gone: bool,
     /// Raised as it wakes; 0 for none.
     pub calls: u16,
+    /// Awake it comes up and goes down again: ticks for which it is up, and down.
+    pub pops: Option<(u16, u16)>,
 }
 
 /// A thing that sends monsters out.
@@ -291,6 +293,8 @@ struct Script {
     loops: bool,
     /// Whether it goes on to the next one.
     leads_on: bool,
+    /// The original's steps for which it waits in all.
+    waits: u16,
     /// How many stamps it has drawn when it sends something out, if it does.
     sends: Option<usize>,
     starts_node: bool,
@@ -318,7 +322,8 @@ fn script(levels: &[u8], mut at: usize) -> Result<Script, DataError> {
             12 => {
                 script.leads_on = true;
             }
-            0 | 18 | 20 | 22 => {}
+            0 => script.waits += u16::from(byte(levels, at + 1)?),
+            18 | 20 | 22 => {}
             _ => return Err(DataError::BadLevel),
         }
         at += match byte(levels, at)? {
@@ -344,7 +349,7 @@ fn things(section: &[u8], levels: &[u8], kinds: usize, points: usize) -> Result<
             let at = |n: usize| Ok::<_, DataError>(scripts + long(levels, entry + n * 4)?);
             let stamp = |n: Option<&u8>| n.copied().filter(|n| n & 0x80 == 0);
             let Script { drawn: idle, leads_on, .. } = script(levels, at(0)?)?;
-            let Script { drawn: awake, sends, sound: gate, raises: calls, ends, loops, .. } = script(levels, at(1)?)?;
+            let Script { drawn: awake, sends, sound: gate, raises: calls, ends, loops, waits, .. } = script(levels, at(1)?)?;
             let Script { drawn: broken, raises, starts_node, puff, sound, .. } = script(levels, at(2)?)?;
             // Stamp 0 in a script means to draw nothing.
             let broken = match broken.iter().rfind(|&&n| n != 0) {
@@ -391,6 +396,8 @@ fn things(section: &[u8], levels: &[u8], kinds: usize, points: usize) -> Result<
                 sound,
                 starts_node,
                 clears: wakes_ever && !loops && awake.last() == Some(&0xFF),
+                pops: (wakes_ever && idle == [0xFF] && awake.len() == 1 && awake[0] < 0x80 && waits > 0 && !ends && !loops)
+                    .then_some(((waits + 1) * 2, u16::from(byte(r, 59)?).max(1) * 2)),
                 gone: wakes_ever && ends,
                 calls: if wakes_ever && calls { word(r, 54)? } else { 0 },
             })
@@ -570,6 +577,17 @@ mod tests {
         assert_eq!((read(&levels).clears, read(&levels).gone, read(&levels).calls), (false, true, 2));
         levels[0x54 + 4..0x54 + 7].copy_from_slice(&[16, 255, 6]);
         assert_eq!((read(&levels).clears, read(&levels).gone, read(&levels).calls, read(&levels).awake), (true, true, 0, None));
+        // Up for some steps, then down for as many as its record says.
+        levels[0x54] = 8;
+        levels[0x55] = 255;
+        levels[0x54 + 4..0x54 + 9].copy_from_slice(&[16, 2, 0, 12, 10]);
+        words[2 + 29] = 0xFF28;
+        let popping = things(&bytes(&words), &levels, 0, 0).unwrap()[0];
+        assert_eq!((popping.pops, popping.awake), (Some((26, 80)), Some(2)));
+        levels[0x54 + 4..0x54 + 9].copy_from_slice(&[16, 255, 6, 0, 0]);
+        words[2 + 29] = 0;
+        let read = |levels: &[u8]| things(&bytes(&words), levels, 0, 0).unwrap()[0];
+        assert!(read(&levels).pops.is_none());
         // It never gets there from an idle that goes round.
         levels[0x56] = 4;
         assert!(!read(&levels).clears);

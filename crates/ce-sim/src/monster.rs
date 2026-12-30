@@ -609,7 +609,7 @@ impl Monster {
 
     fn stand(&mut self, around: &Around, (dx, dy): (i32, i32), seed: &mut u32) -> Vec<Bullet> {
         if self.kind == PIPE {
-            return if self.wait == 0 { self.shoot(self.body.facing, (dx, dy), seed) } else { Vec::new() };
+            return if self.shot != 0 && self.wait == 0 { self.shoot(self.body.facing, (dx, dy), seed) } else { Vec::new() };
         }
         if !self.awake {
             return Vec::new();
@@ -731,6 +731,26 @@ impl Monster {
                 bullet
             })
             .collect()
+    }
+
+    /// A pylon stays where it is when its event comes, but its shooting stops. False for all others.
+    pub(crate) fn switch_off(&mut self) -> bool {
+        if self.kind == PIPE {
+            (self.shot, self.gone_on) = (0, 0);
+        }
+        self.kind == PIPE
+    }
+
+    /// For a pylon: which of the node pictures it shows, with its top-left in map pixels.
+    pub fn pylon(&self) -> Option<(usize, (i32, i32))> {
+        let (dx, dy) = origin(self.kind);
+        let picture = match (self.shot, self.gone_on) {
+            (0, 0) => 3,
+            // On the last level they are shut until their event.
+            (0, _) => 0,
+            _ => [3, 4, 5, 6, 5, 4][usize::from(self.clock / 4 % 6)],
+        };
+        (self.kind == PIPE).then_some((picture, (self.body.x + dx, self.body.y + dy)))
     }
 
     /// Whether shots from this height go over it. In the original that is so for all; here only

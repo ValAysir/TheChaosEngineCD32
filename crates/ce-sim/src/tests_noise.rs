@@ -83,6 +83,17 @@ fn nodes_and_the_way_out() {
     w.players[0].body.facing = Dir8::E;
     let all = heard(&mut w, 80, FIRE);
     assert_eq!([Noise::Node, Noise::Exits].map(|n| count(&all, n)), [1, 1]);
+
+    // A teleporter to somewhere on the same level is not an exit.
+    let mut c = contents((40, 40));
+    c.objects = vec![Object { x: 96, y: 64, kind: NODE, health: 2, ..Object::default() }];
+    c.exits = vec![Exit { level: 'A', entrance: 0 }];
+    c.changes = vec![Change { x: 10, y: 6, when: When::Nodes { needed: 1, exit: 0 }, stamp: -2 }];
+    let mut w = World::open(&level_for(&OPEN, &c), 'A', c, 0);
+    put(&mut w, 0, 2, 6);
+    w.players[0].body.facing = Dir8::E;
+    let all = heard(&mut w, 80, FIRE);
+    assert_eq!([Noise::Node, Noise::Exits].map(|n| count(&all, n)), [1, 0]);
     w.start_again();
     assert_eq!(w.noises(), []);
 }
@@ -139,10 +150,10 @@ fn dens_send_and_break() {
         let mut w = yard(Thing { puff, sound, ..gate(0) });
         w.noises.clear();
         for _ in 0..4 {
-            w.hit_target(scenery::Target::Thing(0));
+            w.hit_target(scenery::Target::Thing(0), 1);
         }
         assert_eq!(w.noises(), []);
-        w.hit_target(scenery::Target::Thing(0));
+        w.hit_target(scenery::Target::Thing(0), 1);
         assert_eq!(w.noises(), noises);
     }
 }

@@ -107,6 +107,8 @@ pub struct World {
     /// Whether anyone held any button on the last tick.
     pressing: bool,
     flash: u8,
+    /// The same for the ground, which shakes.
+    shake: u8,
     /// Only to look at.
     sights: Vec<Sight>,
     /// Only to listen to: of the last step, so not part of what a world is.
@@ -173,6 +175,7 @@ impl World {
             map_open: false,
             pressing: false,
             flash: 0,
+            shake: 0,
             sights: Vec::new(),
             noises: Vec::new(),
             kits: Vec::new(),
@@ -368,9 +371,11 @@ impl World {
     fn changed(&mut self) {
         let active = self.active_nodes();
         let before = self.map.clone();
-        if self.scenery.open_exits(&mut self.map, active) {
+        let (opened, out) = self.scenery.open_exits(&mut self.map, active);
+        if opened {
             self.puffs(&before);
-            self.noise(Noise::Exits);
+            // A teleporter is not announced.
+            self.noise(if out { Noise::Exits } else { Noise::Table(tuning::UNCOVERED) });
         }
         let players = self.players.iter_mut().map(|p| &mut p.body);
         let monsters = self.monsters.iter_mut().filter(|m| m.moves());
@@ -392,6 +397,14 @@ impl World {
         }
     }
 
+    /// Targets that come up and go down, but not under anybody.
+    fn pop_up(&mut self) {
+        let bodies = self.players.iter().filter(|p| p.standing()).map(|p| &p.body);
+        let bodies = bodies.chain(self.monsters.iter().filter(|m| m.moves()).map(|m| &m.body));
+        let taken: BTreeSet<(i32, i32)> = bodies.flat_map(|b| cells_under(b, (0, 0))).collect();
+        self.scenery.pop(&mut self.map, |x, y| taken.contains(&(x, y)));
+    }
+
     fn raise(&mut self, event: u16) {
         self.raise_by(event, None);
     }
@@ -411,7 +424,9 @@ impl World {
         self.changed();
         // Their own events still happen; see `bury`.
         for monster in self.monsters.iter_mut().filter(|m| all.contains(&m.gone_on)) {
-            (monster.health, monster.hit_by) = (0, None);
+            if !monster.switch_off() {
+                (monster.health, monster.hit_by) = (0, None);
+            }
         }
         self.reunite(by);
     }
@@ -535,9 +550,9 @@ impl World {
         all
     }
 
-    fn hit_target(&mut self, target: Target) {
+    fn hit_target(&mut self, target: Target, damage: u8) {
         let before = self.map.clone();
-        if let Some(event) = self.scenery.hit(&mut self.map, target) {
+        if let Some(event) = self.scenery.hit(&mut self.map, target, damage) {
             if let Target::Barrier(_) = target {
                 self.noise(Noise::Small);
             }
@@ -629,7 +644,12 @@ impl World {
                     self.count(Some(i), deed(kind.effect));
                     let money = matches!(kind.effect, Effect::Treasure(_));
                     self.show(if money { SightKind::Glint } else { SightKind::Twinkle }, (x * 16 + 8, y * 16 + 8));
+                    let lies = self.gadgets.len();
                     self.use_pickup(i, kind.effect);
+                    // A mine or a decoy is ready just where it lay.
+                    if let (Effect::Special(Ability::GroundMine | Ability::DistractMonsters), Some(g)) = (kind.effect, self.gadgets.get_mut(lies)) {
+                        (g.x, g.y) = (x * 16 + 8, y * 16 + 8);
+                    }
                 }
                 // As in the original, the computer never sets off a hidden trigger: that could
                 // shut a way that people still need. The keys it fetches do work.
@@ -916,6 +936,7 @@ impl World {
         self.stir_monsters();
         self.fly();
         self.tend_gadgets();
+        self.pop_up();
         self.bury();
         if self.won {
             return;
@@ -1011,7 +1032,7 @@ impl World {
         let target = self.scenery.target(&self.map, b.x, b.y, b.height).filter(|_| b.by.is_some());
         self.show(if target.is_some() { SightKind::Clang } else { SightKind::Spark }, (b.x, b.y - b.rise()));
         if let Some(target) = target {
-            self.hit_target(target);
+            self.hit_target(target, b.damage);
         }
     }
 
@@ -1259,7 +1280,7 @@ impl World {
     /// Starts the level again, for when the way on has been lost. It costs nothing:
     /// everyone has what they came in with.
     pub fn start_again(&mut self) {
-        (self.over, self.won, self.finished, self.map_open, self.flash) = (false, false, None, false, 0);
+        (self.over, self.won, self.finished, self.map_open, self.flash, self.shake) = (false, false, None, false, 0, 0);
         self.gadgets.clear();
         self.spells = Spells::default();
         self.treasure = self.brought.treasure;
@@ -1293,7 +1314,7 @@ impl World {
     /// Equal worlds give equal numbers; used to spot diverging games.
     pub fn checksum(&self) -> u64 {
         let spells = &self.spells;
-        let spells = [spells.freeze, spells.repel, spells.shield, spells.power, self.flash.into(), self.map_open.into(), self.pressing.into()];
+        let spells = [spells.freeze, spells.repel, spells.shield, spells.power, self.flash.into(), self.shake.into(), self.map_open.into(), self.pressing.into()];
         let own = [self.last_fallen as i64, self.players.len() as i64, self.bullets.len() as i64, self.treasure.into(), self.over.into(), self.seed.into(), self.next_id.into(), self.won.into()]
             .into_iter()
             .chain(self.back.words())

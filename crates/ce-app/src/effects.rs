@@ -88,7 +88,7 @@ impl Pool {
             GadgetKind::Dynamite => if gadget.flies() { 80 + age / 3 % 8 } else { 88 + age / 4 % 4 },
             GadgetKind::Seeker => 52 + (dir + 4) % 8,
             GadgetKind::Decoy => 40 + age / 8 % 2,
-            GadgetKind::Mine => 36,
+            GadgetKind::Mine => 42 + usize::from(age / 2 % 7 > 4),
         };
         let drawn = Pool::middle(&self.large, index, (gadget.x, gadget.y - gadget.rise()), &self.palette)?;
         Some(Drawn { foot: drawn.foot + gadget.rise(), ..drawn })

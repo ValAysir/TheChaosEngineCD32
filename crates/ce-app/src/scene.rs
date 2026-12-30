@@ -182,6 +182,7 @@ impl Scene {
                 let pictures = monster.pictures().into_iter();
                 drawn.extend(pictures.filter_map(|(n, at)| Some(Drawn::image(sheet.images.get(n)?, at, palette))));
             }
+            drawn.extend(monster.pylon().map(|(n, at)| Drawn::image(&self.nodes[n], at, &pool.palette)));
             drawn.extend(monster.smoulders().and_then(|(at, ticks)| pool.smoulder(at, ticks)));
         }
         for node in world.nodes() {
@@ -220,7 +221,8 @@ impl Scene {
             return;
         }
         frame.clear(size);
-        let view = world.view_of((size.0 as i32, size.1 as i32));
+        let mut view = world.view_of((size.0 as i32, size.1 as i32));
+        view.1 += if world.shake() == 0 { 0 } else { [2, -2][usize::from(world.shake() / 2 % 2)] };
         if world.map_open() {
             screens::map(world, &self.contents, &self.tiles, &self.tile_pal, ticks / 12 % 2 == 0, frame);
         } else {

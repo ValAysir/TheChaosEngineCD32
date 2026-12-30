@@ -94,6 +94,13 @@ It does not matter whether a thing is awake: one that is not to be broken looks 
 So two blocks that wake each other are a choice: breaking one makes rock of the other.
 A thing's awake script can put the map back (draw 0xFF), raise its event, and end it (6).
 A trigger works only while its cell has bit 14: many are covered by a stamp at first.
+Targets that pop up: idle draws 0xFF, awake draws one stamp, waits, and starts over; down for
+as many steps as byte 59 of the record says. Shots count with their damage against things.
+Object kind 8 is a pylon, or a node that is only for show: pictures 3-6 of `NODES.BIN` in turn
+while it shoots, 0 while it is shut, 3 after its event, which does not take it away.
+Only an exit to another level is announced; for a teleporter there is sound 0x25 (byte 129214).
+Pictures of `EXPL1616.BIN`: a mine that is set is 42 for five steps and 43 for two. A bomb sends
+out eight stars, `SP8X8.BIN` 28-30, that go through whatever they hit.
 The computer's character does not set off triggers (byte 129864).
 
 ## `SNGARC.BIN`

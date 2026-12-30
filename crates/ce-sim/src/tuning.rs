@@ -150,8 +150,16 @@ pub const FUSE: u16 = 40;
 pub const ROCKET: u16 = 24;
 /// Damage, and how far from the middle it reaches.
 pub const BOMB_DAMAGE: u8 = 40;
-pub const BOMB_REACH: i32 = 30;
-pub const SPLINTER: u8 = 18;
+pub const BOMB_REACH: i32 = 52;
+/// Small bursts around the large one, this far out.
+pub const BOMB_RING: i32 = 34;
+pub const SHAKES: u8 = 20;
+/// The original's stars, but twice as strong.
+pub const STAR_DAMAGE: u8 = 20;
+pub const STAR_SPEED: i32 = 5;
+pub const STAR_LIFE: u8 = 60;
+/// The sound of scenery that shows from underneath.
+pub const UNCOVERED: u8 = 0x25;
 pub const MINE_DAMAGE: u8 = 60;
 pub const MINE_TOUCH: i32 = 16;
 pub const MINE_REACH: i32 = 44;

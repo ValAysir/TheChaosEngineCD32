@@ -156,7 +156,7 @@ fn plays_through(mut w: World, mut seed: u32, careful: bool) -> bool {
                 }
                 Shot::Scenery(x, y) => {
                     while let Some(target) = w.scenery.target(&w.map, x * 16, y * 16, at.height) {
-                        w.hit_target(target);
+                        w.hit_target(target, 1);
                     }
                 }
                 Shot::Monster(i) => w.monsters[i].health = 0,
@@ -475,7 +475,7 @@ fn dens_disappear_on_real_levels() {
                     w.tend_dens();
                 }
                 for _ in 0..t.strength {
-                    w.hit_target(Target::Thing(i));
+                    w.hit_target(Target::Thing(i), 1);
                 }
                 w.tend_dens();
                 let left = left_behind(&w, t);
@@ -638,6 +638,39 @@ fn real_levels_have_no_dead_ends() {
     assert_eq!(lost, []);
 }
 
+/// The first barrier of O: pylons on both sides until one of the targets in the room is hit.
+#[test]
+#[ignore]
+fn the_first_barrier_of_the_third_level() {
+    let dir = std::env::var_os("CHAOS_DATA").expect("set CHAOS_DATA");
+    let data = ce_data::GameData::open(std::path::Path::new(&dir)).unwrap();
+    let mut w = World::open(&data.level('O').unwrap(), 'O', data.contents('O').unwrap(), 0);
+    let pylons = |w: &World| w.monsters.iter().filter(|m| m.pylon().is_some()).map(|m| (m.body.y / 16, m.shot() > 0)).collect::<Vec<_>>();
+    assert_eq!(pylons(&w).len(), 10);
+    assert!(pylons(&w).iter().all(|p| p.1));
+    let shut = |w: &World| w.map.cell(30, 56).unwrap() >> 9 & 3 == 0;
+    let targets = |w: &World| [(12, 61), (10, 64), (10, 58), (7, 66), (7, 56), (4, 64), (4, 58), (2, 61)].iter().filter(|&&(x, y)| w.map.is_solid(x * 16, y * 16)).count();
+    assert!(shut(&w) && targets(&w) == 0);
+    w.players[0].body = Actor::player(&w.map, (7 * 16, 60 * 16));
+    let mut most = 0;
+    for _ in 0..400 {
+        w.step(&[Input::default()]);
+        most = most.max(targets(&w));
+    }
+    assert!(most > 0 && shut(&w), "{most}");
+    let hit = loop {
+        w.step(&[Input::default()]);
+        if let Some(hit) = w.scenery.target(&w.map, 12 * 16 + 8, 61 * 16 + 8, 1) {
+            break hit;
+        }
+    };
+    for _ in 0..7 {
+        w.hit_target(hit, 8);
+    }
+    assert!(!shut(&w) && targets(&w) == 0);
+    assert_eq!(pylons(&w).iter().filter(|p| !p.1).count(), 2);
+}
+
 /// What people ran into: the last node of B seen from above, and the two blocks before the end
 /// of D, of which either can be had but not both, and which bar the way till then.
 #[test]
@@ -659,7 +692,7 @@ fn blocks_and_a_sunken_node_on_real_levels() {
         let shoot = |w: &mut World, x: i32| {
             for _ in 0..20 {
                 if let Some(target) = w.scenery.target(&w.map, x * 16 + 8, 22 * 16 + 8, 1) {
-                    w.hit_target(target);
+                    w.hit_target(target, 1);
                 }
             }
         };

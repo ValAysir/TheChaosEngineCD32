@@ -29,6 +29,8 @@ pub(crate) struct Scenery {
     wear: Vec<u16>,
     /// By thing: the shooting it can still take.
     strength: Vec<u16>,
+    /// By thing: ticks since one that pops up has come up or gone down.
+    beat: Vec<u16>,
     /// Top left cells of the blocks that were drawn last where they are.
     corners: BTreeSet<(i32, i32)>,
     /// Nodes that broken things have started, for the world to see to.
@@ -56,6 +58,7 @@ impl Scenery {
             done: vec![false; contents.changes.len()],
             wear: vec![0; contents.changes.len()],
             strength: vec![0; contents.things.len()],
+            beat: vec![0; contents.things.len()],
             nodes_due: 0,
             broke: Vec::new(),
             visits: vec![0; contents.starts.len()],
@@ -77,6 +80,7 @@ impl Scenery {
         self.nodes_due = 0;
         self.broke.clear();
         self.done.fill(false);
+        self.beat.fill(0);
         self.visits.fill(0);
         self.arrive(self.first_entrance);
         let mut map = Map::clone(&self.laid);
@@ -168,15 +172,15 @@ impl Scenery {
         }
     }
 
-    /// One shot at something. Gives its event once it breaks; that may be 0.
-    pub fn hit(&mut self, map: &mut Map, target: Target) -> Option<u16> {
+    /// One shot at something, as strong as that. Gives its event once it breaks; that may be 0.
+    pub fn hit(&mut self, map: &mut Map, target: Target, damage: u8) -> Option<u16> {
         match target {
             Target::Thing(i) if self.can_break(i) => {
-                self.strength[i] -= 1;
+                self.strength[i] = self.strength[i].saturating_sub(damage.max(1).into());
                 (self.strength[i] == 0).then(|| self.shatter(map, i))
             }
             Target::Barrier(i) if self.wear[i] > 0 => {
-                self.wear[i] -= 1;
+                self.wear[i] = self.wear[i].saturating_sub(damage.max(1).into());
                 (self.wear[i] == 0).then(|| {
                     self.make(map, i);
                     0
@@ -205,6 +209,33 @@ impl Scenery {
     fn uncover(&mut self, map: &mut Map, thing: &Thing) {
         for n in thing.idle.into_iter().chain(thing.awake) {
             self.stamp(map, thing.x, thing.y, n, true);
+        }
+    }
+
+    /// Lets those that pop up come and go. One stays down while somebody is in its way.
+    pub fn pop(&mut self, map: &mut Map, in_the_way: impl Fn(i32, i32) -> bool) {
+        for i in 0..self.contents.things.len() {
+            let thing = self.contents.things[i];
+            let (Some((up, down)), Some(stamp)) = (thing.pops, thing.awake) else {
+                continue;
+            };
+            if !self.is_awake(i) {
+                continue;
+            }
+            let round = up + down;
+            self.beat[i] = (self.beat[i] + 1) % round;
+            let (x, y) = (i32::from(thing.x), i32::from(thing.y));
+            if self.beat[i] == up {
+                self.uncover(map, &thing);
+            } else if self.beat[i] == 0 {
+                let cells = self.contents.stamps.get(usize::from(stamp)).into_iter().flatten();
+                let blocked = (0..).zip(cells).any(|(n, cell)| cell.is_some() && in_the_way(x + n % 3, y + n / 3));
+                if blocked {
+                    self.beat[i] = up;
+                } else {
+                    self.stamp(map, thing.x, thing.y, stamp, false);
+                }
+            }
         }
     }
 
@@ -299,13 +330,18 @@ impl Scenery {
         all
     }
 
-    /// Opens every exit that needs no more than this many nodes.
-    pub fn open_exits(&mut self, map: &mut Map, active: u8) -> bool {
+    /// Opens every exit that needs no more than this many nodes. Gives whether there were any,
+    /// and whether one of them leads out of the level.
+    pub fn open_exits(&mut self, map: &mut Map, active: u8) -> (bool, bool) {
         let made = self.not_done(|when| matches!(when, When::Nodes { needed, .. } if needed <= active));
         for &i in &made {
             self.make(map, i);
         }
-        !made.is_empty()
+        let out = |&i: &usize| match self.contents.changes[i].when {
+            When::Nodes { exit, .. } => self.contents.exits.get(usize::from(exit)).is_none_or(|e| e.level != self.letter),
+            _ => false,
+        };
+        (!made.is_empty(), made.iter().any(out))
     }
 
     fn not_done(&self, wanted: impl Fn(When) -> bool) -> Vec<usize> {
@@ -394,7 +430,8 @@ impl Scenery {
         let strength = self.strength.iter().map(|&s| s.into());
         let wear = self.wear.iter().map(|&s| s.into());
         let corners = self.corners.iter().map(|&(x, y)| i64::from(y) << 16 | i64::from(x));
-        fired.chain(corners).chain(strength).chain(wear).chain(self.done.iter().map(|&d| d.into())).chain(self.visits.iter().map(|&v| v.into()))
+        let beat = self.beat.iter().map(|&b| b.into());
+        fired.chain(beat).chain(corners).chain(strength).chain(wear).chain(self.done.iter().map(|&d| d.into())).chain(self.visits.iter().map(|&v| v.into()))
     }
 }
 

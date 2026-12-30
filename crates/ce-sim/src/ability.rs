@@ -101,6 +101,11 @@ impl World {
         self.flash
     }
 
+    /// Ticks for which the ground still shakes from a bomb.
+    pub fn shake(&self) -> u8 {
+        self.shake
+    }
+
     /// Player `i` asks for their ability.
     pub(crate) fn use_ability(&mut self, i: usize) {
         let Some((from, ability)) = self.ready(i).filter(|&(from, a)| self.players[from].special > 0 && self.has_use(a)) else {
@@ -184,7 +189,7 @@ impl World {
         }
     }
 
-    fn put(&mut self, kind: GadgetKind, by: usize, at: (i32, i32)) {
+    pub(crate) fn put(&mut self, kind: GadgetKind, by: usize, at: (i32, i32)) {
         let (height, dir) = (self.players[by].body.height, self.players[by].body.facing);
         if self.gadgets.len() < tuning::MOST_GADGETS {
             self.gadgets.push(Gadget { kind, x: at.0, y: at.1, height, dir, age: 0, by, from: at, to: at, flight: 0 });
@@ -212,6 +217,7 @@ impl World {
             *left = left.saturating_sub(1);
         }
         self.flash = self.flash.saturating_sub(1);
+        self.shake = self.shake.saturating_sub(1);
     }
 
     pub(crate) fn tend_gadgets(&mut self) {
@@ -234,7 +240,13 @@ impl World {
             _ if g.flies() => return true,
             GadgetKind::Bomb => {
                 self.blast(at, tuning::BOMB_REACH, tuning::BOMB_DAMAGE, g.by);
-                self.splinters(g, Look::turning(Pictures::Small, 40), tuning::BOMB_DAMAGE);
+                let ring = Dir8::ALL.map(|dir| dir.step());
+                for (dx, dy) in ring {
+                    let far = tuning::BOMB_RING * if dx != 0 && dy != 0 { 7 } else { 10 } / 10;
+                    self.show(SightKind::Burst, (at.0 + dx * far, at.1 + dy * far));
+                }
+                self.shake = tuning::SHAKES;
+                self.stars(g);
             }
             GadgetKind::Rocket => {
                 self.show(SightKind::Blast, (at.0, at.1 - g.rise()));
@@ -324,23 +336,23 @@ impl World {
         }
     }
 
-    /// Eight pieces fly off.
-    fn splinters(&mut self, g: &Gadget, look: Look, damage: u8) {
+    /// Eight stars fly off, through everyone in their way.
+    fn stars(&mut self, g: &Gadget) {
         for dir in Dir8::ALL {
             let (dx, dy) = dir.step();
             self.bullets.push(Bullet {
                 x: g.x,
                 y: g.y,
                 rest: (0, 0),
-                speed: (dx * tuning::BULLET_SPEED * FINE, dy * tuning::BULLET_SPEED * FINE),
+                speed: (dx * tuning::STAR_SPEED * FINE, dy * tuning::STAR_SPEED * FINE),
                 dir,
                 height: g.height,
-                life: tuning::SPLINTER,
+                life: tuning::STAR_LIFE,
                 age: 0,
                 by: Some(g.by),
-                damage,
-                look,
-                pierces: false,
+                damage: tuning::STAR_DAMAGE,
+                look: Look::new(Pictures::Small, 28, 3),
+                pierces: true,
                 through: Vec::new(),
                 inside: false,
                 lob: None,

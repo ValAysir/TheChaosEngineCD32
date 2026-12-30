@@ -433,7 +433,7 @@ fn a_dying_monster_raises_its_event() {
 /// A switch in one cell; its stamp is a wall that can be shot.
 fn switch(x: u16, y: u16, event: u16, wakes_on: u16) -> Thing {
     let (idle, awake, broken) = (Some(3), None, Broken::Bare);
-    Thing { x, y, strength: 3, idle, awake, broken, event, wakes_on, breaks_on: 0, den: None, puff: 0, sound: 0, starts_node: false, clears: false, gone: false, calls: 0 }
+    Thing { x, y, strength: 3, idle, awake, broken, event, wakes_on, breaks_on: 0, den: None, puff: 0, sound: 0, starts_node: false, clears: false, gone: false, calls: 0, pops: None }
 }
 
 fn with_switches(things: Vec<Thing>) -> World {
@@ -583,6 +583,56 @@ fn a_monster_that_matters_is_not_shot_from_higher_up() {
         shoot_for(&mut w, 60);
         assert_eq!(w.monsters().is_empty(), dies);
     }
+}
+
+/// Targets that come up and go down can only be hit while they are up, and not under anybody.
+#[test]
+fn targets_pop_up_until_one_is_hit() {
+    let target = Thing { idle: None, awake: Some(3), pops: Some((20, 30)), strength: 4, ..switch(6, 6, 4, 9) };
+    let mut w = with_switches(vec![target]);
+    let up = |w: &World| w.map().is_solid(6 * 16, 6 * 16);
+    for _ in 0..60 {
+        w.step(&[]);
+        assert!(!up(&w));
+    }
+    w.raise(9);
+    let seen: Vec<bool> = (0..100).map(|_| { w.step(&[]); up(&w) }).collect();
+    assert_eq!(seen.iter().filter(|&&u| u).count(), 40);
+    // Whoever stands there keeps it down.
+    let away = w.players[0].body.clone();
+    w.players[0].body = Actor::player(&w.map, at_cells(6, 6));
+    while up(&w) {
+        w.step(&[]);
+    }
+    w.players[0].body = Actor::player(&w.map, at_cells(6, 6));
+    for _ in 0..120 {
+        w.step(&[]);
+        assert!(!up(&w));
+    }
+    w.players[0].body = away;
+    // A strong shot counts for more than one.
+    while !up(&w) {
+        w.step(&[]);
+    }
+    let hit = w.scenery.target(&w.map, 6 * 16 + 4, 6 * 16 + 4, 0).unwrap();
+    w.hit_target(hit, 3);
+    assert!(up(&w));
+    w.hit_target(hit, 3);
+    assert_eq!((up(&w), w.map().cell(10, 2)), (false, Some(0)));
+}
+
+/// A mine picked up is ready where it lay.
+#[test]
+fn a_found_mine_stays_in_its_place() {
+    let mut c = contents((40, 40));
+    c.kinds[9] = PickupKind { effect: Effect::Special(ce_data::shop::Ability::GroundMine), score: 0 };
+    c.pickups = vec![Pickup { x: 5, y: 5, cell: 6 << 11 | (0x17C + 9) }];
+    let mut w = open(&OPEN, c);
+    put(&mut w, 0, 5, 5);
+    w.players[0].body.x -= 6;
+    w.step(&[]);
+    let mines: Vec<_> = w.gadgets().iter().map(|g| (g.kind, g.x, g.y)).collect();
+    assert_eq!(mines, [(GadgetKind::Mine, 88, 88)]);
 }
 
 /// A trigger under a stamp does nothing until the stamp comes off.
