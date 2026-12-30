@@ -308,7 +308,7 @@ chunks, each a u32 length and its data:
 
 50 ticks a second. Sample offsets count from byte 4 of the instrument files: for worlds
 `LEV9.INS` and then `LEVn.INS`; for entry 4 `SHOP.INS`; for `SHOP1.SNG`, the ending, `SHOP.INS`
-with `SHOP1.INS` from 0x1721E. Songs of the ending: 20 speech and credits, 19 as he goes.
+with `SHOP1.INS` from 0x1721E. Songs of the ending: 19 the voice, 20 from when he goes, through the credits.
 
 - **Music by area:** level section 6 has a byte for each 4x4 cells, low nibble the zone at the
   middle of the view (0: no change). Program 0x1DC10, 32 bytes a world: song of zones 1-15 from
@@ -345,5 +345,6 @@ tracks fill up to four frames; samples have the high byte first.
 - Texts in the program end lines with bytes that are not letters, and the whole with 0: story
   43297, 43348, 43447, 43609; reports 43738 to 44478; ending 48120; credits 68297.
 - Ending, palette 37: `AM_OUTR0` behind; `AM_OUTR1` seven faces 80x96 at 119,48; `AM_OUTR2` ten
-  mouths 48x48 at 137,102, from 14400 six upper eyes 48x8 at 138,81, from 15840 lower at 137,91.
+  mouths 48x48 at 137,102, from 14400 three upper eyes 48x16 at 138,81, from 15840 lower at 137,91.
   From 48264 of the program three bytes a step choose mouth, upper and lower, counted from one.
+  He starts 21 ticks after the voice; a step is two ticks.

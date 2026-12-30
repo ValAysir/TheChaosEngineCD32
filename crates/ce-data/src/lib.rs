@@ -398,7 +398,7 @@ impl GameData {
             back: self.painting(&self.file("AM_OUTR0.BIN")?, 320, 5, story::FACE_PALETTE)?,
             faces: gfx::decode_deep(&self.file("AM_OUTR1.BIN")?, 80, 96, 5)?,
             mouths: part(0, 10, 48)?,
-            eyes: [part(0x3DE0, 6, 8)?, part(0x3840, 6, 8)?],
+            eyes: [part(0x3DE0, 3, 16)?, part(0x3840, 3, 16)?],
             speech: story::speech(program.get(story::SPEECH..).unwrap_or_default()),
             text: text?.concat(),
             credits: story::lines(credits),

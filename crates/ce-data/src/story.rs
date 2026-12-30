@@ -45,7 +45,7 @@ pub struct Ending {
     pub back: Painting,
     /// 80x96: the face, then six in which it goes.
     pub faces: Vec<Image>,
-    /// 48x48 and 48x8, for over the first face.
+    /// 48x48 and 48x16, for over the first face; of the eyes first the lower parts.
     pub mouths: Vec<Image>,
     pub eyes: [Vec<Image>; 2],
     /// Step by step: which mouth, upper and lower part of the eyes, counted from one.

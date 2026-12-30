@@ -103,9 +103,14 @@ fn dim(light: u32, full: u32, out: &mut Frame) {
     }
 }
 
-/// Ticks for a step of the face, and for each picture in which it goes.
-const STEP: u32 = 4;
-const GOING: u32 = 8;
+/// Ticks before the face begins to speak, for each of its steps, before it goes, and for each
+/// picture in which it does. The voice is one piece, and these keep time with it.
+const BREATH: u32 = 21;
+const STEP: u32 = 2;
+const REST: u32 = 41;
+const GOING: u32 = 7;
+/// The steps with which the voice begins each sentence.
+const SENTENCES: [usize; 4] = [0, 41, 112, 176];
 /// Ticks for a line of the credits to move up by one.
 const ROLL: u32 = 2;
 /// Lines of the credits that say what somebody did.
@@ -134,11 +139,20 @@ impl Finale {
     }
 
     fn speaking(&self) -> u32 {
-        self.ending.speech.len() as u32 * STEP
+        BREATH + self.ending.speech.len() as u32 * STEP
     }
 
     fn going(&self) -> u32 {
-        self.ending.faces.len() as u32 * GOING
+        REST + self.ending.faces.len() as u32 * GOING
+    }
+
+    /// How many steps of the speech it has made.
+    fn steps(&self) -> usize {
+        (self.ticks.saturating_sub(BREATH) / STEP) as usize
+    }
+
+    fn sentence(&self) -> usize {
+        SENTENCES.iter().filter(|&&s| s <= self.steps()).count() - 1
     }
 
     /// Whether it goes on.
@@ -161,12 +175,12 @@ impl Finale {
             }
         };
         if self.ticks < self.speaking() + self.going() {
-            let going = self.ticks.saturating_sub(self.speaking()) / GOING;
+            let going = self.ticks.saturating_sub(self.speaking() + REST) / GOING;
             if going == 0 {
                 put(Some(&e.back.image), 0, 0);
             }
             put(e.faces.get(going as usize), FACE.0, FACE.1);
-            let done = &e.speech[..((self.ticks / STEP) as usize).min(e.speech.len())];
+            let done = &e.speech[..self.steps().min(e.speech.len())];
             if let Some([mouth, upper, lower]) = done.last().copied().filter(|_| going == 0) {
                 // They are counted from one; none is the face as it is.
                 let piece = |images: &'_ [Image], n: u8| usize::from(n).checked_sub(1).filter(|&n| n < images.len());
@@ -174,8 +188,7 @@ impl Finale {
                 put(piece(&e.eyes[0], lower).map(|n| &e.eyes[0][n]), FACE.0 + 18, FACE.1 + 43);
                 put(piece(&e.eyes[1], upper).map(|n| &e.eyes[1][n]), FACE.0 + 19, FACE.1 + 33);
             }
-            // The words are spread over the time that it speaks.
-            let text = e.text.get(done.len() * e.text.len() / e.speech.len().max(1)).or(e.text.last());
+            let text = e.text.get(self.sentence());
             for (n, line) in text.iter().flat_map(|t| wrap(t, 38)).enumerate() {
                 small.centred(&line, TEXT_TOP + 11 * n as i32, TEXT, out);
             }
@@ -195,6 +208,31 @@ impl Finale {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_face_keeps_time_with_the_voice() {
+        let blank = |width: usize, height: usize| Image { width, pixels: vec![0; width * height] };
+        let mut finale = Finale::new(Ending {
+            back: ce_data::story::Painting { image: blank(320, 200), colours: vec![0; 256] },
+            faces: vec![blank(80, 96); 7],
+            mouths: Vec::new(),
+            eyes: [Vec::new(), Vec::new()],
+            speech: vec![[1, 1, 1]; 226],
+            text: ["A", "B", "C", "D"].map(String::from).to_vec(),
+            credits: vec!["CODE".into()],
+        });
+        // When each sentence is heard in the voice, and when it is over, in ticks.
+        let (mut seen, mut over) = (Vec::new(), 0);
+        while finale.part() == Now::Speech {
+            if seen.last().is_none_or(|&(n, _)| n != finale.sentence()) {
+                seen.push((finale.sentence(), over));
+            }
+            finale.tick();
+            over += 1;
+        }
+        assert_eq!(seen, [(0, 0), (1, 103), (2, 245), (3, 373)]);
+        assert_eq!(over, 473);
+    }
 
     fn scene(width: usize) -> Scene {
         let picture = Picture::Still(Image { width, pixels: vec![1; width * 232] });

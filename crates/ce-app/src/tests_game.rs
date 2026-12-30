@@ -268,13 +268,14 @@ fn winning_leads_to_the_ending_and_the_title() {
     p.game.end(true);
     p.wait(160);
     assert_eq!(p.at(), "ending");
-    for n in 0..4 {
-        p.wait(200);
+    // Eyes and mouth at work in each sentence, then he goes.
+    for (n, ticks) in [50, 80, 130, 125].into_iter().enumerate() {
+        p.wait(ticks);
         p.shot(&format!("f_end{n}"));
     }
-    p.wait(130);
+    p.wait(150);
     p.shot("f_end4");
-    p.wait(500);
+    p.wait(300);
     p.shot("f_end5");
     p.wait(2000);
     assert_eq!(p.at(), "title");
@@ -536,9 +537,9 @@ fn music_goes_with_what_is_shown() {
     p.wait(200);
     assert_eq!(p.at(), "ending");
     // What blew up with him is still heard.
-    assert_eq!(p.said(), ["song None Now", "track None", "quiet", "track None", "song Some(20) Now"]);
-    p.wait(2000);
-    assert_eq!(p.said(), ["quiet", "song Some(19) Now", "quiet", "song Some(20) Now"]);
+    assert_eq!(p.said(), ["song None Now", "track None", "quiet", "track None", "song Some(19) Now"]);
+    p.wait(1000);
+    assert_eq!(p.said(), ["quiet", "song Some(20) Now"]);
 }
 
 #[test]

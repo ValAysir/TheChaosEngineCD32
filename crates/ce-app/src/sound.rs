@@ -20,9 +20,8 @@ const TITLE: u8 = 4;
 /// Songs in their place when there is no disc.
 const TITLE_SONG: usize = 4;
 const SHOP_SONG: usize = 5;
-/// Songs of the ending.
-const SPEECH_SONG: usize = 20;
-const GOING_SONG: usize = 19;
+/// Songs of the ending: the voice, and what plays from when he goes.
+const SPEECH_SONG: usize = 19;
 const CREDITS_SONG: usize = 20;
 /// Ticks in which the music of a new level comes in.
 const RISING: u32 = 64;
@@ -64,6 +63,7 @@ impl Now {
     fn same(self, other: Now) -> bool {
         match (self, other) {
             (Now::Level { letter: a, visit: b, .. }, Now::Level { letter: c, visit: d, .. }) => (a, b) == (c, d),
+            (Now::Going, Now::Credits) => true,
             _ => self == other,
         }
     }
@@ -243,7 +243,6 @@ impl Sound {
                 }
                 let song = match now {
                     Now::Speech => SPEECH_SONG,
-                    Now::Going => GOING_SONG,
                     _ => CREDITS_SONG,
                 };
                 let songs = data.ending_songs().ok().map(Arc::new);
@@ -374,6 +373,23 @@ impl Sound {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore]
+    fn the_ending_begins_with_the_voice() {
+        let folder = std::env::var_os("CHAOS_DATA").expect("set CHAOS_DATA");
+        let data = GameData::open(std::path::Path::new(&folder)).unwrap();
+        let (mut sound, _orders) = Sound::new(None);
+        let mut songs = |now| {
+            sound.said.clear();
+            sound.follow(&data, now);
+            sound.said.iter().filter(|s| s.starts_with("song")).cloned().collect::<Vec<_>>()
+        };
+        assert_eq!(songs(Now::Speech), ["song Some(19) Now"]);
+        assert_eq!(songs(Now::Going), ["song Some(20) Now"]);
+        // The music goes on through the credits.
+        assert!(songs(Now::Credits).is_empty());
+    }
 
     #[test]
     #[ignore]

@@ -351,7 +351,14 @@ fn title_hiring_and_ending_are_there() {
     assert_eq!((end.faces.len(), end.mouths.len(), end.text.len()), (7, 10, 4));
     assert_eq!((end.text[0].as_str(), end.credits.first().map(String::as_str)), ("I HAVE GUIDED YOU HERE..", Some("DESIGN")));
     assert_eq!(end.speech.len(), 226);
-    assert!(end.speech.iter().all(|&[m, upper, lower]| m <= 10 && upper <= 6 && lower <= 6));
+    assert!(end.speech.iter().all(|&[m, upper, lower]| m <= 10 && upper <= 3 && lower <= 3));
+    // Three looks of each half of the eyes, 16 high, and the first is that of the face itself.
+    for (eyes, (left, top)) in end.eyes.iter().zip([(18, 43), (19, 33)]) {
+        assert!(eyes.len() == 3 && eyes.iter().all(|e| e.pixels.len() == 48 * 16));
+        let first = eyes[0].pixels.iter().enumerate().filter(|&(_, &v)| v != 0);
+        let alike = first.clone().filter(|&(i, &v)| end.faces[0].pixels[(top + i / 48) * 80 + left + i % 48] == v).count();
+        assert!(alike * 10 > first.count() * 9, "{alike}");
+    }
 }
 
 #[test]
