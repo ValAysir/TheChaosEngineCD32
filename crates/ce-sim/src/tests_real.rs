@@ -648,6 +648,12 @@ fn the_first_barrier_of_the_third_level() {
     let pylons = |w: &World| w.monsters.iter().filter(|m| m.pylon().is_some()).map(|m| (m.body.y / 16, m.shot() > 0)).collect::<Vec<_>>();
     assert_eq!(pylons(&w).len(), 10);
     assert!(pylons(&w).iter().all(|p| p.1));
+    // They stand in the way, whether they shoot or not, and there is room between them.
+    let stands = |w: &World| {
+        let at = |x: i32| w.map.fits(&Actor::player(&w.map, (x * 16, 56 * 16))).is_some();
+        (25..34).filter(|&x| at(x)).collect::<Vec<_>>()
+    };
+    assert_eq!(stands(&w), [27, 28, 29, 30, 31]);
     let shut = |w: &World| w.map.cell(30, 56).unwrap() >> 9 & 3 == 0;
     let targets = |w: &World| [(12, 61), (10, 64), (10, 58), (7, 66), (7, 56), (4, 64), (4, 58), (2, 61)].iter().filter(|&&(x, y)| w.map.is_solid(x * 16, y * 16)).count();
     assert!(shut(&w) && targets(&w) == 0);
@@ -669,6 +675,9 @@ fn the_first_barrier_of_the_third_level() {
     }
     assert!(!shut(&w) && targets(&w) == 0);
     assert_eq!(pylons(&w).iter().filter(|p| !p.1).count(), 2);
+    assert_eq!(stands(&w), [27, 28, 29, 30, 31]);
+    w.start_again();
+    assert_eq!(stands(&w), [27, 28, 29, 30, 31]);
 }
 
 /// What people ran into: the last node of B seen from above, and the two blocks before the end

@@ -1,6 +1,7 @@
 //! The parts of a level that change while it is played.
 
-use crate::tuning::ARRIVE;
+use crate::monster::PIPE;
+use crate::tuning::{ARRIVE, NODE_FOOT};
 use crate::Map;
 use ce_data::contents::{Broken, Change, Contents, Exit, Thing, When};
 use ce_data::level::Level;
@@ -45,7 +46,14 @@ pub(crate) struct Scenery {
 impl Scenery {
     /// Also gives the map as it is at the start.
     pub fn new(level: &Level, letter: char, contents: Contents, entrance: usize) -> (Scenery, Map) {
-        let bare = Map::from_level(level);
+        let mut bare = Map::from_level(level);
+        // Pylons never go away, so their feet are as good as rock.
+        for pylon in contents.objects.iter().filter(|o| o.kind == PIPE) {
+            let (x, y) = ((i32::from(pylon.x) + 8) / 16, (i32::from(pylon.y) + NODE_FOOT + 7) / 16);
+            if let Some(cell) = bare.cell(x, y) {
+                bare.set(x, y, cell & !0x3800 | 1 << 11);
+            }
+        }
         let mut laid = bare.clone();
         for p in &contents.pickups {
             let (x, y) = (p.x.into(), p.y.into());

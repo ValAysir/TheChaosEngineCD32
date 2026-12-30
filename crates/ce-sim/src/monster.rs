@@ -17,7 +17,7 @@ const FACE: u16 = 29;
 /// Fire that shoots up out of the floor, with nothing to be seen before.
 const FIRE: u16 = 39;
 /// Pipes that spray sparks across a doorway until something shuts them off.
-const PIPE: u16 = 8;
+pub(crate) const PIPE: u16 = 8;
 /// Looks like one of the players.
 pub(crate) const COPY: u16 = 42;
 
