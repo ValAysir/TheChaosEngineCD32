@@ -48,6 +48,17 @@ use std::time::{Duration, Instant};
 /// PAL update rate.
 const TICK: Duration = Duration::from_millis(20);
 const TRIGGER: i16 = 8000;
+/// Keys that go to another level or end this one. Only builds for working on the game have them.
+fn for_trying(key: Keycode, on: bool) -> Option<Key> {
+    match key {
+        Keycode::LeftBracket => Some(Key::Skip(-1)),
+        Keycode::RightBracket => Some(Key::Skip(1)),
+        Keycode::F2 => Some(Key::Finish),
+        _ => None,
+    }
+    .filter(|_| on)
+}
+
 const USAGE: &str = "usage: ce-app --data <CD32 data folder> [--server <name or address[:port]>]   (or set CHAOS_DATA)";
 
 /// The data folder, and a server for this time only.
@@ -207,12 +218,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     Keycode::R => game.press(Key::Menu),
                     Keycode::P => game.press(Key::Pause),
                     Keycode::Return => game.press(Key::Start(Device::Keyboard, first)),
-                    Keycode::LeftBracket => game.press(Key::Skip(-1)),
-                    Keycode::RightBracket => game.press(Key::Skip(1)),
-                    Keycode::F2 => game.press(Key::Finish),
                     Keycode::M => game.press(Key::Mute),
                     Keycode::F11 => game.press(Key::FullScreen),
-                    _ => {}
+                    _ => {
+                        if let Some(key) = for_trying(key, cfg!(debug_assertions)) {
+                            game.press(key);
+                        }
+                    }
                 },
                 _ => {}
             }
@@ -318,4 +330,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod key_tests {
+    use super::*;
+
+    #[test]
+    fn nobody_skips_levels_in_the_finished_game() {
+        for key in [Keycode::LeftBracket, Keycode::RightBracket, Keycode::F2] {
+            assert!(for_trying(key, false).is_none() && for_trying(key, true).is_some());
+        }
+    }
 }

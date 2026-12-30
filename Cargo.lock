@@ -111,7 +111,7 @@ dependencies = [
 
 [[package]]
 name = "ce-app"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "ce-data",
  "ce-net",
@@ -128,7 +128,7 @@ dependencies = [
 
 [[package]]
 name = "ce-data"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "chd",
  "thiserror",
@@ -136,11 +136,11 @@ dependencies = [
 
 [[package]]
 name = "ce-net"
-version = "0.1.0"
+version = "1.0.0"
 
 [[package]]
 name = "ce-server"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "ce-net",
  "getrandom 0.3.4",
@@ -148,7 +148,7 @@ dependencies = [
 
 [[package]]
 name = "ce-sim"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "ce-data",
 ]

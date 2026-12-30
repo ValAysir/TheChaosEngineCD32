@@ -52,8 +52,6 @@ Custom on the options page.
 | Second computer partner: next special, use it | d-pad right, down | L, K |
 | Join or leave as player 2 or 3 | Start on another controller | Enter (when player 1 has a controller) |
 | Pause menu | Start on player 1's controller, or Back | P, Esc or R |
-| Skip to another level | | `[` `]` |
-| End this level, as if you had left it | | F2 |
 | Read about the character you point at, in hiring | hold Y | hold S |
 | Full screen | | F11 |
 | Sound off and on | | M |
@@ -83,7 +81,8 @@ Then run it with the folder of your game files:
 
     cargo run --release -p ce-app -- --data "path/to/ChaosEngine CD32"
 
-Or set `CHAOS_DATA` to that folder and leave `--data` off.
+Or set `CHAOS_DATA` to that folder and leave `--data` off. Without `--release` there are keys for trying
+things out: `[` and `]` go to another level, and F2 ends this one.
 
 | Folder | What it is |
 |--------|------------|
@@ -96,6 +95,10 @@ Or set `CHAOS_DATA` to that folder and leave `--data` off.
 
     cargo test
     cargo test --release -- --include-ignored    # also needs CHAOS_DATA, and CHAOS_DISC (the image) for the music; plays every level
+
+## Licence
+
+The code is under the [MIT licence](LICENSE). That does not cover anything of the original game.
 
 ## Credits
 

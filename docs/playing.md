@@ -67,8 +67,7 @@ the other. Skill sets how far everything else can go, and can itself be raised o
 rest is nearly there. The lever at the left buys as much of all that as your money allows.
 Wisdom is for the computer: a wiser partner sees further, shoots sooner and at where things
 will be, and goes further for coins and
-food but not into trouble for them. A hurt partner fetches food unless a person needs it more. Skipping
-levels leaves out these screens and gives everyone 500 to spend and all their special power.
+food but not into trouble for them. A hurt partner fetches food unless a person needs it more.
 
 Dens and ambushes send monsters out near the screen, though never while you stand on
 them; many can be shot to pieces. What comes out does no harm for half a second. The
