@@ -478,6 +478,54 @@ fn breaking_one_of_two_blocks_makes_rock_of_the_other() {
     assert_eq!(w.map().cell(9, 6), Some(WALL));
 }
 
+/// What lies under a node is not to be had before the node is on.
+#[test]
+fn a_trigger_under_a_node_waits_for_it() {
+    let mut w = at_a_node(|c| c.triggers = vec![trigger(6, 6, 7)]);
+    let (x, y) = at_cells(4, 6);
+    (w.players[0].body.x, w.players[0].body.y) = (x + 8, y);
+    let touched = |w: &World| w.scenery.has_happened(7);
+    w.step(&[Input { walk: Some(Dir8::E), ..Input::default() }]);
+    assert!(cells_under(&w.players()[0].body, (0, 0)).contains(&(6, 6)) && !touched(&w));
+    while !w.nodes()[0].active() {
+        w.hit_node(0, None);
+    }
+    w.step(&[]);
+    assert!(touched(&w));
+}
+
+/// On two levels a way shuts behind people who may not have enough nodes to get out ahead.
+#[test]
+fn a_way_does_not_shut_before_there_are_enough_nodes() {
+    let mut c = contents((40, 40));
+    c.triggers = vec![trigger(5, 5, 48)];
+    // The last stands where one is reached only afterwards.
+    c.objects = vec![node(200, 20, 1, 0), node(240, 20, 1, 0), node(56 * 16, 14 * 16, 1, 0)];
+    let row = ".".repeat(70);
+    for letter in ['J', 'K'] {
+        let rows = vec![row.as_str(); 20];
+        let mut w = World::open(&level_for(&rows, &c), letter, c.clone(), 0);
+        put(&mut w, 0, 5, 5);
+        for n in [2, 0, 1] {
+            w.step(&[]);
+            assert_eq!(w.scenery.has_happened(48), letter == 'K', "{letter} {n}");
+            w.hit_node(n, None);
+        }
+        w.step(&[]);
+        assert!(w.scenery.has_happened(48));
+    }
+}
+
+/// Beside an island in the void, one arrives on the island.
+#[test]
+fn one_arrives_at_the_height_of_the_place() {
+    let mut rows = OPEN;
+    (rows[5], rows[6]) = ("........1111........", "........1111........");
+    let w = World::open(&level(&rows), 'A', contents((9 * 16 + 4, 6 * 16)), 0);
+    assert_eq!(w.players()[0].body.height, 1);
+    assert_eq!(w.map().fits(&w.players()[0].body), Some(1));
+}
+
 /// Where nobody can ever get to, it can be shot from above.
 #[test]
 fn a_node_in_a_pit_is_shot_from_the_edge() {

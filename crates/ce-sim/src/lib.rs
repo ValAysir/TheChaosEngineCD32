@@ -147,7 +147,8 @@ impl World {
         let (scenery, map) = Scenery::new(level, letter, contents, entrance);
         let start = scenery.start(entrance);
         let mut world = World::with(map, scenery, start);
-        world.map.settle(&mut world.players[0].body);
+        let arrives = (start.0 - tuning::ARRIVE.0, start.1 - tuning::ARRIVE.1);
+        world.map.settle_level(&mut world.players[0].body, arrives);
         world.back = world.players[0].body.clone();
         world.place_objects();
         world.changed();
@@ -630,12 +631,30 @@ impl World {
                 if !person && found.map(|kind| kind.effect) != Some(Effect::Key) {
                     continue;
                 }
-                if let Some(event) = self.scenery.tread(&self.map, x, y) {
+                if let Some(event) = self.steps_on(x, y) {
                     self.scenery.trodden(&mut self.map, x, y);
                     self.raise_by(event, Some(i));
                 }
             }
         }
+    }
+
+    /// What stepping on this cell sets off. Not one that a node still stands on: what the node
+    /// is there to open would open without it, and it could be lost behind them for good.
+    fn steps_on(&self, x: i32, y: i32) -> Option<u16> {
+        let event = self.scenery.tread(&self.map, x, y)?;
+        let free = self.nodes.iter().all(|n| n.cells().all(|c| c != (x, y)));
+        (free && !self.too_soon(event)).then_some(event)
+    }
+
+    /// Whether this would shut people in where they could not finish the level.
+    fn too_soon(&self, event: u16) -> bool {
+        let shuts = |p: &&(char, u16, usize, (i32, i32))| (p.0, p.1) == (self.scenery.letter, event);
+        let Some(&(_, _, needed, beyond)) = tuning::POINTS_OF_NO_RETURN.iter().find(shuts) else {
+            return false;
+        };
+        let place = |n: &Node| (n.centre().0 / 16, n.centre().1 / 16);
+        self.nodes.iter().filter(|n| n.active() && place(n) != beyond).count() < needed
     }
 
     /// Whether player `i` has a use for this. The computer leaves people what they need.
@@ -766,6 +785,13 @@ impl World {
         self.bullets.clear();
     }
 
+    /// The first of those who arrive with this place for their sprite.
+    fn arrival(&self, start: (i32, i32)) -> Actor {
+        let mut first = Actor::player(&self.map, start);
+        self.map.settle_level(&mut first, (start.0 - tuning::ARRIVE.0, start.1 - tuning::ARRIVE.1));
+        first
+    }
+
     /// Whether this walk leads through an open doorway. Only people leave; the computer follows.
     fn leave(&mut self, i: usize, dir: Dir8) {
         if self.players[i].control != Control::Human {
@@ -782,8 +808,7 @@ impl World {
         // A teleporter: the level stays as it is.
         let entrance = usize::from(exit.entrance);
         self.scenery.arrive(entrance);
-        let mut first = Actor::player(&self.map, self.scenery.start(entrance));
-        self.map.settle(&mut first);
+        let mut first = self.arrival(self.scenery.start(entrance));
         self.back = first.clone();
         let coming: Vec<usize> = (0..self.players.len()).filter(|&i| self.players[i].standing()).collect();
         for (n, i) in coming.into_iter().enumerate() {
@@ -1241,8 +1266,7 @@ impl World {
         for (node, object) in self.nodes.iter_mut().zip(self.scenery.contents.objects.iter().filter(|o| o.kind == NODE)) {
             *node = Node { in_pit: node.in_pit, ..Node::new(&self.map, object) };
         }
-        let mut first = Actor::player(&self.map, self.start);
-        self.map.settle(&mut first);
+        let mut first = self.arrival(self.start);
         self.back = first.clone();
         for i in 0..self.players.len() {
             let body = if i == 0 { first.clone() } else { self.beside(&first, i) };

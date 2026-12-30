@@ -24,7 +24,7 @@ struct Choices {
 
 fn live_triggers(w: &World) -> BTreeSet<(i32, i32)> {
     let cells = w.scenery.contents.triggers.iter().map(|t| (t.x.into(), t.y.into()));
-    cells.filter(|&(x, y)| w.scenery.tread(&w.map, x, y).is_some()).collect()
+    cells.filter(|&(x, y)| w.steps_on(x, y).is_some()).collect()
 }
 
 fn strikes(w: &World, from: &Actor, dir: Dir8) -> Option<Shot> {
@@ -152,7 +152,7 @@ fn plays_through(mut w: World, mut seed: u32, careful: bool) -> bool {
                 for y in v[1]..v[3] {
                     let row: String = (v[0]..v[2]).map(|x| match w.map.at(x * 16, y * 16) {
                         None => ' ',
-                        Some(c) if (0..4).any(|h| area.contains(&(x, y, h)) || area.contains(&(x - 1, y, h))) => if w.scenery.tread(&w.map, x, y).is_some() { 'T' } else { (b'a' + c.height) as char },
+                        Some(c) if (0..4).any(|h| area.contains(&(x, y, h)) || area.contains(&(x - 1, y, h))) => if w.steps_on(x, y).is_some() { 'T' } else { (b'a' + c.height) as char },
                         Some(c) => match c.kind { 1 => '#', 2 => '=', 3 => 'X', 5 => 'O', _ => (b'0' + c.height) as char },
                     }).collect();
                     println!("{y:3} {row}");
@@ -200,7 +200,7 @@ fn plays_through(mut w: World, mut seed: u32, careful: bool) -> bool {
             }
             w.players[0].body = at.clone();
             for (x, y) in cells_under(at, (0, 0)) {
-                log.push(format!("E{:?}", w.scenery.tread(&w.map, x, y)));
+                log.push(format!("E{:?}", w.steps_on(x, y)));
             }
             w.tread();
         } else {
@@ -675,5 +675,40 @@ fn zz_pits() {
     for letter in 'A'..='P' {
         let w = World::open(&data.level(letter).unwrap(), letter, data.contents(letter).unwrap(), 0);
         println!("{letter} {:?}", w.nodes.iter().map(|n| (n.centre().0 / 16, n.centre().1 / 16, n.height, n.in_pit)).collect::<Vec<_>>());
+    }
+}
+
+#[test]
+#[ignore]
+fn zz_arrive() {
+    let dir = std::env::var_os("CHAOS_DATA").expect("set CHAOS_DATA");
+    let data = ce_data::GameData::open(std::path::Path::new(&dir)).unwrap();
+    let mut worlds = Vec::new();
+    for letter in 'A'..='P' {
+        worlds.push(World::open(&data.level(letter).unwrap(), letter, data.contents(letter).unwrap(), 0));
+    }
+    for dy in (-48..=16).step_by(4) {
+        for dx in (-48..=16).step_by(4) {
+            let mut bad = Vec::new();
+            for w in &worlds {
+                for (n, &(x, y)) in w.scenery.contents.starts.iter().enumerate() {
+                    let at = Actor::player(&w.map, (i32::from(x) + dx, i32::from(y) + dy));
+                    if w.map.fits(&at).is_none() {
+                        bad.push(format!("{}{n}", w.scenery.letter));
+                    }
+                }
+            }
+            if bad.len() < 6 {
+                println!("off {dx} {dy}: {bad:?}");
+            }
+        }
+    }
+    for w in &worlds {
+        for n in 0..w.scenery.contents.starts.len() {
+            let (x, y) = w.scenery.start(n);
+            let at = Actor::player(&w.map, (x, y));
+            let to = w.arrival((x, y));
+            println!("{}{n} {:?} fits {:?} settles {:?} {}", w.scenery.letter, at.cell(), w.map.fits(&at), to.cell(), w.map.walkable(&to).len());
+        }
     }
 }

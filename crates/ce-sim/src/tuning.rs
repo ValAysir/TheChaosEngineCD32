@@ -81,6 +81,11 @@ pub const TETHER: i32 = 96;
 pub const KEEP_UP: i32 = 80;
 /// Top of a node's foot, from the top of its sprite. The foot is as deep as a person's box.
 pub const NODE_FOOT: i32 = 34;
+/// Triggers that shut the way back for good, on levels where that can leave too few nodes for the
+/// only way out from there: level, event, nodes that must be on already, and the cell in which
+/// a node stands that does not count, as it is reached only afterwards.
+/// The original lets people walk into it; here the way stays open until they have enough.
+pub const POINTS_OF_NO_RETURN: [(char, u16, usize, (i32, i32)); 2] = [('G', 48, 3, (96, 7)), ('J', 48, 2, (56, 16))];
 /// From the middle of an arrival point to the first character's sprite.
 pub const ARRIVE: (i32, i32) = (-32, -24);
 /// Monsters do one part in this many of the damage they did in the original.

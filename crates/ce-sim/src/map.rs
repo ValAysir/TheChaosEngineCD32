@@ -73,16 +73,32 @@ impl Map {
             actor.height = height;
             return;
         }
+        self.settle_at(actor, |_| true);
+    }
+
+    /// Someone who arrives at the height of this pixel, as near to where they are as there is room.
+    pub(crate) fn settle_level(&self, actor: &mut Actor, (px, py): (i32, i32)) {
+        let height = self.at(px, py).map(|c| c.height);
+        if self.fits(actor) == height {
+            actor.height = height.unwrap_or(actor.height);
+        } else if !self.settle_at(actor, |h| Some(h) == height) {
+            self.settle(actor);
+        }
+    }
+
+    /// Moves someone to the nearest cell with room at a height that will do, if there is one.
+    fn settle_at(&self, actor: &mut Actor, will_do: impl Fn(u8) -> bool) -> bool {
         let nearest = (0..self.height)
             .flat_map(|y| (0..self.width).map(move |x| (x, y)))
             .map(|(x, y)| actor.on_cell(self, x, y))
             .map(|at| (at.x, at.y))
-            .filter(|&(x, y)| self.fits(&Actor { x, y, ..actor.clone() }).is_some())
+            .filter(|&(x, y)| self.fits(&Actor { x, y, ..actor.clone() }).is_some_and(&will_do))
             .min_by_key(|&(x, y)| ((x - actor.x).pow(2) + (y - actor.y).pow(2), y, x));
         if let Some((x, y)) = nearest {
             (actor.x, actor.y) = (x, y);
             actor.height = self.fits(actor).unwrap_or(actor.height);
         }
+        nearest.is_some()
     }
 
     /// Whether something at `height` may move onto this pixel; if so, the height it then has.
