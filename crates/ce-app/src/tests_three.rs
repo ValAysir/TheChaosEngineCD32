@@ -96,28 +96,28 @@ fn a_game_of_two_is_unchanged() {
 }
 
 const TWO_PEOPLE: [u64; 10] = [
-    0x360e_fe3a_65cf_bd96,
-    0xa3d8_9548_9bb6_aed2,
-    0x4933_ca3f_027a_da00,
-    0x3e08_040c_50da_9aed,
-    0x3ac2_e3de_656e_1c60,
-    0x5998_a8d0_54e3_20c6,
-    0x6280_c0b3_1851_b587,
-    0x3449_3b64_91f0_40df,
-    0x76da_84f1_d0aa_3bba,
-    0x98b2_97a0_9741_780c,
+    0xaf38_b7fe_da16_4c7d,
+    0xadf5_16c5_e314_8cae,
+    0xca35_826b_5fd2_235e,
+    0x8431_3328_44e4_e0ab,
+    0xb308_1565_0955_0516,
+    0x5f1b_91f8_64c2_45ff,
+    0xcb7a_f340_18a5_6083,
+    0x86c5_d225_8229_8d9f,
+    0x8fc6_a920_e1e0_3c7b,
+    0x637c_5fcc_7f24_dddf,
 ];
 const ONE_PERSON: [u64; 10] = [
-    0xf16b_aadc_c735_5c18,
-    0x0873_d02d_3e30_b1be,
-    0x2f1c_6a50_7bd6_4df9,
-    0x9ab7_f7f1_0ec6_328c,
-    0x0fab_b381_d268_511a,
-    0x32b1_efd6_0398_ae57,
-    0xcf9e_ea7b_2ebe_8e83,
-    0x789c_def2_87be_bcf9,
-    0xcf07_0fc4_cbe9_df69,
-    0x1b8c_9870_f67f_f1b0,
+    0x6680_711c_d010_e83f,
+    0x644c_9096_a755_11f8,
+    0x45d2_8749_935a_7011,
+    0xeaaa_9bed_5b93_1cc8,
+    0x5c5d_ddbf_5f47_eef5,
+    0x078d_c302_a11b_ddd5,
+    0xa542_2995_7be2_ad38,
+    0x0654_a325_37b0_5a6f,
+    0x428a_9136_d917_9fef,
+    0xbad7_d261_4bba_621c,
 ];
 
 /// All sixteen levels with everything between them, for each mix of people and computer.

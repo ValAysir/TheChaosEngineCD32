@@ -402,7 +402,10 @@ impl World {
             return;
         }
         let before = self.map.clone();
-        let all = self.scenery.raise(&mut self.map, event);
+        let (letter, cause, change, node) = tuning::STAYS_FOR_NODE;
+        let off = || self.nodes.iter().any(|n| !n.active() && n.cells().any(|c| c == node));
+        let kept = ((letter, cause) == (self.scenery.letter, event) && off()).then_some(change);
+        let all = self.scenery.raise(&mut self.map, event, kept);
         self.puffs(&before);
         self.hear_broken();
         self.changed();

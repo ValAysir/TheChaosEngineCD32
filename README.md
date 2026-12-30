@@ -83,9 +83,12 @@ Every level begins with its name and waits until somebody presses fire, or Start
 Shoot a node until it opens up. The left of the
 two numbers at the top of the screen is how many are still needed before the next exit opens; walk into the open doorway to leave. Some
 doorways lead to another part of the same level. Keys and hidden trigger spots
-change the scenery, and some blocks are switches to shoot. Some ways close behind you, as in
-the original: if you are cut off from what you still need, start the level again from the pause menu.
-Shots fly over lower ground, such as slime, but not into higher ground. The other number
+change the scenery, and some blocks are switches to shoot. Of two or three blocks
+side by side often only one can be had: the others turn to rock. People are two squares wide, so
+pillars with a narrow gap between them are a wall. Some ways close behind you, as in the original,
+but never so that you could not finish the level.
+Shots fly over lower ground, such as slime, and over a node down there, unless nobody could ever
+get down to it; specials hit it all the same. They do not go into higher ground. The other number
 is your shared treasure.
 
 Food gives stamina, shown by the bar under your score. If you fall, you wait

@@ -516,6 +516,24 @@ fn a_way_does_not_shut_before_there_are_enough_nodes() {
     }
 }
 
+/// In the same way stairs stay for as long as the only node behind them is off.
+#[test]
+fn stairs_stay_while_a_node_behind_them_is_off() {
+    let mut c = contents((40, 40));
+    c.objects = vec![node(90 * 16, 40 * 16, 1, 0)];
+    c.changes = vec![Change { x: 68, y: 34, when: When::Event(30), stamp: -1 }];
+    let row = ".".repeat(100);
+    for (letter, on) in [('G', false), ('G', true), ('F', false)] {
+        let mut w = World::open(&level(&vec![row.as_str(); 50]), letter, c.clone(), 0);
+        if on {
+            w.hit_node(0, None);
+        }
+        w.raise(30);
+        let stays = letter == 'G' && !on;
+        assert_eq!(w.map().cell(68, 34), Some(if stays { 0 } else { WALL }));
+    }
+}
+
 /// Beside an island in the void, one arrives on the island.
 #[test]
 fn one_arrives_at_the_height_of_the_place() {

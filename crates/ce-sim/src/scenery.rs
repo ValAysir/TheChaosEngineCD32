@@ -260,7 +260,8 @@ impl Scenery {
     }
 
     /// Makes an event happen, once, with everything that follows from it; gives all of them.
-    pub fn raise(&mut self, map: &mut Map, event: u16) -> Vec<u16> {
+    /// A change at `kept` is left out.
+    pub fn raise(&mut self, map: &mut Map, event: u16, kept: Option<(u16, u16)>) -> Vec<u16> {
         let (mut todo, mut all) = (vec![event], Vec::new());
         while let Some(event) = todo.pop() {
             if event == 0 || !self.fired.insert(event) {
@@ -268,7 +269,8 @@ impl Scenery {
             }
             all.push(event);
             for i in self.not_done(|when| when == When::Event(event)) {
-                self.make(map, i);
+                let at = (self.contents.changes[i].x, self.contents.changes[i].y);
+                if kept == Some(at) { self.done[i] = true } else { self.make(map, i) }
             }
             for i in 0..self.contents.things.len() {
                 let thing = self.contents.things[i];

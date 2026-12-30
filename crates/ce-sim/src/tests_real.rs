@@ -6,7 +6,7 @@
 //! except that one whose death matters can be shot.
 
 use super::*;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Shot {
@@ -141,23 +141,7 @@ fn plays_through(mut w: World, mut seed: u32, careful: bool) -> bool {
         c.doors.retain(|(e, _)| e.level == w.scenery.letter && rides < 15);
         let others = if careful && !c.shots.is_empty() { 0 } else { c.treads.len() + c.doors.len() };
         if c.shots.len() + others == 0 {
-            if std::env::var_os("TRACE").is_some() {
-                let mut nodes: Vec<_> = w.nodes.iter().enumerate().filter(|(_, n)| !n.active()).map(|(i, n)| (i, n.x / 16, n.y / 16)).collect();
-                nodes.sort();
-                println!("  stuck at {here:?} area {} visits {:?} off {nodes:?} mons {:?} dens {:?} log {:?}", w.map.walkable(&w.players[0].body).len(), w.scenery.visits, w.monsters.iter().filter(|m| m.event != 0).map(|m| (m.kind, m.body.cell(), m.event, m.den, m.can_be_hit())).collect::<Vec<_>>(), w.dens.iter().map(|d| (d.thing, w.scenery.contents.things[d.thing].x, w.scenery.contents.things[d.thing].y, w.scenery.is_awake(d.thing), d.left())).filter(|d| w.scenery.contents.things[d.0].den.unwrap().sends.event != 0).collect::<Vec<_>>(), log.join(" ").replace("ENone ", ""));
-            }
-            if let Ok(v) = std::env::var("VIEW") {
-                let v: Vec<i32> = v.split(',').map(|n| n.parse().unwrap()).collect();
-                let area = w.map.walkable(&w.players[0].body);
-                for y in v[1]..v[3] {
-                    let row: String = (v[0]..v[2]).map(|x| match w.map.at(x * 16, y * 16) {
-                        None => ' ',
-                        Some(c) if (0..4).any(|h| area.contains(&(x, y, h)) || area.contains(&(x - 1, y, h))) => if w.steps_on(x, y).is_some() { 'T' } else { (b'a' + c.height) as char },
-                        Some(c) => match c.kind { 1 => '#', 2 => '=', 3 => 'X', 5 => 'O', _ => (b'0' + c.height) as char },
-                    }).collect();
-                    println!("{y:3} {row}");
-                }
-            }
+            println!("  stuck at {here:?}, entrances {:?}: {}", w.scenery.visits, log.join(" "));
             return false;
         }
         let n = pick(c.shots.len() + others);
@@ -178,34 +162,12 @@ fn plays_through(mut w: World, mut seed: u32, careful: bool) -> bool {
                 Shot::Monster(i) => w.monsters[i].health = 0,
             }
         } else if let Some(at) = c.treads.get(n - c.shots.len()) {
-            if std::env::var_os("WAY").is_some() {
-                let mut from = BTreeMap::from([(w.players[0].body.cell(), None)]);
-                let mut todo = VecDeque::from([w.players[0].body.cell()]);
-                while let Some((x, y, h)) = todo.pop_front() {
-                    for (nx, ny) in [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)] {
-                        if let Some(nh) = w.map.stride(true, (x, y), (nx, ny), h) {
-                            from.entry((nx, ny, nh)).or_insert_with(|| {
-                                todo.push_back((nx, ny, nh));
-                                Some((x, y, h))
-                            });
-                        }
-                    }
-                }
-                let mut way = vec![at.cell()];
-                while let Some(Some(p)) = from.get(way.last().unwrap()) {
-                    way.push(*p);
-                }
-                way.reverse();
-                println!("way {way:?}");
-            }
+            log.push(format!("to {:?}", at.cell()));
             w.players[0].body = at.clone();
-            for (x, y) in cells_under(at, (0, 0)) {
-                log.push(format!("E{:?}", w.steps_on(x, y)));
-            }
             w.tread();
         } else {
             rides += 1;
-            log.push("DOOR".into());
+            log.push("by door".into());
             let (_, at) = &c.doors[n - c.shots.len() - c.treads.len()];
             w.players[0].body = at.clone();
             for dir in Dir8::ALL {
@@ -213,7 +175,6 @@ fn plays_through(mut w: World, mut seed: u32, careful: bool) -> bool {
             }
         }
         w.bury();
-        log.push(format!("{:?}", w.players[0].body.cell()));
         // The rest do not matter here.
         w.monsters.retain(|m| m.den.is_none() || m.event != 0 || m.kind == baron::BARON);
     }
@@ -648,67 +609,64 @@ fn abilities_on_real_levels() {
     println!("slowest tick {slowest:?}");
 }
 
+/// Whichever way people go, in whatever order they shoot and pick things up, and by whichever
+/// door they came: they can always still finish the level. DEAD_ENDS says how many tries per
+/// door, LEVELS which levels.
 #[test]
 #[ignore]
-fn zz_dead_ends() {
+fn real_levels_have_no_dead_ends() {
     let dir = std::env::var_os("CHAOS_DATA").expect("set CHAOS_DATA");
     let data = ce_data::GameData::open(std::path::Path::new(&dir)).unwrap();
-    let only = std::env::var("ONLY").unwrap_or("ABCDEFGHIJKLMNOP".into());
-    let tries: u32 = std::env::var("TRIES").ok().and_then(|t| t.parse().ok()).unwrap_or(40);
-    let list: Vec<char> = only.chars().collect();
-    std::thread::scope(|s| {
-        for letter in list {
-            let (level, contents) = (data.level(letter).unwrap(), data.contents(letter).unwrap());
-            s.spawn(move || {
-                let lost: Vec<u32> = (0..tries).filter(|n| !plays_through(World::open(&level, letter, contents.clone(), 0), n * 7919 + 1, false)).collect();
-                println!("{letter}: {} of {tries} lost: {:?}", lost.len(), &lost[..lost.len().min(12)]);
-            });
+    let tries = std::env::var("DEAD_ENDS").ok().and_then(|n| n.parse().ok()).unwrap_or(3);
+    let levels = std::env::var("LEVELS").unwrap_or_else(|_| ('A'..='P').collect());
+    let mut lost = Vec::new();
+    for letter in levels.chars() {
+        let (level, contents) = (data.level(letter).unwrap(), data.contents(letter).unwrap());
+        let mut doors = BTreeSet::from([0]);
+        if letter > 'A' {
+            let before = data.contents((letter as u8 - 1) as char).unwrap();
+            doors.extend(before.exits.iter().filter(|e| e.level == letter).map(|e| usize::from(e.entrance)));
         }
-    });
+        for door in doors {
+            let fails = (0..tries).filter(|n| !plays_through(World::open(&level, letter, contents.clone(), door), n * 7919 + 1, false)).count();
+            println!("{letter} by door {door}: {fails} of {tries} lost");
+            if fails > 0 {
+                lost.push((letter, door));
+            }
+        }
+    }
+    assert_eq!(lost, []);
 }
 
+/// What people ran into: the last node of B seen from above, and the two blocks before the end
+/// of D, of which either can be had but not both, and which bar the way till then.
 #[test]
 #[ignore]
-fn zz_pits() {
+fn blocks_and_a_sunken_node_on_real_levels() {
     let dir = std::env::var_os("CHAOS_DATA").expect("set CHAOS_DATA");
     let data = ce_data::GameData::open(std::path::Path::new(&dir)).unwrap();
-    for letter in 'A'..='P' {
-        let w = World::open(&data.level(letter).unwrap(), letter, data.contents(letter).unwrap(), 0);
-        println!("{letter} {:?}", w.nodes.iter().map(|n| (n.centre().0 / 16, n.centre().1 / 16, n.height, n.in_pit)).collect::<Vec<_>>());
-    }
-}
-
-#[test]
-#[ignore]
-fn zz_arrive() {
-    let dir = std::env::var_os("CHAOS_DATA").expect("set CHAOS_DATA");
-    let data = ce_data::GameData::open(std::path::Path::new(&dir)).unwrap();
-    let mut worlds = Vec::new();
-    for letter in 'A'..='P' {
-        worlds.push(World::open(&data.level(letter).unwrap(), letter, data.contents(letter).unwrap(), 0));
-    }
-    for dy in (-48..=16).step_by(4) {
-        for dx in (-48..=16).step_by(4) {
-            let mut bad = Vec::new();
-            for w in &worlds {
-                for (n, &(x, y)) in w.scenery.contents.starts.iter().enumerate() {
-                    let at = Actor::player(&w.map, (i32::from(x) + dx, i32::from(y) + dy));
-                    if w.map.fits(&at).is_none() {
-                        bad.push(format!("{}{n}", w.scenery.letter));
-                    }
+    let open = |letter| World::open(&data.level(letter).unwrap(), letter, data.contents(letter).unwrap(), 0);
+    let w = open('B');
+    let node = w.nodes.iter().find(|n| (n.x / 16, n.y / 16) == (118, 13)).unwrap();
+    assert!(!node.in_pit && node.is_beyond(2) && !node.is_beyond(1));
+    for (first, other) in [(89, 92), (92, 89)] {
+        let mut w = open('D');
+        let north = |w: &World| {
+            let at = Actor { height: 1, ..Actor::player(&w.map, (91 * 16, 23 * 16)) };
+            w.map.walkable(&at).contains(&(91, 17, 1))
+        };
+        assert!(!north(&w), "neither block may be walked round");
+        let shoot = |w: &mut World, x: i32| {
+            for _ in 0..20 {
+                if let Some(target) = w.scenery.target(&w.map, x * 16 + 8, 22 * 16 + 8, 1) {
+                    w.hit_target(target);
                 }
             }
-            if bad.len() < 6 {
-                println!("off {dx} {dy}: {bad:?}");
-            }
-        }
-    }
-    for w in &worlds {
-        for n in 0..w.scenery.contents.starts.len() {
-            let (x, y) = w.scenery.start(n);
-            let at = Actor::player(&w.map, (x, y));
-            let to = w.arrival((x, y));
-            println!("{}{n} {:?} fits {:?} settles {:?} {}", w.scenery.letter, at.cell(), w.map.fits(&at), to.cell(), w.map.walkable(&to).len());
-        }
+        };
+        shoot(&mut w, first);
+        assert!(north(&w), "{first} is gone");
+        let before = w.map.cell(other, 22);
+        shoot(&mut w, other);
+        assert_eq!(w.map.cell(other, 22), before, "{other} is rock now");
     }
 }

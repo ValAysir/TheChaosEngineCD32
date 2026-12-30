@@ -83,6 +83,17 @@ Word 26 with neither bit: a barrier; the word is the shooting it takes.
 
 A shot flies at the height of the shooter's floor: over anything lower, stopped by
 anything higher, and by kinds 1, 3 and 5 at the same height (byte 91518).
+It hits only what stands at exactly that height (byte 78018).
+A character with 32x32 sprites takes up two cells side by side, and one row (from byte
+92034): gaps of one cell are shut to people. Stairs lead to floor of any height only
+upwards and downwards, not sideways. Pickups at another height block the way.
+A block that is drawn marks its top left cell with bit 15. A shot that strikes a cell of
+kind 3 or 5 looks for that mark in the cell above, above left, itself, left, two up and
+two left, and so on (byte 93896), and counts against the thing or change placed there.
+It does not matter whether a thing is awake: one that is not to be broken looks like rock.
+So two blocks that wake each other are a choice: breaking one makes rock of the other.
+A thing's awake script can put the map back (draw 0xFF), raise its event, and end it (6).
+A trigger works only while its cell has bit 14: many are covered by a stamp at first.
 The computer's character does not set off triggers (byte 129864).
 
 ## `SNGARC.BIN`

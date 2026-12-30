@@ -85,7 +85,12 @@ pub const NODE_FOOT: i32 = 34;
 /// only way out from there: level, event, nodes that must be on already, and the cell in which
 /// a node stands that does not count, as it is reached only afterwards.
 /// The original lets people walk into it; here the way stays open until they have enough.
-pub const POINTS_OF_NO_RETURN: [(char, u16, usize, (i32, i32)); 2] = [('G', 48, 3, (96, 7)), ('J', 48, 2, (56, 16))];
+pub const POINTS_OF_NO_RETURN: [(char, u16, usize, (i32, i32)); 3] =
+    [('G', 32, 3, (96, 7)), ('G', 48, 3, (96, 7)), ('J', 48, 2, (56, 16))];
+/// A change that is left out if a node is still off, as it takes away the only way to that and
+/// every node is needed: level, event, place of the change, and the cell in which the node stands.
+/// Here the stairs in the middle of the level.
+pub const STAYS_FOR_NODE: (char, u16, (u16, u16), (i32, i32)) = ('G', 30, (68, 34), (90, 42));
 /// From the middle of an arrival point to the first character's sprite.
 pub const ARRIVE: (i32, i32) = (-32, -24);
 /// Monsters do one part in this many of the damage they did in the original.
