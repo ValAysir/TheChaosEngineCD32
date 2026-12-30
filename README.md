@@ -17,6 +17,10 @@ The story's voice and much of the music are on the disc itself. For those, put a
 `.chd` or `.cue` with its `.bin` files, into the data folder or the one around it. Without
 one the game plays the songs that are in its files, and the story is told in writing only.
 
+On the options page the intro can be left out, or played with music of your own: put an MP3 file
+called `Custom.mp3` in the folder of the game files or near it. It is only looked for when the game
+starts.
+
 Saves and options are small text files in your own application data folder
 (`ChaosEnginePort\ChaosEngine`), or in the folder that `CHAOS_SAVES` names.
 

@@ -1,4 +1,5 @@
 mod compose;
+mod custom;
 mod effects;
 mod game;
 mod input;
@@ -112,7 +113,18 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         Some(disc) => println!("music from {}", disc.path().display()),
         None => println!("no usable image of the disc (.chd or .cue) near the game files: no voice in the story, and less music"),
     }
+    let custom = near::files(&around, |n| n.eq_ignore_ascii_case(custom::NAME)).into_iter().find(|path| match custom::Tune::open(path) {
+        Ok(_) => {
+            println!("music for the intro from {}", path.display());
+            true
+        }
+        Err(e) => {
+            eprintln!("{} cannot be played: {e}", path.display());
+            false
+        }
+    });
     let (sound, orders) = Sound::new(disc);
+    let sound = sound.with_custom(custom);
     let mut game = Game::new(data, Slots(saves_dir()), sound)?;
     game.three = three::Three::find(&around);
     if let Some(server) = server {

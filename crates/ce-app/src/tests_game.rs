@@ -91,6 +91,39 @@ impl Drop for Player {
     }
 }
 
+/// A game that starts with this in its options, with or without music of the player's own.
+fn starting(tag: &str, options: &str, custom: bool) -> (Game, PathBuf) {
+    let dir = std::env::temp_dir().join(format!("ce-intro-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("options.txt"), options).unwrap();
+    let data = GameData::open(std::path::Path::new(&std::env::var_os("CHAOS_DATA").unwrap())).unwrap();
+    let path = dir.join("custom.mp3");
+    let sound = Sound::new(None).0.with_custom(custom.then_some(path));
+    (Game::new(data, Slots(Some(dir.clone())), sound).unwrap(), dir)
+}
+
+#[test]
+#[ignore]
+fn the_intro_plays_or_not_or_with_other_music() {
+    for (n, (options, custom, place, music, note)) in [
+        ("", true, "story", "track Some(2)", Some("NO DISC IMAGE FOUND: NO VOICE HERE")),
+        ("intro play\n", true, "story", "track Some(2)", Some("NO DISC IMAGE FOUND: NO VOICE HERE")),
+        ("intro skip\n", true, "title", "track None", None),
+        ("story off\n", true, "title", "track None", None),
+        ("intro custom\n", true, "story", "custom", None),
+        ("intro custom\n", false, "story", "track Some(2)", Some("NO CUSTOM.MP3 FOUND: THE USUAL SOUND")),
+    ].into_iter().enumerate() {
+        let (mut game, dir) = starting(&n.to_string(), options, custom);
+        assert_eq!((game.place().as_str(), game.noted().as_deref()), (place, note), "{options}");
+        game.tick(&[NOTHING]).unwrap();
+        let said = game.said();
+        assert!(place == "title" || said.iter().any(|s| s == music), "{options}: {said:?}");
+        assert_eq!(said.iter().any(|s| s == "custom"), music == "custom");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
 #[test]
 #[ignore]
 fn from_the_story_to_a_saved_game_and_back() {
@@ -823,6 +856,13 @@ fn how_hard_is_asked_kept_and_shown() {
     p2.press(DOWN);
     p2.press(FIRE);
     p2.shot("d_options");
+    for name in ["i_play", "i_skip", "i_custom"] {
+        (0..3).for_each(|_| p2.press(DOWN));
+        p2.shot(name);
+        p2.press(FIRE);
+        (0..3).for_each(|_| p2.press(Input { walk: Some(ce_sim::Dir8::N), ..NOTHING }));
+    }
+    assert!(p2.game.options.intro == crate::save::Intro::Play);
     for _ in 0..5 {
         p2.press(DOWN);
     }

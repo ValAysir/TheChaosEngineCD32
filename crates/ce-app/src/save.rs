@@ -27,7 +27,7 @@ pub trait Text: Sized {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Options {
     pub full_screen: bool,
-    pub story: bool,
+    pub intro: Intro,
     /// Volumes, 0 to 10.
     pub music: u8,
     pub effects: u8,
@@ -37,11 +37,31 @@ pub struct Options {
     pub stand: bool,
 }
 
+/// What happens when the game starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Intro {
+    Play,
+    Skip,
+    /// With music of the player's own instead of its sound.
+    Custom,
+}
+
+impl Intro {
+    pub fn next(self) -> Intro {
+        match self {
+            Intro::Play => Intro::Skip,
+            Intro::Skip => Intro::Custom,
+            Intro::Custom => Intro::Play,
+        }
+    }
+}
+
+const INTROS: [(Intro, &str); 3] = [(Intro::Play, "play"), (Intro::Skip, "skip"), (Intro::Custom, "custom")];
 const SHAPES: [(Shape, &str); 3] = [(Shape::Auto, "auto"), (Shape::Wide, "16:9"), (Shape::Tall, "16:10")];
 
 impl Default for Options {
     fn default() -> Options {
-        Options { full_screen: false, story: true, music: LOUD, effects: LOUD, shape: Shape::Auto, stand: false }
+        Options { full_screen: false, intro: Intro::Play, music: LOUD, effects: LOUD, shape: Shape::Auto, stand: false }
     }
 }
 
@@ -172,8 +192,11 @@ impl Slots {
             let word = text.lines().find_map(|l| l.strip_prefix(name)?.strip_prefix(' '));
             word.and_then(|w| w.parse().ok()).map_or(LOUD, |n: u8| n.min(LOUDEST))
         };
+        // It was called the story at first.
+        let before = if has("story off") { Intro::Skip } else { Intro::Play };
+        let intro = INTROS.iter().find(|(_, name)| has(&format!("intro {name}"))).map_or(before, |i| i.0);
         let shape = SHAPES.iter().find(|(_, name)| has(&format!("shape {name}"))).map_or(Shape::Auto, |s| s.0);
-        Options { full_screen: has("full_screen on"), story: !has("story off"), music: volume("music"), effects: volume("effects"), shape, stand: has("stand on") }
+        Options { full_screen: has("full_screen on"), intro, music: volume("music"), effects: volume("effects"), shape, stand: has("stand on") }
     }
 
     /// Where to find other players: a name or address, perhaps with a port.
@@ -185,7 +208,8 @@ impl Slots {
     pub fn set_options(&self, o: Options, server: &str) -> io::Result<()> {
         let word = |on: bool| if on { "on" } else { "off" };
         let shape = SHAPES.iter().find(|s| s.0 == o.shape).map_or("auto", |s| s.1);
-        let text = format!("full_screen {}\nstory {}\nmusic {}\neffects {}\nshape {shape}\nstand {}\nserver {server}\n", word(o.full_screen), word(o.story), o.music, o.effects, word(o.stand));
+        let intro = INTROS.iter().find(|(i, _)| *i == o.intro).map_or("play", |i| i.1);
+        let text = format!("full_screen {}\nintro {intro}\nmusic {}\neffects {}\nshape {shape}\nstand {}\nserver {server}\n", word(o.full_screen), o.music, o.effects, word(o.stand));
         self.put("options.txt", &text)
     }
 
@@ -308,7 +332,7 @@ mod tests {
     fn options_are_kept() {
         let (_t, slots) = Temp::new("options");
         assert_eq!(slots.options(), Options::default());
-        let o = Options { full_screen: true, story: false, music: 0, effects: 10, shape: Shape::Tall, stand: true };
+        let o = Options { full_screen: true, intro: Intro::Skip, music: 0, effects: 10, shape: Shape::Tall, stand: true };
         slots.set_options(o, "PLAY.EXAMPLE.COM:99").unwrap();
         assert_eq!((slots.options(), slots.server().as_str()), (o, "PLAY.EXAMPLE.COM:99"));
         // From before there was sound, and by somebody's own hand.
@@ -316,6 +340,10 @@ mod tests {
             slots.put("options.txt", text).unwrap();
             slots.options()
         };
+        for intro in [Intro::Play, Intro::Skip, Intro::Custom] {
+            slots.set_options(Options { intro, ..o }, "").unwrap();
+            assert_eq!(slots.options().intro, intro);
+        }
         assert_eq!(old("full_screen on\nstory off\n"), Options { music: 8, effects: 8, shape: Shape::Auto, stand: false, ..o });
         assert_eq!(old("music 99\neffects -3\nmusical 1\n"), Options { music: 10, ..Options::default() });
     }

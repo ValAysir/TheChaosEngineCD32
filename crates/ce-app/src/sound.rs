@@ -1,6 +1,7 @@
 //! Which music and which effects go with what happens.
 
 use crate::mixer::{Effect, Feed, Order, Start, RATE};
+use crate::custom::Tune;
 use crate::save::Options;
 use ce_data::disc::Disc;
 use ce_data::song::Songs;
@@ -8,6 +9,7 @@ use ce_data::sounds::{Choice, Cue, Music};
 use ce_data::GameData;
 use ce_sim::{tuning, Noise};
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 
@@ -97,6 +99,9 @@ impl World {
 pub struct Sound {
     orders: Sender<Order>,
     disc: Option<Disc>,
+    /// Music of the player's own, and whether the intro has it.
+    custom: Option<PathBuf>,
+    use_custom: bool,
     world: Option<World>,
     level: Option<ce_data::level::Level>,
     /// The zone that the level begins with.
@@ -123,6 +128,8 @@ impl Sound {
         let sound = Sound {
             orders,
             disc,
+            custom: None,
+            use_custom: false,
             world: None,
             level: None,
             first: 0,
@@ -135,6 +142,21 @@ impl Sound {
             said: Vec::new(),
         };
         (sound, taken)
+    }
+
+    /// Music that could go with the intro.
+    pub fn with_custom(mut self, custom: Option<PathBuf>) -> Sound {
+        self.custom = custom;
+        self
+    }
+
+    pub fn has_custom(&self) -> bool {
+        self.custom.is_some()
+    }
+
+    /// Whether the intro has it instead of its own sound; it needs to be there for that.
+    pub fn use_custom(&mut self, on: bool) {
+        self.use_custom = on;
     }
 
     /// How long the story is told, in ticks, if there is a disc to tell it.
@@ -198,7 +220,16 @@ impl Sound {
             _ if same => {}
             Now::Story => {
                 self.song(None, Start::Now);
-                self.track(Some(NARRATION));
+                match self.custom.clone().filter(|_| self.use_custom) {
+                    Some(path) => {
+                        let feed = Feed::new(move || {
+                            let mut tune = Tune::open(&path).ok()?;
+                            Some(move |out: &mut [i16]| tune.read(out))
+                        });
+                        self.give(|| "custom".into(), Order::Track(Some(feed)));
+                    }
+                    None => self.track(Some(NARRATION)),
+                }
             }
             Now::Title => self.track_or(data, TITLE, TITLE_SONG),
             Now::Shop => self.track_or(data, SHOP, SHOP_SONG),

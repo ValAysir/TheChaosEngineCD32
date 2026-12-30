@@ -7,7 +7,7 @@ use crate::online::lobby::{Deal, Lobby, Same, Step};
 use crate::online::session::{Link, GIVE_UP};
 use crate::online::together::{Parted, Together};
 use crate::scale::{self, Fit, Shape};
-use crate::save::{Options, Place, Save, Slots, LOUDEST, SLOTS};
+use crate::save::{Intro, Options, Place, Save, Slots, LOUDEST, SLOTS};
 use crate::scene::{Library, Scene, WHITE};
 use crate::screens::{self, NAMES};
 use crate::seats::{Device, Seats};
@@ -257,10 +257,14 @@ impl Game {
             library: Library::new(data.clone()),
             data,
         };
-        if options.story {
+        if options.intro != Intro::Skip {
+            let custom = options.intro == Intro::Custom;
+            game.sound.use_custom(custom);
             let story = Story::new(game.data.story()?, game.sound.narration());
             game.go(Stage::Story(Box::new(story)));
-            if game.sound.narration().is_none() {
+            if custom && !game.sound.has_custom() {
+                game.say("NO CUSTOM.MP3 FOUND: THE USUAL SOUND");
+            } else if !custom && game.sound.narration().is_none() {
                 game.say("NO DISC IMAGE FOUND: NO VOICE HERE");
             }
         }
@@ -297,13 +301,18 @@ impl Game {
             Page::Replace => self.saves.iter().enumerate().map(|(n, place)| slot_line(n, place).open(true)).collect(),
             Page::Options => {
                 let on = |on: bool| if on { "ON" } else { "OFF" };
-                let (full, story) = (on(self.options.full_screen), on(self.options.story));
+                let full = on(self.options.full_screen);
                 let volume = |what: &str, n: u8| Line::new(format!("{what} {n}")).with("LEFT AND RIGHT CHANGE IT");
                 vec![
                     Line::new(format!("FULL SCREEN {full}")),
                     volume("MUSIC", self.options.music),
                     volume("EFFECTS", self.options.effects),
-                    Line::new(format!("STORY {story}")),
+                    match self.options.intro {
+                        Intro::Play => Line::new("INTRO PLAY").with("WHEN THE GAME STARTS"),
+                        Intro::Skip => Line::new("INTRO DON'T PLAY").with("STRAIGHT TO THE TITLE"),
+                        Intro::Custom if self.sound.has_custom() => Line::new("INTRO CUSTOM").with("WITH YOUR OWN MUSIC, CUSTOM.MP3"),
+                        Intro::Custom => Line::new("INTRO CUSTOM").with("PUT CUSTOM.MP3 NEAR THE GAME FILES"),
+                    },
                     Line::new(match self.options.shape {
                         Shape::Auto => "LEVELS FIT WINDOW",
                         Shape::Wide => "LEVELS 16 BY 9",
@@ -966,7 +975,7 @@ impl Game {
                 self.louder(n, if now == LOUDEST { -i32::from(LOUDEST) } else { 1 });
             }
             (Page::Options, 3) => {
-                self.options.story = !self.options.story;
+                self.options.intro = self.options.intro.next();
                 self.set_options();
                 self.options_at(3);
             }

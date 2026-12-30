@@ -80,11 +80,20 @@ pub fn wrap(words: &str, most: usize) -> Vec<String> {
     lines
 }
 
+/// How wide an apostrophe is among them.
+const NARROW: i32 = 6;
+
 /// In the menu's letters, in the middle; `dark` for what cannot be chosen.
 pub fn big(menu: &Menu, text: &str, top: i32, lit: bool, dark: bool, out: &mut Frame) {
-    let left = (WIDTH as i32 - text.chars().count() as i32 * BIG) / 2;
-    for (n, letter) in (0..).zip(text.chars()) {
+    let wide = |letter: char| if letter == '\'' { NARROW } else { BIG };
+    let mut next = (WIDTH as i32 - text.chars().map(wide).sum::<i32>()) / 2;
+    for letter in text.chars() {
+        let left = next;
+        next += wide(letter);
+        // There is no such sign: a piece of the stem of an I does for one.
+        let stem = letter == '\'';
         let index = match letter {
+            '\'' => 8,
             'A'..='Z' => letter as usize - 'A' as usize,
             '0'..='9' => letter as usize - '0' as usize + 27,
             _ => continue,
@@ -95,7 +104,12 @@ pub fn big(menu: &Menu, text: &str, top: i32, lit: bool, dark: bool, out: &mut F
         for (i, &value) in image.pixels.iter().enumerate().filter(|&(_, &v)| v != 0) {
             let colour = menu.back.colours[usize::from(value)];
             let colour = if dark { colour >> 2 & 0x3F_3F3F } else { colour };
-            set(out, left + n * BIG + (i % 16) as i32, top + (i / 16) as i32, colour);
+            let (x, y) = ((i % 16) as i32, (i / 16) as i32);
+            if !stem {
+                set(out, left + x, top + y, colour);
+            } else if (5..9).contains(&y) {
+                set(out, left + x - (BIG - NARROW) / 2, top + y - 4, colour);
+            }
         }
     }
 }
