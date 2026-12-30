@@ -77,7 +77,7 @@ fn nodes_and_the_way_out() {
     c.objects = vec![Object { x: 96, y: 64, kind: NODE, health: 2, ..Object::default() }];
     c.exits = vec![Exit { level: 'B', entrance: 0 }];
     c.changes = vec![Change { x: 10, y: 6, when: When::Nodes { needed: 1, exit: 0 }, stamp: -2 }];
-    let mut w = World::open(&level(&OPEN), 'A', c, 0);
+    let mut w = World::open(&level_for(&OPEN, &c), 'A', c, 0);
     assert_eq!(w.noises(), []);
     put(&mut w, 0, 2, 6);
     w.players[0].body.facing = Dir8::E;
@@ -91,7 +91,7 @@ fn nodes_and_the_way_out() {
 fn a_pickup_tells_which() {
     let mut c = contents((40, 40));
     c.pickups = vec![Pickup { x: 8, y: 8, cell: KEY }];
-    let mut w = World::open(&level(&OPEN), 'A', c, 0);
+    let mut w = World::open(&level_for(&OPEN, &c), 'A', c, 0);
     put(&mut w, 0, 8, 8);
     let which = (usize::from(KEY & 0x1FF) - ce_data::FIRST_PICKUP) as u8;
     assert_eq!(heard(&mut w, 20, Input::default()), [[Noise::Pickup(which)]]);

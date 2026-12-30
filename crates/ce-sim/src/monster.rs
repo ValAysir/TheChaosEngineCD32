@@ -716,6 +716,7 @@ impl Monster {
                     inside: true,
                     lob: None,
                     over: false,
+                    dropped: false,
                 };
                 if pattern.lobbed {
                     // Where they are now, or near it.
@@ -730,6 +731,12 @@ impl Monster {
                 bullet
             })
             .collect()
+    }
+
+    /// Whether shots from this height go over it. In the original that is so for all; here only
+    /// for those whose death changes the level, which must wait until somebody gets there.
+    pub(crate) fn is_beyond(&self, height: u8) -> bool {
+        self.event != 0 && self.den.is_none() && self.moves() && self.body.height != height
     }
 
     /// Whether a bullet at this map pixel strikes it; taller than the collision box.

@@ -67,6 +67,8 @@ pub struct Bullet {
     pub(crate) lob: Option<u8>,
     /// Flies above the scenery.
     pub(crate) over: bool,
+    /// From something that was thrown: it hits nodes however high they stand. Never changes.
+    pub(crate) dropped: bool,
 }
 
 impl Bullet {

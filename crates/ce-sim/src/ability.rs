@@ -320,7 +320,7 @@ impl World {
         for dir in Dir8::ALL {
             let from = Actor { facing: dir, ..from.clone() };
             let shots = weapon::fire(&best, &from, i, &self.map, &mut self.seed);
-            self.bullets.extend(shots.into_iter().map(|b| Bullet { over, pierces: b.pierces || over, ..b }));
+            self.bullets.extend(shots.into_iter().map(|b| Bullet { over, dropped: over, pierces: b.pierces || over, ..b }));
         }
     }
 
@@ -345,6 +345,7 @@ impl World {
                 inside: false,
                 lob: None,
                 over: false,
+                dropped: true,
             });
         }
     }

@@ -14,7 +14,7 @@ fn field(difficulty: Difficulty, lizards: u16, more: impl Fn(&mut Contents)) -> 
     let mut c = contents((40, 100));
     c.objects = (0..lizards).map(|n| Object { x: 200 + 40 * n, y: 96, ..lizard() }).collect();
     more(&mut c);
-    let mut w = World::open(&level(&FIELD), 'A', c, 0);
+    let mut w = World::open(&level_for(&FIELD, &c), 'A', c, 0);
     w.set_party(Party { difficulty, ..Party::new([90; 2], 3) });
     w
 }

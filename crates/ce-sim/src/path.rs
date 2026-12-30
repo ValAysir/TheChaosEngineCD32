@@ -2,15 +2,8 @@
 
 use crate::node::{clear_of, Node};
 use crate::{Actor, Dir8, Map};
-use crate::tuning::{BOX, WALK_SPEED};
+use crate::tuning::WALK_SPEED;
 use std::collections::{BTreeSet, VecDeque};
-
-const TILE: i32 = 16;
-
-fn cell(actor: &Actor) -> (i32, i32) {
-    let (x, y) = actor.centre();
-    (x.div_euclid(TILE), y.div_euclid(TILE))
-}
 
 /// The way to walk this tick to get from one actor to another, by the shortest route.
 /// Nodes that still stand are gone round.
@@ -20,16 +13,21 @@ pub(crate) fn next_step(map: &Map, nodes: &[Node], from: &Actor, to: &Actor) -> 
 
 /// The same, with how many cells it is, if it is no more than `most`.
 pub(crate) fn route(map: &Map, nodes: &[Node], from: &Actor, to: &Actor, most: usize) -> Option<(Option<Dir8>, usize)> {
-    let (start, goal) = (cell(from), cell(to));
-    let shut: BTreeSet<_> = nodes.iter().flat_map(Node::cells).collect();
+    let ((sx, sy, _), (gx, gy, _)) = (from.cell(), to.cell());
+    let (start, goal) = ((sx, sy), (gx, gy));
+    // Where it would stand in a node's foot.
+    let around = |n: &Node| n.cells().flat_map(|(x, y)| [(x - 1, y), (x, y)]).collect::<Vec<_>>();
+    let stands = |&(x, y): &(i32, i32)| from.on_cell(map, x, y);
+    let inside = |n: &Node| around(n).into_iter().filter(|c| n.blocks((stands(c).x, stands(c).y))).collect::<Vec<_>>();
+    let shut: BTreeSet<_> = nodes.iter().flat_map(inside).collect();
     let (next, cells) = if start == goal {
         (goal, 0)
     } else {
-        first_cell(map, &shut, start, from.height, goal, to.height, most)?
+        first_cell(map, from.wide, &shut, start, from.height, goal, to.height, most)?
     };
     // Line the collision box up with that cell, so that it fits through gaps one cell wide.
-    let (x, y) = (next.0 * TILE - BOX.0, next.1 * TILE - BOX.1);
-    Some((steer(map, nodes, from, x - from.x, y - from.y), cells))
+    let on = from.on_cell(map, next.0, next.1);
+    Some((steer(map, nodes, from, on.x - from.x, on.y - from.y), cells))
 }
 
 /// The direction for an offset. Steps are two pixels, so one pixel of error on an axis
@@ -50,6 +48,7 @@ fn steer(map: &Map, nodes: &[Node], from: &Actor, dx: i32, dy: i32) -> Option<Di
 /// Breadth-first search; returns the first cell on the way to the goal, and how far that is.
 fn first_cell(
     map: &Map,
+    wide: bool,
     shut: &BTreeSet<(i32, i32)>,
     start: (i32, i32),
     height: u8,
@@ -68,7 +67,7 @@ fn first_cell(
             if shut.contains(&next) && next != goal {
                 continue;
             }
-            let Some(h) = map.step(at, next, height) else {
+            let Some(h) = map.stride(wide, at, next, height) else {
                 continue;
             };
             let first = first.or(Some(next));

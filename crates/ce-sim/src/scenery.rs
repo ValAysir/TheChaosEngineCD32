@@ -2,12 +2,15 @@
 
 use crate::tuning::ARRIVE;
 use crate::Map;
-use ce_data::contents::{Broken, Change, Contents, Exit, When};
+use ce_data::contents::{Broken, Change, Contents, Exit, Thing, When};
 use ce_data::level::Level;
 use ce_data::pickups::{Effect, PickupKind};
 use ce_data::FIRST_PICKUP;
 use std::collections::BTreeSet;
 use std::sync::Arc;
+
+/// In a cell: stepping on it sets something off.
+const TRIGGER: u16 = 0x4000;
 
 #[derive(Debug, Clone)]
 pub(crate) struct Scenery {
@@ -26,6 +29,8 @@ pub(crate) struct Scenery {
     wear: Vec<u16>,
     /// By thing: the shooting it can still take.
     strength: Vec<u16>,
+    /// Top left cells of the blocks that were drawn last where they are.
+    corners: BTreeSet<(i32, i32)>,
     /// Nodes that broken things have started, for the world to see to.
     pub nodes_due: u8,
     /// Things that have just broken, for the world to be heard.
@@ -58,6 +63,7 @@ impl Scenery {
             laid: Arc::new(laid),
             bare: Arc::new(bare),
             fired: BTreeSet::new(),
+            corners: BTreeSet::new(),
             first_entrance: entrance,
         };
         let map = scenery.reset();
@@ -67,13 +73,15 @@ impl Scenery {
     /// Back to how the level begins; returns that map.
     pub fn reset(&mut self) -> Map {
         self.fired.clear();
+        self.corners.clear();
         self.nodes_due = 0;
         self.broke.clear();
         self.done.fill(false);
         self.visits.fill(0);
         self.arrive(self.first_entrance);
         let mut map = Map::clone(&self.laid);
-        for change in self.contents.changes.iter().filter(|c| c.stamp >= 0) {
+        let contents = self.contents.clone();
+        for change in contents.changes.iter().filter(|c| c.stamp >= 0) {
             self.draw(&mut map, change, false);
         }
         for (left, change) in self.wear.iter_mut().zip(&self.contents.changes) {
@@ -83,10 +91,13 @@ impl Scenery {
             // One without strength cannot be shot at all, only broken by an event.
             *left = thing.strength.max(1);
         }
-        for thing in &self.contents.things {
+        for thing in &contents.things {
             let look = if thing.wakes_on == 0 { thing.awake.or(thing.idle) } else { thing.idle };
             if let Some(stamp) = look {
                 self.stamp(&mut map, thing.x, thing.y, stamp, false);
+            }
+            if thing.wakes_on == 0 && thing.clears {
+                self.uncover(&mut map, thing);
             }
         }
         map
@@ -106,34 +117,44 @@ impl Scenery {
     }
 
     /// Draws a stamp, or with `restore` the map as it was under it.
-    fn stamp(&self, map: &mut Map, x: u16, y: u16, stamp: u8, restore: bool) {
-        let Some(stamp) = self.contents.stamps.get(usize::from(stamp)) else {
+    fn stamp(&mut self, map: &mut Map, x: u16, y: u16, stamp: u8, restore: bool) {
+        let Some(&stamp) = self.contents.stamps.get(usize::from(stamp)) else {
             return;
         };
+        let corner = (i32::from(x), i32::from(y));
         for (i, cell) in (0..).zip(stamp) {
-            let (x, y) = (i32::from(x) + i % 3, i32::from(y) + i / 3);
-            let new = if restore { cell.and(self.laid.cell(x, y)) } else { *cell };
+            let (x, y) = (corner.0 + i % 3, corner.1 + i / 3);
+            let new = if restore { cell.and(self.laid.cell(x, y)) } else { cell };
             if let Some(new) = new {
                 map.set(x, y, new);
+                self.corners.remove(&(x, y));
             }
+        }
+        if restore {
+            self.corners.remove(&corner);
+        } else {
+            self.corners.insert(corner);
         }
     }
 
-    fn draw(&self, map: &mut Map, change: &Change, restore: bool) {
+    fn draw(&mut self, map: &mut Map, change: &Change, restore: bool) {
         self.stamp(map, change.x, change.y, change.stamp.unsigned_abs(), restore);
     }
 
-    /// Whether shots count against this thing: it is whole and awake.
+    /// Whether shots count against this thing: it is whole. If it is not to be broken before
+    /// some event, or not any more after it, then by looking like rock.
     pub fn can_break(&self, i: usize) -> bool {
-        let thing = &self.contents.things[i];
-        self.strength[i] > 0 && thing.strength > 0 && (thing.wakes_on == 0 || self.fired.contains(&thing.wakes_on))
+        self.strength[i] > 0 && self.contents.things[i].strength > 0
     }
 
     /// What a shot that is stopped at this pixel strikes, if it can be broken.
     pub fn target(&self, map: &Map, px: i32, py: i32, height: u8) -> Option<Target> {
         let cell = map.at(px, py).filter(|c| c.height == height)?;
         let (x, y) = (px.div_euclid(16), py.div_euclid(16));
-        let covers = |left: u16, top: u16| in_block(left, top, x, y).is_some();
+        // The block that this cell belongs to, looked for in the original's order.
+        let around = [(0, 1), (1, 1), (0, 0), (1, 0), (2, 2), (1, 2), (0, 2), (2, 1), (2, 0)];
+        let corner = around.into_iter().map(|(dx, dy)| (x - dx, y - dy)).find(|c| self.corners.contains(c))?;
+        let covers = |left: u16, top: u16| (i32::from(left), i32::from(top)) == corner;
         match cell.kind {
             3 => {
                 let mut things = self.contents.things.iter().enumerate();
@@ -174,19 +195,42 @@ impl Scenery {
         match thing.broken {
             Broken::AsItWas => {}
             Broken::Stamp(n) => self.stamp(map, thing.x, thing.y, n, false),
-            Broken::Bare => {
-                for n in thing.idle.into_iter().chain(thing.awake) {
-                    self.stamp(map, thing.x, thing.y, n, true);
-                }
-            }
+            Broken::Bare => self.uncover(map, &thing),
         }
+        self.corners.remove(&(thing.x.into(), thing.y.into()));
         thing.event
+    }
+
+    /// The map as it was under a thing.
+    fn uncover(&mut self, map: &mut Map, thing: &Thing) {
+        for n in thing.idle.into_iter().chain(thing.awake) {
+            self.stamp(map, thing.x, thing.y, n, true);
+        }
     }
 
     fn make(&mut self, map: &mut Map, index: usize) {
         let change = self.contents.changes[index];
         self.done[index] = true;
         self.draw(map, &change, change.stamp >= 0);
+    }
+
+    /// Whether nobody can ever get to this place on foot: no way leads there, people do not
+    /// arrive there, and nothing around it ever changes.
+    pub fn is_pit(&self, place: (i32, i32)) -> bool {
+        let area = self.bare.area(place.0, place.1);
+        let (starts, changes, things) = (&self.contents.starts, &self.contents.changes, &self.contents.things);
+        let around = |x: i32, y: i32| (-1..=1).any(|dy| (-1..=1).any(|dx| area.contains(&(x + dx, y + dy))));
+        let arrives = (0..starts.len()).any(|n| {
+            let (x, y) = self.start(n);
+            around((x + 16).div_euclid(16), (y + 23).div_euclid(16))
+        });
+        let drawn = |x: u16, y: u16, stamp: u8| {
+            let cells = self.contents.stamps.get(usize::from(stamp)).into_iter().flatten();
+            (0..).zip(cells).any(|(i, cell)| cell.is_some() && around(i32::from(x) + i % 3, i32::from(y) + i / 3))
+        };
+        let changing = changes.iter().any(|c| drawn(c.x, c.y, c.stamp.unsigned_abs()));
+        let moving = things.iter().any(|t| t.den.is_none() && t.idle.into_iter().chain(t.awake).any(|n| drawn(t.x, t.y, n)));
+        !(arrives || changing || moving)
     }
 
     /// Whether this thing is whole, and awake.
@@ -234,9 +278,19 @@ impl Scenery {
                 if thing.breaks_on == event {
                     todo.push(self.shatter(map, i));
                 } else if thing.wakes_on == event {
-                    if let Some(stamp) = thing.awake {
+                    // One that does not change is drawn afresh, and so comes out on top.
+                    let look = thing.awake.or(thing.idle.filter(|_| thing.den.is_none() && !thing.clears));
+                    if let Some(stamp) = look {
                         self.stamp(map, thing.x, thing.y, stamp, false);
                     }
+                    if thing.clears {
+                        self.uncover(map, &thing);
+                    }
+                    if thing.gone {
+                        self.strength[i] = 0;
+                        self.corners.remove(&(thing.x.into(), thing.y.into()));
+                    }
+                    todo.push(thing.calls);
                 }
             }
         }
@@ -270,8 +324,10 @@ impl Scenery {
         }
     }
 
-    /// The event, if any, that stepping on this cell sets off.
-    pub fn tread(&self, x: i32, y: i32) -> Option<u16> {
+    /// The event, if any, that stepping on this cell sets off. The cell itself has a mark too:
+    /// one that a stamp covers does nothing until the stamp comes off.
+    pub fn tread(&self, map: &Map, x: i32, y: i32) -> Option<u16> {
+        map.cell(x, y).filter(|cell| cell & TRIGGER != 0)?;
         // Only the first trigger on a cell counts, as in the original.
         let trigger = self.contents.triggers.iter().find(|t| (i32::from(t.x), i32::from(t.y)) == (x, y))?;
         let used = |entrance: u16| self.visits.get(usize::from(entrance)).copied().unwrap_or(0);
@@ -281,6 +337,13 @@ impl Scenery {
             _ => true,
         };
         (ready && !self.fired.contains(&trigger.event)).then_some(trigger.event)
+    }
+
+    /// Takes the mark off a cell that has been stepped on.
+    pub fn trodden(&self, map: &mut Map, x: i32, y: i32) {
+        if let Some(cell) = map.cell(x, y) {
+            map.set(x, y, cell & !TRIGGER);
+        }
     }
 
     /// Where an open doorway on this cell leads.
@@ -328,7 +391,8 @@ impl Scenery {
         let fired = self.fired.iter().map(|&e| e.into());
         let strength = self.strength.iter().map(|&s| s.into());
         let wear = self.wear.iter().map(|&s| s.into());
-        fired.chain(strength).chain(wear).chain(self.done.iter().map(|&d| d.into())).chain(self.visits.iter().map(|&v| v.into()))
+        let corners = self.corners.iter().map(|&(x, y)| i64::from(y) << 16 | i64::from(x));
+        fired.chain(corners).chain(strength).chain(wear).chain(self.done.iter().map(|&d| d.into())).chain(self.visits.iter().map(|&v| v.into()))
     }
 }
 

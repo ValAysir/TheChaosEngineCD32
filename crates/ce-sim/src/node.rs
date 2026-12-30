@@ -1,4 +1,5 @@
 use crate::tuning::{BOX, NODE_FOOT};
+use crate::Map;
 use ce_data::contents::Object;
 
 /// `x`, `y` is its sprite's top-left; the sprite is 16x48.
@@ -6,6 +7,10 @@ use ce_data::contents::Object;
 pub struct Node {
     pub x: i32,
     pub y: i32,
+    /// Of the ground it stands on.
+    pub(crate) height: u8,
+    /// Nobody can ever get down to it, so it is open to shots from above. Never changes.
+    pub(crate) in_pit: bool,
     pub health: u8,
     pub(crate) event: u16,
     /// For whoever activates it.
@@ -15,14 +20,21 @@ pub struct Node {
 }
 
 impl Node {
-    pub(crate) fn new(object: &Object) -> Node {
+    pub(crate) fn new(map: &Map, object: &Object) -> Node {
         // One without strength still has to be shot.
         let health = object.health.max(1);
-        Node { x: object.x.into(), y: object.y.into(), health, event: object.event.into(), points: object.points, age: 0 }
+        let (x, y) = (i32::from(object.x), i32::from(object.y));
+        let height = map.at(x + 8, y + NODE_FOOT + 7).map_or(0, |c| c.height);
+        Node { x, y, height, in_pit: false, health, event: object.event.into(), points: object.points, age: 0 }
     }
 
     pub fn active(&self) -> bool {
         self.health == 0
+    }
+
+    /// Whether shots from this height go over it, as in the original.
+    pub(crate) fn is_beyond(&self, height: u8) -> bool {
+        self.height != height && !(self.in_pit && height > self.height)
     }
 
     pub(crate) fn is_hit(&self, px: i32, py: i32) -> bool {
@@ -66,14 +78,15 @@ pub(crate) fn clear_of(nodes: &[Node], from: (i32, i32), to: (i32, i32)) -> bool
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_maps::map;
     use crate::{Actor, Dir8};
 
     #[test]
     fn foot_lines_up_with_the_people_beside_it() {
         let object = Object { x: 96, y: 64, kind: 7, health: 2, ..Object::default() };
-        let node = Node::new(&object);
+        let node = Node::new(&map(&["."]), &object);
         assert_eq!(node.centre(), (104, 105));
-        let person = Actor { x: 88, y: 82, height: 0, facing: Dir8::N, walking_ticks: 0 };
+        let person = Actor { x: 88, y: 82, height: 0, facing: Dir8::N, walking_ticks: 0, wide: false };
         assert_eq!(person.centre(), node.centre());
         assert!(node.blocks((88, 82)) && !node.blocks((72, 82)) && !node.blocks((88, 96)));
         assert_eq!(Node { health: 0, age: 200, ..node }.raised(), 3);

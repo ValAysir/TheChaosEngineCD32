@@ -157,7 +157,7 @@ impl World {
     }
 
     fn with(map: Map, scenery: Scenery, start: (i32, i32)) -> World {
-        let (body, brought) = (Actor::new(&map, start), Party::default());
+        let (body, brought) = (Actor::player(&map, start), Party::default());
         let players = vec![Player::new(body.clone(), Control::Human, brought.members[0])];
         World {
             map,
@@ -193,7 +193,7 @@ impl World {
     /// Nodes and monsters.
     fn place_objects(&mut self) {
         let contents = self.scenery.contents.clone();
-        self.nodes = contents.objects.iter().filter(|o| o.kind == NODE).map(Node::new).collect();
+        self.nodes = contents.objects.iter().filter(|o| o.kind == NODE).map(|o| self.node(o)).collect();
         // With neither health nor shots it is only there in name.
         for object in contents.objects.iter().filter(|o| o.kind != NODE && (o.health > 0 || o.shot > 0)) {
             let monster = Monster::placed(&self.map, object, self.spawned.len() as u32);
@@ -201,6 +201,12 @@ impl World {
             self.monsters.push(monster);
         }
         self.fill_dens();
+    }
+
+    fn node(&self, object: &ce_data::contents::Object) -> Node {
+        let node = Node::new(&self.map, object);
+        let (x, y) = node.centre();
+        Node { in_pit: self.scenery.is_pit((x / 16, y / 16)), ..node }
     }
 
     /// More of those that walk about: each second one gets company.
@@ -377,8 +383,9 @@ impl World {
         let players = self.players.iter_mut().map(|p| &mut p.body);
         let monsters = self.monsters.iter_mut().filter(|m| m.moves()).map(|m| &mut m.body);
         for body in players.chain(monsters) {
-            let (left, top) = (body.x + tuning::BOX.0, body.y + tuning::BOX.1);
-            if (x - tuning::BOX.2..x + 48).contains(&left) && (y - tuning::BOX.3..y + 48).contains(&top) {
+            let ((left, width), top) = (body.breadth(), body.y + tuning::BOX.1);
+            let left = body.x + left;
+            if (x - width..x + 48).contains(&left) && (y - tuning::BOX.3..y + 48).contains(&top) {
                 self.map.settle(body);
             }
         }
@@ -417,7 +424,7 @@ impl World {
             return;
         };
         let lead = self.players[lead].body.clone();
-        let area = self.map.walkable(BTreeSet::from([lead.cell()]));
+        let area = self.map.walkable(&lead);
         for i in 0..self.players.len() {
             if self.players[i].standing() && !area.contains(&self.players[i].body.cell()) {
                 self.players[i].body = self.beside(&lead, i);
@@ -623,7 +630,8 @@ impl World {
                 if !person && found.map(|kind| kind.effect) != Some(Effect::Key) {
                     continue;
                 }
-                if let Some(event) = self.scenery.tread(x, y) {
+                if let Some(event) = self.scenery.tread(&self.map, x, y) {
+                    self.scenery.trodden(&mut self.map, x, y);
                     self.raise_by(event, Some(i));
                 }
             }
@@ -740,7 +748,7 @@ impl World {
         let fell = &self.players[self.last_fallen].body;
         let mut from = self.back.clone();
         self.map.settle(&mut from);
-        if !self.map.walkable(BTreeSet::from([from.cell()])).contains(&fell.cell()) {
+        if !self.map.walkable(&from).contains(&fell.cell()) {
             self.back = fell.clone();
         }
         // Those still standing are the computer's; they come along unharmed.
@@ -774,7 +782,7 @@ impl World {
         // A teleporter: the level stays as it is.
         let entrance = usize::from(exit.entrance);
         self.scenery.arrive(entrance);
-        let mut first = Actor::new(&self.map, self.scenery.start(entrance));
+        let mut first = Actor::player(&self.map, self.scenery.start(entrance));
         self.map.settle(&mut first);
         self.back = first.clone();
         let coming: Vec<usize> = (0..self.players.len()).filter(|&i| self.players[i].standing()).collect();
@@ -988,7 +996,8 @@ impl World {
             return hit.is_some();
         };
         let hit = self.monsters.iter_mut().find(|m| {
-            m.health > 0 && !(wall && m.moves()) && !b.through.contains(&m.id) && m.is_hit(b.x, b.y)
+            let beyond = !b.dropped && b.lob.is_none() && m.is_beyond(b.height);
+            m.health > 0 && !beyond && !(wall && m.moves()) && !b.through.contains(&m.id) && m.is_hit(b.x, b.y)
         });
         if let Some(monster) = hit {
             monster.struck(by, b.damage);
@@ -997,7 +1006,7 @@ impl World {
             self.show(SightKind::Hit, (b.x, b.y - b.rise()));
             return !b.pierces;
         }
-        let Some(i) = self.nodes.iter().position(|n| !wall && n.is_hit(b.x, b.y)) else {
+        let Some(i) = self.nodes.iter().position(|n| !wall && (b.dropped || b.lob.is_some() || !n.is_beyond(b.height)) && n.is_hit(b.x, b.y)) else {
             return false;
         };
         self.show(SightKind::Clang, (b.x, b.y - b.rise()));
@@ -1073,10 +1082,12 @@ impl World {
             Some(dir) => {
                 let far = i32::from(player.stride) + pace;
                 player.stride = (far % 256) as u8;
-                player.body.walk_while(&self.map, dir, far / 256, |from, to| {
-                    together.iter().all(|&other| view::keeps_together(from, to, other))
-                        && node::clear_of(nodes, from, to)
-                });
+                let may = |from, to| {
+                    together.iter().all(|&other| view::keeps_together(from, to, other)) && node::clear_of(nodes, from, to)
+                };
+                // As in the original, someone caught on a corner is led round it.
+                let dir = if player.control == Control::Human { player.body.round_corner(&self.map, dir).unwrap_or(dir) } else { dir };
+                player.body.walk_while(&self.map, dir, far / 256, may);
                 player.body.walking_ticks = player.body.walking_ticks.wrapping_add(1);
             }
             None => (player.body.walking_ticks, player.stride) = (0, 0),
@@ -1228,9 +1239,9 @@ impl World {
         // Some may have come out of dens.
         self.nodes.truncate(self.scenery.contents.objects.iter().filter(|o| o.kind == NODE).count());
         for (node, object) in self.nodes.iter_mut().zip(self.scenery.contents.objects.iter().filter(|o| o.kind == NODE)) {
-            *node = Node::new(object);
+            *node = Node { in_pit: node.in_pit, ..Node::new(&self.map, object) };
         }
-        let mut first = Actor::new(&self.map, self.start);
+        let mut first = Actor::player(&self.map, self.start);
         self.map.settle(&mut first);
         self.back = first.clone();
         for i in 0..self.players.len() {
@@ -1287,9 +1298,9 @@ fn deed(effect: Effect) -> Deed {
 
 /// The cells that someone's box covers, grown by a step in some direction.
 fn cells_under(body: &Actor, (dx, dy): (i32, i32)) -> BTreeSet<(i32, i32)> {
-    let (left, top) = (body.x + tuning::BOX.0, body.y + tuning::BOX.1);
-    let (right, bottom) = (left + tuning::BOX.2 - 1, top + tuning::BOX.3 - 1);
-    let columns = [left + dx.min(0), right + dx.max(0)];
+    let ([left, middle, right], top) = (body.columns(), body.y + tuning::BOX.1);
+    let bottom = top + tuning::BOX.3 - 1;
+    let columns = [left + dx.min(0), middle, right + dx.max(0)];
     let rows = [top + dy.min(0), bottom + dy.max(0)];
     columns.iter().flat_map(|x| rows.map(|y| (x.div_euclid(16), y.div_euclid(16)))).collect()
 }

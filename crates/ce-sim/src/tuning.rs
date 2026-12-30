@@ -2,6 +2,12 @@
 
 /// Collision box inside the 32x32 sprite: left, top, width, height.
 pub const BOX: (i32, i32, i32, i32) = (8, 16, 16, 14);
+/// Left and width of a player's box where it meets the scenery. In the original they take up two
+/// whole cells: what stands a cell apart is shut to them. A little less moves more freely, and
+/// comes to the same.
+pub const WIDE: (i32, i32) = (4, 24);
+/// How far aside a player who walks against a corner is led round it.
+pub const ROUND_CORNERS: i32 = 12;
 /// Player pixels per tick at ordinary speed, and by how much of a pixel (in 256) each step of
 /// speed changes that.
 pub const WALK_SPEED: i32 = 2;

@@ -7,49 +7,84 @@ fn walk(world: &mut World, dir: Dir8, ticks: u32) {
     }
 }
 
-/// Top-left of the collision box.
+/// Top-left of the first player's box.
 fn corner(w: &World) -> (i32, i32) {
-    (w.players()[0].body.x + tuning::BOX.0, w.players()[0].body.y + tuning::BOX.1)
+    (w.players()[0].body.x + tuning::WIDE.0, w.players()[0].body.y + tuning::BOX.1)
 }
 
 #[test]
 fn stops_at_solid() {
-    let mut w = World::new(map(&["...#."]), at_cell(0, 0));
+    let mut w = World::new(map(&["...#."]), at_cells(0, 0));
     walk(&mut w, Dir8::E, 50);
-    assert_eq!(corner(&w), (32, 0)); // box 16 wide, wall starts at 48
+    assert_eq!(corner(&w), (24, 0)); // 24 wide, wall starts at 48
 }
 
 #[test]
 fn slides_along_wall_on_diagonal() {
-    let mut w = World::new(map(&["..#", "..#", "..#", "..#"]), at_cell(1, 0));
+    let mut w = World::new(map(&["...#", "...#", "...#", "...#"]), at_cells(1, 0));
     walk(&mut w, Dir8::SE, 10);
-    assert_eq!(corner(&w), (16, 20));
+    assert_eq!(corner(&w), (24, 20));
 }
 
 #[test]
 fn cannot_leave_map() {
-    let mut w = World::new(map(&["..", ".."]), at_cell(0, 0));
+    let mut w = World::new(map(&["...", "..."]), at_cells(0, 0));
     walk(&mut w, Dir8::NW, 10);
     assert_eq!(corner(&w), (0, 0));
     walk(&mut w, Dir8::SE, 100);
-    assert_eq!(corner(&w), (16, 18)); // box bottom at 32
+    assert_eq!(corner(&w), (24, 18)); // box bottom at 32
 }
 
 #[test]
 fn cannot_step_to_other_height() {
-    let mut w = World::new(map(&["..11"]), at_cell(0, 0));
+    let mut w = World::new(map(&["..11"]), at_cells(0, 0));
     walk(&mut w, Dir8::E, 50);
-    assert_eq!(corner(&w), (16, 0));
+    assert_eq!(corner(&w), (8, 0));
     assert_eq!(w.players()[0].body.height, 0);
 }
 
 #[test]
 fn stairs_change_height_both_ways() {
-    let mut w = World::new(map(&["..zs11"]), at_cell(0, 0));
+    let mut w = World::new(map(&["..zs11"]), at_cells(0, 0));
     walk(&mut w, Dir8::E, 100);
-    assert_eq!((corner(&w), w.players()[0].body.height), ((80, 0), 1));
+    assert_eq!((corner(&w), w.players()[0].body.height), ((72, 0), 1));
     walk(&mut w, Dir8::W, 100);
     assert_eq!((corner(&w), w.players()[0].body.height), ((0, 0), 0));
+}
+
+/// Pillars a cell apart are a wall to people, as in the original.
+#[test]
+fn a_gap_of_one_cell_is_shut_to_people_and_one_of_two_is_not() {
+    let rows = ["........", "...#.#..", "........", "...#..#.", "........"];
+    let mut w = World::new(map(&rows), at_cells(3, 0));
+    for (at, dir) in [((4, 0), Dir8::S), ((3, 0), Dir8::S), ((4, 2), Dir8::N), ((3, 2), Dir8::N)] {
+        for off in -7..=7 {
+            let (x, y) = at_cells(at.0, at.1);
+            let mut body = Actor::player(&w.map, (x + off, y));
+            body.walk(&w.map, dir, 40);
+            assert!((body.y - y).abs() < 16, "{at:?} {off}");
+        }
+    }
+    // Pressed a little to one side of the wide one, they are led in.
+    for off in -8..=8 {
+        let (x, y) = at_cells(4, 2);
+        w.players[0].body = Actor::player(&w.map, (x + off, y));
+        walk(&mut w, Dir8::S, 40);
+        assert_eq!(w.players()[0].body.cell(), (4, 4, 0), "{off}");
+    }
+    // Monsters are half as wide.
+    let mut body = Actor::new(&w.map, at_cell(4, 0));
+    body.walk(&w.map, Dir8::S, 32);
+    assert_eq!(body.y, at_cell(4, 2).1);
+}
+
+#[test]
+fn a_partner_goes_round_a_gap_that_is_too_narrow() {
+    let mut rows = open_floor();
+    rows[4] = "####.######################..#";
+    let mut w = with_partner(&rows, (5, 2), (5, 6));
+    let_partner_play(&mut w, 900);
+    assert!(apart(&w) <= 64, "{}", apart(&w));
 }
 
 #[test]
@@ -64,10 +99,10 @@ fn one(w: &mut World, input: Input) {
 
 #[test]
 fn aim_overrides_walk_for_facing() {
-    let mut w = World::new(map(&["....", "...."]), at_cell(1, 0));
+    let mut w = World::new(map(&["....", "...."]), at_cells(1, 0));
     one(&mut w, Input { walk: Some(Dir8::E), aim: Some(Dir8::N), ..Input::default() });
     assert_eq!(w.players()[0].body.facing, Dir8::N);
-    assert_eq!(corner(&w).0, 18); // still walked east
+    assert_eq!(corner(&w).0, 22); // still walked east
     assert!(!w.players()[0].firing, "the right stick only turns");
     one(&mut w, Input { walk: Some(Dir8::W), ..Input::default() });
     assert_eq!(w.players()[0].body.facing, Dir8::W);
@@ -443,7 +478,7 @@ fn with_partner(rows: &[&str], to: (i32, i32), from: (i32, i32)) -> World {
     let mut w = World::new(map(rows), at_cell(to.0, to.1));
     w.add_player(Control::Partner);
     let (x, y) = at_cell(from.0, from.1);
-    w.players[1].body = Actor::new(&w.map, (x, y));
+    w.players[1].body = Actor::player(&w.map, (x, y));
     w
 }
 
@@ -480,8 +515,8 @@ fn uses_stairs_to_reach_leader() {
     // Upper floor on top, lower floor below, joined by two flights in one column.
     let rows = [
         "1111111111111111",
-        "##########s#####",
-        "##########z#####",
+        "##########ss####",
+        "##########zz####",
         "................",
     ];
     let mut w = with_partner(&rows, (1, 0), (14, 3));
@@ -616,17 +651,34 @@ fn does_not_walk_into_a_wall_to_line_up() {
 
 #[test]
 fn stairs_lead_to_floor_of_any_height() {
-    // One stair cell at height 0 between floors at 0 and 1.
-    let mut w = World::new(map(&[".z111"]), at_cell(0, 0));
-    walk(&mut w, Dir8::E, 100);
-    assert_eq!((corner(&w), w.players()[0].body.height), ((64, 0), 1));
-    walk(&mut w, Dir8::W, 100);
-    assert_eq!((corner(&w), w.players()[0].body.height), ((0, 0), 0));
+    // One row of stairs at height 0 between floors at 0 and 1.
+    let mut w = World::new(map(&["..", "..", "zz", "11", "11"]), at_cells(0, 0));
+    walk(&mut w, Dir8::S, 100);
+    assert_eq!((corner(&w), w.players()[0].body.height), ((4, 66), 1));
+    walk(&mut w, Dir8::N, 100);
+    assert_eq!((corner(&w), w.players()[0].body.height), ((4, 0), 0));
+}
+
+/// As in the original: from stairs a ledge beside them cannot be climbed.
+#[test]
+fn nobody_steps_off_stairs_sideways_onto_a_ledge() {
+    let rows = ["....11", ".ss.11", ".zz.11", "....11"];
+    let mut w = World::new(map(&rows), at_cells(1, 2));
+    for (x, y) in [(1, 2), (2, 2), (2, 1), (1, 3)] {
+        for dir in [Dir8::E, Dir8::NE, Dir8::SE] {
+            w.players[0].body = Actor::player(&w.map, at_cells(x, y));
+            w.players[0].body.height = 0;
+            walk(&mut w, dir, 60);
+            assert!(w.players()[0].body.x <= 36, "{x} {y} {dir:?}");
+        }
+    }
+    let there = Actor::player(&w.map, at_cells(4, 0));
+    assert!(!w.map.walkable(&Actor::player(&w.map, at_cells(0, 3))).contains(&there.cell()));
 }
 
 #[test]
 fn partner_uses_stairs_of_either_height() {
-    let rows = ["111111111111111", "#########z#####", "..............."];
+    let rows = ["111111111111111", "#########zz####", "..............."];
     let mut w = with_partner(&rows, (0, 0), (14, 2));
     let_partner_play(&mut w, 400);
     assert_eq!(w.players()[1].body.height, 1);

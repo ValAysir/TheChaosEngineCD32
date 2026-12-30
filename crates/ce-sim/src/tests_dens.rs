@@ -15,7 +15,7 @@ pub(super) fn den(x: u16, y: u16, wakes_on: u16, sends: Object) -> Thing {
     let sends = Object { x: x * 16, y: y * 16, ..sends };
     let den = Den { sends, count: Some(1), first: 0, pause: 20, sound: 0, open: None, shut: None, spent: None, spent_event: 0 };
     let (idle, awake, broken) = (None, None, Broken::AsItWas);
-    Thing { x, y, strength: 5, idle, awake, broken, event: 0, wakes_on, breaks_on: 0, den: Some(den), puff: 0, sound: 0, starts_node: false }
+    Thing { x, y, strength: 5, idle, awake, broken, event: 0, wakes_on, breaks_on: 0, den: Some(den), puff: 0, sound: 0, starts_node: false, clears: false, gone: false, calls: 0 }
 }
 
 pub(super) fn with(thing: Thing, change: impl Fn(&mut Den)) -> Thing {
@@ -28,8 +28,8 @@ fn world(rows: &[&str], person: (i32, i32), more: impl Fn(&mut Contents)) -> Wor
     let mut c = contents((72, 40));
     c.leaves_coin = vec![true; 43];
     more(&mut c);
-    let mut w = World::open(&level(rows), 'A', c, 0);
-    w.players[0].body = Actor::new(&w.map, at_cell(person.0, person.1));
+    let mut w = World::open(&level_for(rows, &c), 'A', c, 0);
+    w.players[0].body = Actor::player(&w.map, at_cell(person.0, person.1));
     w.players[0].body.facing = Dir8::E;
     w
 }
@@ -89,7 +89,7 @@ fn waits_while_someone_stands_on_it() {
     let mut w = world(&FIELD, (11, 7), |c| c.things = vec![den(10, 6, 0, lizard())]);
     none(&mut w, 200);
     assert!(w.monsters().is_empty());
-    w.players[0].body = Actor::new(&w.map, at_cell(2, 2));
+    w.players[0].body = Actor::player(&w.map, at_cell(2, 2));
     none(&mut w, 30);
     assert_eq!(w.monsters().len(), 1);
 }
@@ -100,7 +100,7 @@ fn sleeps_off_the_screen() {
     let mut w = world(&wide, (2, 2), |c| c.things = vec![den(40, 6, 0, lizard())]);
     none(&mut w, 200);
     assert!(w.monsters().is_empty());
-    w.players[0].body = Actor::new(&w.map, at_cell(30, 2));
+    w.players[0].body = Actor::player(&w.map, at_cell(30, 2));
     none(&mut w, 30);
     assert_eq!(w.monsters().len(), 1);
 }
@@ -204,7 +204,7 @@ fn starting_again_refills_dens() {
     assert_eq!(w.monsters().len(), 1);
     w.start_again();
     assert!(w.monsters().is_empty());
-    w.players[0].body = Actor::new(&w.map, at_cell(2, 2));
+    w.players[0].body = Actor::player(&w.map, at_cell(2, 2));
     none(&mut w, 60);
     assert_eq!(w.monsters().len(), 1);
     assert_ne!(w.checksum(), first, "dens are part of it");
@@ -350,7 +350,7 @@ fn he_hits_people_on_the_higher_floor_around_him_wherever_they_stand() {
         });
         none(&mut w, 40);
         let at = w.monsters()[0].body.clone();
-        w.players[0].body = Actor::new(&w.map, (at.x + dx, at.y + dy));
+        w.players[0].body = Actor::player(&w.map, (at.x + dx, at.y + dy));
         let mut hurt = false;
         for _ in 0..400 {
             w.step(&[]);

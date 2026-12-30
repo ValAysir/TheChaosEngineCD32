@@ -46,10 +46,10 @@ impl Map {
     /// The height at which someone can stand here, or `None` if they are in something solid
     /// or across a step.
     pub(crate) fn fits(&self, actor: &Actor) -> Option<u8> {
-        let (left, top) = (actor.x + BOX.0, actor.y + BOX.1);
-        let (right, bottom) = (left + BOX.2 - 1, top + BOX.3 - 1);
+        let ([left, middle, right], top) = (actor.columns(), actor.y + BOX.1);
+        let bottom = top + BOX.3 - 1;
         let (mut floor, mut first, mut stairs, mut step) = (None, None, false, false);
-        for (px, py) in [(left, top), (right, top), (left, bottom), (right, bottom)] {
+        for (px, py) in [(left, top), (middle, top), (right, top), (left, bottom), (middle, bottom), (right, bottom)] {
             let cell = self.at(px, py).filter(|c| !matches!(c.kind, 1 | 3 | 5))?;
             stairs |= cell.kind == 2;
             if matches!(cell.kind, 0 | 6) {
@@ -74,7 +74,9 @@ impl Map {
             return;
         }
         let nearest = (0..self.height)
-            .flat_map(|y| (0..self.width).map(move |x| (x * TILE - BOX.0, y * TILE - BOX.1)))
+            .flat_map(|y| (0..self.width).map(move |x| (x, y)))
+            .map(|(x, y)| actor.on_cell(self, x, y))
+            .map(|at| (at.x, at.y))
             .filter(|&(x, y)| self.fits(&Actor { x, y, ..actor.clone() }).is_some())
             .min_by_key(|&(x, y)| ((x - actor.x).pow(2) + (y - actor.y).pow(2), y, x));
         if let Some((x, y)) = nearest {
@@ -102,6 +104,26 @@ impl Map {
     /// From one cell to a neighbour, by column and row.
     pub(crate) fn step(&self, from: (i32, i32), to: (i32, i32), height: u8) -> Option<u8> {
         self.enter(to.0 * TILE, to.1 * TILE, height, self.is_stairs(from.0 * TILE, from.1 * TILE))
+    }
+
+    /// The same for someone who takes up that cell, or if `wide` that and the next.
+    pub(crate) fn stride(&self, wide: bool, from: (i32, i32), to: (i32, i32), height: u8) -> Option<u8> {
+        if !wide {
+            return self.step(from, to, height);
+        }
+        let stairs = to.1 != from.1 && self.is_stairs((from.0 + 1) * TILE, from.1 * TILE);
+        let new = match to.0 - from.0 {
+            1 => 1..2,
+            -1 => 0..1,
+            _ => 0..2,
+        };
+        let (mut after, mut floor) = (height, None);
+        for n in new {
+            let (x, y) = ((to.0 + n) * TILE, to.1 * TILE);
+            let h = self.enter(x, y, height, stairs)?;
+            if self.is_stairs(x, y) { after = h } else { floor = Some(h) }
+        }
+        Some(floor.unwrap_or(after))
     }
 
     /// How many cells can be walked to from this one.
@@ -136,7 +158,7 @@ impl Map {
     }
 
     /// Cells reachable by stepping between neighbours under the movement rule.
-    fn area(&self, x: i32, y: i32) -> BTreeSet<(i32, i32)> {
+    pub(crate) fn area(&self, x: i32, y: i32) -> BTreeSet<(i32, i32)> {
         let mut cells = BTreeSet::new();
         let Some(first) = self.at(x * TILE, y * TILE) else {
             return cells;
@@ -156,13 +178,13 @@ impl Map {
         cells
     }
 
-    /// Everywhere that can be walked to from these cells and heights.
-    pub(crate) fn walkable(&self, from: BTreeSet<(i32, i32, u8)>) -> BTreeSet<(i32, i32, u8)> {
-        let mut visited = from;
-        let mut todo: Vec<_> = visited.iter().copied().collect();
+    /// Everywhere that this one can walk to, as `Actor::cell`.
+    pub(crate) fn walkable(&self, from: &Actor) -> BTreeSet<(i32, i32, u8)> {
+        let mut visited = BTreeSet::from([from.cell()]);
+        let mut todo = vec![from.cell()];
         while let Some((x, y, height)) = todo.pop() {
             for (nx, ny) in [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)] {
-                if let Some(h) = self.step((x, y), (nx, ny), height) {
+                if let Some(h) = self.stride(from.wide, (x, y), (nx, ny), height) {
                     if visited.insert((nx, ny, h)) {
                         todo.push((nx, ny, h));
                     }

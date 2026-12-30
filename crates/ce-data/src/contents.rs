@@ -100,6 +100,12 @@ pub struct Thing {
     pub sound: u8,
     /// Starts a node as well when it breaks.
     pub starts_node: bool,
+    /// As it wakes, the map shows from underneath.
+    pub clears: bool,
+    /// Nothing more happens to it once it has woken.
+    pub gone: bool,
+    /// Raised as it wakes; 0 for none.
+    pub calls: u16,
 }
 
 /// A thing that sends monsters out.
@@ -279,6 +285,12 @@ struct Script {
     drawn: Vec<u8>,
     /// Whether it raises the thing's event.
     raises: bool,
+    /// Whether that is all, and the thing is done with.
+    ends: bool,
+    /// Whether it goes round and round.
+    loops: bool,
+    /// Whether it goes on to the next one.
+    leads_on: bool,
     /// How many stamps it has drawn when it sends something out, if it does.
     sends: Option<usize>,
     starts_node: bool,
@@ -292,14 +304,21 @@ fn script(levels: &[u8], mut at: usize) -> Result<Script, DataError> {
     // No real script is anywhere near this long.
     for _ in 0..200 {
         match byte(levels, at)? {
-            4 | 6 | 10 => return Ok(script),
+            code @ (4 | 6 | 10) => {
+                script.ends = code == 6;
+                script.loops = code == 4;
+                return Ok(script);
+            }
             8 | 16 => script.drawn.push(byte(levels, at + 1)?),
             14 => script.raises = true,
             2 => script.sends = Some(script.drawn.len()),
             24 => script.starts_node = true,
             20 if script.puff == 0 => script.puff = byte(levels, at + 1)?,
             22 if script.sound == 0 => script.sound = byte(levels, at + 1)?,
-            0 | 12 | 18 | 20 | 22 => {}
+            12 => {
+                script.leads_on = true;
+            }
+            0 | 18 | 20 | 22 => {}
             _ => return Err(DataError::BadLevel),
         }
         at += match byte(levels, at)? {
@@ -324,8 +343,8 @@ fn things(section: &[u8], levels: &[u8], kinds: usize, points: usize) -> Result<
             let entry = scripts + usize::from(word(r, 12)?) * 16;
             let at = |n: usize| Ok::<_, DataError>(scripts + long(levels, entry + n * 4)?);
             let stamp = |n: Option<&u8>| n.copied().filter(|n| n & 0x80 == 0);
-            let idle = script(levels, at(0)?)?.drawn;
-            let Script { drawn: awake, sends, sound: gate, .. } = script(levels, at(1)?)?;
+            let Script { drawn: idle, leads_on, .. } = script(levels, at(0)?)?;
+            let Script { drawn: awake, sends, sound: gate, raises: calls, ends, loops, .. } = script(levels, at(1)?)?;
             let Script { drawn: broken, raises, starts_node, puff, sound, .. } = script(levels, at(2)?)?;
             // Stamp 0 in a script means to draw nothing.
             let broken = match broken.iter().rfind(|&&n| n != 0) {
@@ -337,6 +356,8 @@ fn things(section: &[u8], levels: &[u8], kinds: usize, points: usize) -> Result<
             let sleeps = wakes & 0x8000 != 0;
             // Stamp 0 means to draw nothing.
             let last = |drawn: &[u8]| drawn.iter().copied().rfind(|&n| n != 0).map(look);
+            // One that wakes by itself after a while can just as well be left as it is.
+            let wakes_ever = leads_on && (sleeps || wakes == 0) && sends.is_none();
             let den = match sends {
                 None => None,
                 Some(n) => {
@@ -369,6 +390,9 @@ fn things(section: &[u8], levels: &[u8], kinds: usize, points: usize) -> Result<
                 puff,
                 sound,
                 starts_node,
+                clears: wakes_ever && !loops && awake.last() == Some(&0xFF),
+                gone: wakes_ever && ends,
+                calls: if wakes_ever && calls { word(r, 54)? } else { 0 },
             })
         })
         .collect()
@@ -538,7 +562,17 @@ mod tests {
         assert_eq!((thing.idle, thing.awake, thing.broken), (Some(5), Some(2), Broken::Bare));
         assert_eq!((thing.puff, thing.sound), (21, 99));
         assert_eq!((thing.event, thing.wakes_on, thing.breaks_on), (2, 1, 9));
+        assert_eq!((thing.clears, thing.gone, thing.calls), (false, false, 0));
         assert!(things(&bytes(&words), &levels[..0x50], 0, 0).is_err());
+        // Awake it uncovers the map, raises its event and is done with.
+        levels[0x54 + 4..0x54 + 7].copy_from_slice(&[14, 6, 0]);
+        let read = |levels: &[u8]| things(&bytes(&words), levels, 0, 0).unwrap()[0];
+        assert_eq!((read(&levels).clears, read(&levels).gone, read(&levels).calls), (false, true, 2));
+        levels[0x54 + 4..0x54 + 7].copy_from_slice(&[16, 255, 6]);
+        assert_eq!((read(&levels).clears, read(&levels).gone, read(&levels).calls, read(&levels).awake), (true, true, 0, None));
+        // It never gets there from an idle that goes round.
+        levels[0x56] = 4;
+        assert!(!read(&levels).clears);
     }
 
     #[test]

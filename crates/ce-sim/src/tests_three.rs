@@ -263,7 +263,7 @@ fn three_arrive_everywhere() {
                 if again {
                     w.start_again();
                 }
-                let area = w.map.walkable(BTreeSet::from([w.players[0].body.cell()]));
+                let area = w.map.walkable(&w.players[0].body);
                 for (i, p) in w.players.iter().enumerate() {
                     assert!(w.map.fits(&p.body).is_some() && area.contains(&p.body.cell()), "{letter} {entrance} {i}");
                     let near = |q: &Player| (q.body.x - p.body.x).abs().max((q.body.y - p.body.y).abs()) < 8;

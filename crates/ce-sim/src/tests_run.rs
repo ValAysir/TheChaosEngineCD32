@@ -29,7 +29,7 @@ impl Levels for Made {
         }
         let mut c = contents((40, 40));
         c.objects = vec![Object { x: 96, y: 64, kind: 3, health: 3, ..Object::default() }];
-        let mut world = World::open(&level(&OPEN), start.level, c, 0);
+        let mut world = World::open(&level_for(&OPEN, &c), start.level, c, 0);
         for _ in 1..start.characters.len() {
             world.add_player(Control::Partner);
         }

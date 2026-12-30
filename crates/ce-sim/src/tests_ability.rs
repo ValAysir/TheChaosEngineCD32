@@ -18,7 +18,7 @@ pub(super) fn ready(ability: Ability) -> World {
 }
 
 fn ready_with(ability: Ability, contents: Contents) -> World {
-    let mut w = World::open(&level(&ROOM), 'A', contents, 0);
+    let mut w = World::open(&level_for(&ROOM, &contents), 'A', contents, 0);
     w.add_player(Control::Partner);
     for i in 0..2 {
         w.set_kit(i, kit(&[ability]));
@@ -47,7 +47,7 @@ pub(super) fn run(w: &mut World, ticks: u32) {
 
 pub(super) fn node(w: &mut World, x: i32, y: i32, event: u16) {
     let object = Object { x: x as u16, y: y as u16, kind: NODE, health: 9, points: 50, event: event as u8, ..Object::default() };
-    w.nodes.push(Node::new(&object));
+    w.nodes.push(Node::new(&w.map, &object));
 }
 
 #[test]

@@ -16,7 +16,7 @@ fn with_pickup(effect: Effect, second: Control) -> World {
     let mut c = contents((40, 40));
     let tile = c.kinds.iter().position(|k| k.effect == effect).expect("not among the test kinds");
     c.pickups = vec![Pickup { x: 8, y: 8, cell: 6 << 11 | (0x17C + tile as u16) }];
-    let mut w = World::open(&level(&OPEN), 'A', c, 0);
+    let mut w = World::open(&level_for(&OPEN, &c), 'A', c, 0);
     w.add_player(second);
     w
 }
@@ -253,7 +253,7 @@ fn closing_behind() -> World {
     c.stamps.push([Some(1 << 11); 9]);
     c.triggers = vec![Trigger { x: 8, y: 9, event: 4, condition: 0 }];
     c.changes = (0..7).map(|n| Change { x: n * 3, y: 5, when: When::Event(4), stamp: -3 }).collect();
-    let mut w = World::open(&level(&OPEN), 'A', c, 0);
+    let mut w = World::open(&level_for(&OPEN, &c), 'A', c, 0);
     w.add_player(Control::Partner);
     w
 }
@@ -279,7 +279,7 @@ fn a_teleporter_moves_the_place_to_come_back_to() {
     c.starts.push((272, 150));
     c.exits = vec![Exit { level: 'A', entrance: 1 }];
     c.changes = vec![Change { x: 10, y: 3, when: When::Nodes { needed: 0, exit: 0 }, stamp: -2 }];
-    let mut w = World::open(&level(&OPEN), 'A', c, 0);
+    let mut w = World::open(&level_for(&OPEN, &c), 'A', c, 0);
     put(&mut w, 0, 8, 3);
     while w.players()[0].body.y < 100 {
         w.step(&[Input { walk: Some(Dir8::E), ..Input::default() }]);
@@ -448,7 +448,7 @@ fn leaving_with_someone_out_works_through_a_door() {
     c.exits = vec![Exit { level: 'B', entrance: 0 }];
     c.changes = vec![Change { x: 10, y: 8, when: When::Nodes { needed: 0, exit: 0 }, stamp: -2 }];
     c.objects = vec![Object { x: 200, y: 20, kind: 7, health: 9, event: 0, ..Object::default() }];
-    let mut w = World::open(&level(&OPEN), 'A', c, 0);
+    let mut w = World::open(&level_for(&OPEN, &c), 'A', c, 0);
     w.add_player(Control::Human);
     fell(&mut w, 1);
     put(&mut w, 0, 8, 8);

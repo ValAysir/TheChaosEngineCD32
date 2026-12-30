@@ -21,8 +21,8 @@ fn meeting_with(rows: &[&str], person: (i32, i32), at: (i32, i32), object: Objec
     c.leaves_coin = vec![true; 43];
     c.coin_ticks = 160;
     more(&mut c);
-    let mut w = World::open(&level(rows), 'A', c, 0);
-    w.players[0].body = Actor::new(&w.map, at_cell(person.0, person.1));
+    let mut w = World::open(&level_for(rows, &c), 'A', c, 0);
+    w.players[0].body = Actor::player(&w.map, at_cell(person.0, person.1));
     w.players[0].body.facing = Dir8::E;
     w
 }
@@ -201,7 +201,7 @@ fn shots_of_monsters_do_not_hurt_monsters() {
 fn a_kill_scores_for_who_fired_and_leaves_a_coin() {
     let mut w = meeting(&[WIDE; 6], (1, 1), (6, 1), Object { health: 1, points: 30, ..walker(0) });
     w.add_player(Control::Human);
-    w.players[1].body = Actor::new(&w.map, at_cell(1, 4));
+    w.players[1].body = Actor::player(&w.map, at_cell(1, 4));
     until(&mut w, 60, FIRE, |w| w.monsters().is_empty());
     assert_eq!((w.players()[0].score, w.players()[1].score), (30, 0));
     assert_eq!(w.coins().iter().map(|c| c.value).collect::<Vec<_>>(), [10]);
@@ -238,7 +238,7 @@ fn coming_back_is_safe_from_shots() {
     until(&mut w, 100, Input::default(), |w| w.players()[0].lives == 2);
     assert!(w.bullets().is_empty() && w.players()[0].standing());
     let health = w.players()[0].health;
-    w.players[0].body = Actor::new(&w.map, at_cell(2, 2));
+    w.players[0].body = Actor::player(&w.map, at_cell(2, 2));
     none(&mut w, u32::from(tuning::RETURN_GRACE) - 1);
     assert_eq!(w.players()[0].health, health);
 }
@@ -311,7 +311,7 @@ fn strong_shots_go_through_and_hit_once() {
 fn shots_beside_a_wall_are_not_lost() {
     let mut w = armed(vec![volley(4, Shape::Row)]);
     w.map = map(&["....................", "####################", "....................", "####################"]);
-    w.players[0].body = Actor::new(&w.map, at_cell(2, 2));
+    w.players[0].body = Actor::player(&w.map, at_cell(2, 2));
     w.players[0].body.facing = Dir8::E;
     w.step(&[FIRE]);
     assert_eq!(w.bullets().len(), 4);
@@ -409,7 +409,7 @@ fn it_reaches_someone_round_the_very_next_corner() {
 fn beside_computer(rows: &[&str], person: (i32, i32), at: (i32, i32), object: Object) -> World {
     let mut w = meeting(rows, person, at, object);
     w.add_player(Control::Partner);
-    w.players[1].body = Actor::new(&w.map, at_cell(person.0, person.1));
+    w.players[1].body = Actor::player(&w.map, at_cell(person.0, person.1));
     w
 }
 
@@ -448,7 +448,7 @@ fn hidden_fire_warns_and_only_when_someone_is_near() {
         none(&mut w, 1);
         assert!(w.monsters()[0].smoulders().is_none() && w.bullets().is_empty());
     }
-    w.players[0].body = Actor::new(&w.map, at_cell(8, 5));
+    w.players[0].body = Actor::player(&w.map, at_cell(8, 5));
     let warned = until(&mut w, 60, Input::default(), |w| w.monsters()[0].smoulders().is_some());
     assert!(until(&mut w, 60, Input::default(), |w| !w.bullets().is_empty()) >= 20, "{warned}");
 }

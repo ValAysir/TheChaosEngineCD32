@@ -259,7 +259,7 @@ fn hits_across(wisdom: u8) -> u32 {
     round(&mut c);
     let (x, y) = at_cell(17, 6);
     c.objects = vec![Object { x: x as u16, y: y as u16, patrol: 1, health: 250, ..walker(4) }];
-    let mut w = World::open(&level(&[WIDE; 24]), 'A', c, 0);
+    let mut w = World::open(&level_for(&[WIDE; 24], &c), 'A', c, 0);
     w.add_player(Control::Partner);
     put(&mut w, 0, 10, 10);
     put(&mut w, 1, 11, 10);
@@ -330,7 +330,7 @@ fn band(rows: &[&str], objects: &[(Object, (i32, i32))]) -> World {
             Object { x: x as u16, y: y as u16, ..o }
         })
         .collect();
-    let mut w = World::open(&level(rows), 'A', c, 0);
+    let mut w = World::open(&level_for(rows, &c), 'A', c, 0);
     put(&mut w, 0, 10, 10);
     w.monsters.iter_mut().for_each(|m| m.awake = true);
     w
@@ -431,7 +431,7 @@ fn hungry(rows: &[&str], person: u8, partner: u8, wisdom: u8, food: (u16, u16)) 
     let mut c = contents((72, 40));
     c.kinds = vec![PickupKind { effect: Effect::Food(5), score: 0 }];
     c.pickups = vec![Pickup { x: food.0, y: food.1, cell: 6 << 11 | 0x17C }];
-    let mut w = World::open(&level(rows), 'A', c, 0);
+    let mut w = World::open(&level_for(rows, &c), 'A', c, 0);
     w.add_player(Control::Partner);
     put(&mut w, 0, 10, 10);
     put(&mut w, 1, 11, 10);

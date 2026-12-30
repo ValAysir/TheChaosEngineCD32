@@ -75,7 +75,7 @@ pub fn think(world: &World, player: usize) -> Input {
         let Target { dx, dy, wall, .. } = *t;
         dx * dx + dy * dy <= sight * sight && in_sight(world, me.body.height, (mx, my), dx, dy, wall)
     };
-    let monsters = world.monsters().iter().filter(|m| m.can_be_hit()).map(|m| Target {
+    let monsters = world.monsters().iter().filter(|m| m.can_be_hit() && !m.is_beyond(me.body.height)).map(|m| Target {
         dx: m.body.centre().0 - mx,
         dy: m.body.centre().1 - my,
         wall: if m.moves() { 0 } else { IN_WALL },
@@ -84,7 +84,7 @@ pub fn think(world: &World, player: usize) -> Input {
     });
     let mut targets: Vec<Target> = monsters.filter(near).collect();
     if targets.is_empty() {
-        let nodes = world.nodes().iter().filter(|n| !n.active()).map(|n| n.centre());
+        let nodes = world.nodes().iter().filter(|n| !n.active() && !n.is_beyond(me.body.height)).map(|n| n.centre());
         targets = nodes.map(|(x, y)| Target { dx: x - mx, dy: y - my, wall: 0, goes: (0, 0), slow: false }).filter(near).collect();
     }
     // The computer's other characters, as offsets, too.
@@ -213,7 +213,7 @@ fn to_fetch(
         .collect();
     places.sort_by_key(|&(x, y, _)| (far(x, y), x, y));
     places.into_iter().take(3).find_map(|(x, y, ticks)| {
-        let mut there = Actor::on_cell(world.map(), x.div_euclid(16), y.div_euclid(16));
+        let mut there = me.on_cell(world.map(), x.div_euclid(16), y.div_euclid(16));
         world.map().settle(&mut there);
         let (way, cells) = path::route(world.map(), world.nodes(), me, &there, most)?;
         // It must still be there by then.

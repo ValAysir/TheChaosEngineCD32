@@ -39,7 +39,7 @@ fn speed_sets_the_pace() {
 fn power_from_pickups_goes_past_skill() {
     let mut c = contents((40, 40));
     c.pickups = vec![Pickup { x: 8, y: 8, cell: 6 << 11 | (0x17C + 12) }];
-    let mut w = World::open(&level(&OPEN), 'A', c, 0);
+    let mut w = World::open(&level_for(&OPEN, &c), 'A', c, 0);
     w.set_kit(0, kit(&[Ability::Bomb]));
     assert_eq!(w.players[0].skill, 0);
     put(&mut w, 0, 8, 8);

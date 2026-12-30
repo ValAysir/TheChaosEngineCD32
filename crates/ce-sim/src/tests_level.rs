@@ -51,7 +51,7 @@ pub(super) fn contents(start: (u16, u16)) -> Contents {
 }
 
 fn open(rows: &[&str], contents: Contents) -> World {
-    World::open(&level(rows), 'A', contents, 0)
+    World::open(&level_for(rows, &contents), 'A', contents, 0)
 }
 
 fn cell_of(w: &World, i: usize) -> (i32, i32) {
@@ -137,7 +137,7 @@ fn entrance_condition_holds_back_a_trigger() {
         c.starts.push((80, 80));
         c.triggers = vec![Trigger { condition: 2, ..trigger(8, 8, 4) }];
         c.changes = vec![wall_until(10, 2, 4)];
-        let mut w = World::open(&level(&OPEN), 'A', c, entrance);
+        let mut w = World::open(&level_for(&OPEN, &c), 'A', c, entrance);
         put(&mut w, 0, 8, 8);
         w.step(&[]);
         w.map().cell(10, 2)
@@ -156,7 +156,7 @@ fn key_is_collected_and_fires_its_trigger() {
     c.changes = vec![wall_until(10, 2, 4)];
     let mut w = open(&rows, c);
     // The key keeps the height of the floor it lies on.
-    assert_eq!(w.map().cell(8, 8), Some(KEY | 1 << 9));
+    assert_eq!(w.map().cell(8, 8), Some(KEY | 1 << 9 | 0x4000));
     put(&mut w, 0, 8, 8);
     w.players[0].body.height = 1;
     w.step(&[]);
@@ -228,7 +228,7 @@ fn restart_puts_everything_back() {
     w.step(&[]);
     w.hit_node(0, None);
     w.start_again();
-    assert_eq!(w.map().cell(8, 8), Some(KEY));
+    assert_eq!(w.map().cell(8, 8), Some(KEY | 0x4000));
     assert_eq!(w.map().cell(10, 2), Some(WALL));
     assert_eq!(w.nodes(), fresh.nodes());
     put(&mut w, 0, 8, 8);
@@ -433,7 +433,7 @@ fn a_dying_monster_raises_its_event() {
 /// A switch in one cell; its stamp is a wall that can be shot.
 fn switch(x: u16, y: u16, event: u16, wakes_on: u16) -> Thing {
     let (idle, awake, broken) = (Some(3), None, Broken::Bare);
-    Thing { x, y, strength: 3, idle, awake, broken, event, wakes_on, breaks_on: 0, den: None, puff: 0, sound: 0, starts_node: false }
+    Thing { x, y, strength: 3, idle, awake, broken, event, wakes_on, breaks_on: 0, den: None, puff: 0, sound: 0, starts_node: false, clears: false, gone: false, calls: 0 }
 }
 
 fn with_switches(things: Vec<Thing>) -> World {
@@ -455,14 +455,135 @@ fn switch_breaks_when_shot_and_raises_its_event() {
     assert_eq!((w.map().cell(6, 6), w.map().cell(10, 2)), (Some(0), Some(0)));
 }
 
+/// While it sleeps it is what it looks like: here solid rock.
 #[test]
 fn sleeping_switch_waits_for_its_event() {
-    let mut w = with_switches(vec![switch(6, 6, 4, 9)]);
+    let mut w = with_switches(vec![Thing { idle: Some(1), awake: Some(3), ..switch(6, 6, 4, 9) }]);
     shoot_for(&mut w, 100);
     assert_eq!(w.map().cell(10, 2), Some(WALL));
     w.raise(9);
     shoot_for(&mut w, 60);
     assert_eq!(w.map().cell(10, 2), Some(0));
+}
+
+/// Two blocks of which one can be had: the first to break makes rock of the other.
+#[test]
+fn breaking_one_of_two_blocks_makes_rock_of_the_other() {
+    let rock = |x, event, wakes_on| Thing { awake: Some(1), ..switch(x, 6, event, wakes_on) };
+    let mut w = with_switches(vec![rock(6, 4, 5), rock(9, 5, 4)]);
+    shoot_for(&mut w, 60);
+    let (map, cells) = (w.map(), [(6, 6), (9, 6), (10, 2)]);
+    assert_eq!(cells.map(|(x, y)| map.cell(x, y)), [Some(0), Some(WALL), Some(0)]);
+    shoot_for(&mut w, 200);
+    assert_eq!(w.map().cell(9, 6), Some(WALL));
+}
+
+/// Where nobody can ever get to, it can be shot from above.
+#[test]
+fn a_node_in_a_pit_is_shot_from_the_edge() {
+    let mut c = contents((40, 40));
+    c.objects = vec![node(128, 64, 3, 4)];
+    let mut w = open(&["111111......1111111111"; 12], c);
+    w.players[0].body = Actor { facing: Dir8::E, ..Actor::player(&w.map, at_cell(2, 6)) };
+    shoot_for(&mut w, 200);
+    assert!(w.nodes()[0].active());
+}
+
+/// The same goes for a monster whose death changes the level.
+#[test]
+fn a_monster_that_matters_is_not_shot_from_higher_up() {
+    for (event, dies) in [(4, false), (0, true)] {
+        let mut c = contents((40, 40));
+        c.objects = vec![Object { x: 128, y: 80, kind: 11, health: 1, event, ..Object::default() }];
+        let mut w = open(&["111111......1111111111"; 12], c);
+        w.players[0].body = Actor { facing: Dir8::E, ..Actor::player(&w.map, at_cell(2, 6)) };
+        shoot_for(&mut w, 60);
+        assert_eq!(w.monsters().is_empty(), dies);
+    }
+}
+
+/// A trigger under a stamp does nothing until the stamp comes off.
+#[test]
+fn a_covered_trigger_waits_to_be_uncovered() {
+    let mut c = contents((40, 40));
+    c.stamps.push(one_wide(0));
+    c.triggers = vec![trigger(5, 5, 7)];
+    c.changes = vec![Change { x: 5, y: 5, when: When::Event(3), stamp: 3 }];
+    let mut w = open(&OPEN, c);
+    put(&mut w, 0, 5, 5);
+    w.step(&[]);
+    assert!(!w.scenery.has_happened(7));
+    w.raise(3);
+    w.step(&[]);
+    assert!(w.scenery.has_happened(7));
+}
+
+/// Some blocks vanish by an event; if another event comes first they stay for good.
+#[test]
+fn a_cover_comes_off_when_it_wakes_unless_it_broke_before() {
+    let cover = Thing { clears: true, gone: true, calls: 4, breaks_on: 8, broken: Broken::AsItWas, idle: Some(1), ..switch(6, 6, 0, 9) };
+    for order in [[9, 8], [8, 9]] {
+        let mut w = with_switches(vec![cover]);
+        assert_eq!(w.map().cell(6, 6), Some(WALL));
+        let _ = order.map(|event| w.raise(event));
+        let off = order[0] == 9;
+        assert_eq!(w.map().cell(6, 6), Some(if off { 0 } else { WALL }));
+        assert_eq!(w.scenery.has_happened(4), off, "what it sets off as it wakes");
+    }
+    // Awake from the start, it is only seen once it breaks.
+    let mut w = with_switches(vec![Thing { wakes_on: 0, gone: false, broken: Broken::Stamp(1), ..cover }]);
+    assert_eq!(w.map().cell(6, 6), Some(0));
+    w.raise(8);
+    assert_eq!(w.map().cell(6, 6), Some(WALL));
+}
+
+/// As in the original, a shot counts against what was drawn last where it hits.
+#[test]
+fn of_two_things_in_one_place_the_one_on_top_breaks_first() {
+    let under = Thing { strength: 40, ..switch(6, 6, 4, 9) };
+    let over = Thing { idle: Some(4), broken: Broken::AsItWas, strength: 1, ..switch(5, 6, 9, 0) };
+    let mut w = at_a_node(|c| {
+        c.objects.clear();
+        let mut second = [None; 9];
+        second[1] = Some(3 << 11);
+        c.stamps.extend([one_wide(3 << 11), second]);
+        c.things = vec![under, over];
+        c.changes = vec![wall_until(10, 2, 4)];
+    });
+    shoot_for(&mut w, 40);
+    assert!(w.scenery.has_happened(9) && !w.scenery.has_happened(4));
+    // That wakes the one below, which is now on top.
+    shoot_for(&mut w, 600);
+    assert!(w.scenery.has_happened(4));
+}
+
+/// A node on lower ground is for those who go down to it, or drop something on it.
+#[test]
+fn shots_pass_over_a_node_on_lower_ground() {
+    let up_here = || {
+        let mut c = contents((40, 40));
+        c.objects = vec![node(128, 64, 3, 4)];
+        // People can arrive down there.
+        c.starts.push((160, 100));
+        let mut w = open(&["111111......1111111111"; 12], c);
+        put(&mut w, 0, 2, 6);
+        w.players[0].body = Actor { facing: Dir8::E, ..Actor::player(&w.map, (w.players[0].body.x, w.players[0].body.y)) };
+        assert_eq!(w.players[0].body.height, 1);
+        w
+    };
+    let mut w = up_here();
+    shoot_for(&mut w, 200);
+    assert_eq!((w.nodes()[0].active(), w.nodes()[0].health), (false, 3));
+    let (x, y) = at_cells(6, 6);
+    w.players[0].body = Actor { facing: Dir8::E, ..Actor::player(&w.map, (x, y)) };
+    shoot_for(&mut w, 200);
+    assert!(w.nodes()[0].active(), "from its own ground");
+    let mut w = up_here();
+    w.invoke(ce_data::shop::Ability::Bomb, 0, true);
+    for _ in 0..200 {
+        w.step(&[]);
+    }
+    assert!(w.nodes()[0].health < 3, "something dropped on it");
 }
 
 #[test]

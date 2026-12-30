@@ -52,6 +52,7 @@ pub(crate) fn fire(volley: &Volley, body: &Actor, by: usize, map: &Map, seed: &m
                 inside: false,
                 lob: None,
                 over: false,
+                dropped: false,
             }
         })
         .collect()

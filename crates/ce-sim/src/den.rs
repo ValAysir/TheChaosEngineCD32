@@ -214,7 +214,7 @@ impl World {
 
     fn send(&mut self, i: usize, den: &Den) {
         if den.sends.kind == NODE {
-            self.nodes.push(Node::new(&den.sends));
+            self.nodes.push(Node::new(&self.map, &den.sends));
             return;
         }
         let mut monster = Monster::placed(&self.map, &den.sends, self.next_id);
@@ -233,7 +233,7 @@ impl World {
         let trail = Trail::new(&self.map, &self.nodes, people);
         let (cx, cy, _) = at.cell();
         let around = (-4..=4).flat_map(|dy| (-4..=4).map(move |dx| (cx + dx, cy + dy)));
-        let places = around.map(|(x, y)| Actor { facing: at.facing, ..Actor::on_cell(&self.map, x, y) });
+        let places = around.map(|(x, y)| at.on_cell(&self.map, x, y));
         let far = |a: &Actor| (a.x - at.x).pow(2) + (a.y - at.y).pow(2);
         std::iter::once(at.clone())
             .chain(places)
