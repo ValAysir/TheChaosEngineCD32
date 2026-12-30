@@ -599,7 +599,7 @@ impl World {
         let people: Vec<(i32, i32)> = self.players.iter().filter(|p| p.standing()).map(|p| p.body.centre()).collect();
         self.coins.retain_mut(|c| {
             c.ticks = c.ticks.saturating_sub(1);
-            let near = people.iter().any(|&(x, y)| (x - c.x).abs() < 14 && (y - c.y).abs() < 14);
+            let near = people.iter().any(|&(x, y)| (x - c.x).abs() < tuning::COIN_REACH.0 && (y - c.y).abs() < tuning::COIN_REACH.1);
             taken.extend(near.then_some(*c));
             !near && c.ticks > 0
         });
@@ -618,7 +618,9 @@ impl World {
             }
             let person = self.players[i].control == Control::Human;
             for (x, y) in cells_under(&self.players[i].body, (0, 0)) {
-                let found = self.scenery.pickup(&self.map, x, y).filter(|&kind| self.takes(i, kind));
+                // Nor is it used up while what it would set off has to wait.
+                let waits = self.scenery.tread(&self.map, x, y).is_some() && self.steps_on(x, y).is_none();
+                let found = self.scenery.pickup(&self.map, x, y).filter(|&kind| !waits && self.takes(i, kind));
                 if let Some(kind) = found {
                     let tile = usize::from(self.map.cell(x, y).unwrap_or(0) & 0x1FF);
                     self.noise(Noise::Pickup(tile.saturating_sub(ce_data::FIRST_PICKUP) as u8));

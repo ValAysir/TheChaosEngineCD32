@@ -516,6 +516,23 @@ fn a_way_does_not_shut_before_there_are_enough_nodes() {
     }
 }
 
+/// Something to pick up that would shut the way stays until it may.
+#[test]
+fn a_key_that_would_shut_the_way_too_soon_is_not_used_up() {
+    let mut c = contents((40, 40));
+    c.triggers = vec![trigger(5, 5, 48)];
+    c.pickups = vec![Pickup { x: 5, y: 5, cell: KEY }];
+    c.objects = vec![node(200, 20, 1, 0), node(240, 20, 1, 0)];
+    let mut w = World::open(&level_for(&OPEN, &c), 'J', c, 0);
+    put(&mut w, 0, 5, 5);
+    w.step(&[]);
+    assert!(w.scenery.pickup(&w.map, 5, 5).is_some() && !w.scenery.has_happened(48));
+    w.hit_node(0, None);
+    w.hit_node(1, None);
+    w.step(&[]);
+    assert!(w.scenery.pickup(&w.map, 5, 5).is_none() && w.scenery.has_happened(48));
+}
+
 /// In the same way stairs stay for as long as the only node behind them is off.
 #[test]
 fn stairs_stay_while_a_node_behind_them_is_off() {

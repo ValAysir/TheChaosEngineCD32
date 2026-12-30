@@ -180,6 +180,21 @@ fn a_partner_fetches_coins_and_comes_back() {
     assert!(dx * dx + dy * dy <= tuning::FOLLOW_FAR.pow(2), "{dx} {dy}");
 }
 
+/// Wherever in its cell it lies, also in a corner between walls.
+#[test]
+fn a_partner_gets_hold_of_every_coin() {
+    let mut nook = [WIDE; 24];
+    (nook[9], nook[10]) = ("############..##########################", "############..##########################");
+    nook[8] = "########################################";
+    for (rows, y, far) in [([WIDE; 24], 10, 5), (nook, 11, 1)] {
+        for off in 0..16 {
+            let mut w = with_coin(&rows, (10, y), (13, y), far, (12, 10));
+            (w.coins[0].x, w.coins[0].ticks) = (12 * 16 + off, 300);
+            assert!(fetched(&mut w, 150).is_some(), "{y} {off}");
+        }
+    }
+}
+
 #[test]
 fn a_wiser_partner_goes_further_for_coins() {
     let goes = |wisdom, away| fetched(&mut with_coin(&[WIDE; 24], (10, 10), (11, 10), wisdom, (11 + away, 10)), 150).is_some();

@@ -213,8 +213,20 @@ fn to_fetch(
         .collect();
     places.sort_by_key(|&(x, y, _)| (far(x, y), x, y));
     places.into_iter().take(3).find_map(|(x, y, ticks)| {
-        let mut there = me.on_cell(world.map(), x.div_euclid(16), y.div_euclid(16));
+        // Two cells wide, it can stand over it with either half: rather with the nearer one.
+        let (left, row) = ((x - 8).div_euclid(16), y.div_euclid(16));
+        let cell = x.div_euclid(16);
+        let stand = |column: i32| me.on_cell(world.map(), column, row);
+        let mut there = stand(left);
+        if world.map().fits(&there).is_none() {
+            there = stand(2 * cell - 1 - left);
+        }
         world.map().settle(&mut there);
+        // Out of reach from there, it would go back and forth for it.
+        let (cx, cy) = there.centre();
+        if (x - cx).abs() >= tuning::COIN_REACH.0 || (y - cy).abs() >= tuning::COIN_REACH.1 {
+            return None;
+        }
         let (way, cells) = path::route(world.map(), world.nodes(), me, &there, most)?;
         // It must still be there by then.
         way.filter(|_| ((cells as i32 * 16 / WALK_SPEED) as u32) < ticks)
